@@ -4,6 +4,15 @@ The newest release comes first. Each release is tagged `vYYYY.MM-NN` and publish
 
 ---
 
+## In development, after 2026.12-04
+
+- **Your AI agent sets up the watch (experimental).** **Ask my agent…** at the top of the window copies a text for your own agent, such as Claude Code, Codex or Gemini CLI. The agent looks through the camera, sets exposure, guiding, stabilization, mask and detection for **Flashes**, **Shadows / crossings** or a **Time-lapse**, and tries them on the live picture. You start the watch yourself. So far it has only been tried with a simulated camera and simulated mounts, and SeleneWatch says so before it lets an agent in. [Letting your AI agent set up a watch](MANUAL.md#110-letting-your-ai-agent-set-up-a-watch-experimental)
+- **A text for any other question** to your agent, with the place of the manual, your reports and the last watch.
+- **A simulated camera.** With **View → Testing tools** on, it shows the Moon as your own telescope would, in any phase, with seeing, noise and scattered light that you can set. It follows the simulated mount and the ASCOM telescope simulator, so calibration and guiding can be practised indoors. [The simulated camera](MANUAL.md#the-simulated-camera)
+- **Corrected: burnt-out ground in RAW16.** Cameras with 12 bits burn out slightly below the highest value of a 16-bit file. **Measure** showed 0% burnt out there, and a lock box could be set on ground without any detail.
+
+---
+
 ## 2026.12-04 (27 December 2026)
 
 This release is mostly about **lunar impact flashes**. A new **faint search** finds flashes that no single pixel shows clearly, SeleneWatch can **measure the noise** and offer a K just above it, and the **stabilization** holds the Moon much better and is on from the start. **Watch together** (experimental) connects observers at different places during the night. Lunar **time-lapses** become steadier and sharper with **tile alignment**. The **polar alignment assistant** is still under test and stays switched off.

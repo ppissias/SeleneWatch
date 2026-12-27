@@ -72,6 +72,7 @@ add_library(selenewatch_core STATIC
     src/sky/plate_solve.cpp src/sky/horizon.cpp src/sky/polar_alignment.cpp src/sky/point_spread.cpp
     src/autotune/auto_tune.cpp src/autotune/auto_tune_watch.cpp
     src/mounts/simulated_mount.cpp src/mounts/ascom_mount.cpp src/mounts/polar_turn.cpp
+    src/simulation/simulated_sky.cpp src/simulation/simulated_camera.cpp src/simulation/telescope_follower.cpp
     src/guiding/feature_lock.cpp src/guiding/lock_tracker.cpp src/guiding/guider.cpp
     src/guiding/calibrator.cpp src/guiding/guide_controller.cpp
     src/timelapse/timelapse_settings.cpp src/timelapse/fits_io.cpp src/timelapse/stack_image.cpp src/timelapse/tile_alignment.cpp src/timelapse/alignment_points.cpp src/timelapse/burst_tiles.cpp src/timelapse/stack_registration.cpp src/timelapse/raw_rebuild.cpp
@@ -239,7 +240,7 @@ add_library(selenewatch_qrcodegen STATIC third_party/qrcodegen/qrcodegen.hpp thi
 target_include_directories(selenewatch_qrcodegen PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qrcodegen)
 add_library(selenewatch_remote STATIC
     src/remote/status_page.h src/remote/status_page.cpp src/remote/status_server.h src/remote/status_server.cpp
-    src/remote/phone_link.h src/remote/phone_link.cpp)
+    src/remote/phone_link.h src/remote/phone_link.cpp src/remote/agent_link.h src/remote/agent_link.cpp)
 target_include_directories(selenewatch_remote PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(selenewatch_remote PUBLIC Qt6::Core Qt6::Gui Qt6::Network PRIVATE selenewatch_qrcodegen)
 selenewatch_compile_options(selenewatch_remote)
@@ -311,7 +312,11 @@ add_library(selenewatch_ui STATIC
     src/ui/resharpen_dialog.h src/ui/resharpen_dialog.cpp src/ui/clip_viewer_dialog.h src/ui/clip_viewer_dialog.cpp src/ui/manual_dialog.h src/ui/manual_dialog.cpp
     src/ui/startup_tips.h src/ui/startup_tips.cpp src/ui/tips_dialog.h src/ui/tips_dialog.cpp
     src/ui/release_checker.h src/ui/release_checker.cpp
-    src/ui/remote_status_dialog.h src/ui/remote_status_dialog.cpp src/ui/mainwindow_remote.cpp
+    src/ui/remote_status_dialog.h src/ui/remote_status_dialog.cpp src/ui/mainwindow_remote.cpp src/ui/mainwindow_simulation.cpp
+    src/ui/mainwindow_agent.cpp src/ui/agent_dialog.h src/ui/agent_dialog.cpp
+    src/ui/live_agent.h src/ui/live_agent.cpp src/ui/live_agent_commands.cpp src/ui/live_agent_help.cpp src/ui/live_agent_tools.h
+    src/ui/live_picture.h src/ui/live_picture.cpp src/ui/live_trial.h src/ui/live_trial.cpp
+    src/ui/cameras/simulated_camera_panel.h src/ui/cameras/simulated_camera_panel.cpp
     src/ui/collab_moon_map.h src/ui/collab_moon_map.cpp
     src/ui/collab_table.h src/ui/collab_table.cpp
     src/ui/collab_station_panel.h src/ui/collab_station_panel.cpp
@@ -372,7 +377,7 @@ add_library(selenewatch_cli STATIC
     src/cli/cli_runner.h src/cli/cli_runner.cpp)
 target_include_directories(selenewatch_cli PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_include_directories(selenewatch_cli PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-target_link_libraries(selenewatch_cli PUBLIC selenewatch_core)
+target_link_libraries(selenewatch_cli PUBLIC selenewatch_core PRIVATE selenewatch_remote)
 add_dependencies(selenewatch_cli selenewatch_version)
 selenewatch_compile_options(selenewatch_cli)
 
@@ -471,6 +476,13 @@ selenewatch_compile_options(SeleneWatchUiTests)
 add_test(NAME ui COMMAND SeleneWatchUiTests -o -,tap)
 set_tests_properties(ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+add_executable(SeleneWatchAgentTests tests/agent_ui_tests.cpp)
+add_dependencies(SeleneWatchAgentTests SeleneWatchCli)
+target_link_libraries(SeleneWatchAgentTests PRIVATE selenewatch_ui Qt6::Test)
+selenewatch_compile_options(SeleneWatchAgentTests)
+add_test(NAME agent COMMAND SeleneWatchAgentTests -o -,tap)
+set_tests_properties(agent PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(SeleneWatchReleaseTests tests/release_checker_tests.cpp src/ui/release_checker.h src/ui/release_checker.cpp)
 target_include_directories(SeleneWatchReleaseTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(SeleneWatchReleaseTests PRIVATE Qt6::Network Qt6::Test)
@@ -543,6 +555,11 @@ add_executable(SeleneWatchZwoTests tests/zwo_tests.cpp)
 target_link_libraries(SeleneWatchZwoTests PRIVATE selenewatch_core Qt6::Test)
 selenewatch_compile_options(SeleneWatchZwoTests)
 add_test(NAME zwo COMMAND SeleneWatchZwoTests -o -,tap)
+
+add_executable(SeleneWatchSimulatedCameraTests tests/simulated_camera_tests.cpp)
+target_link_libraries(SeleneWatchSimulatedCameraTests PRIVATE selenewatch_core Qt6::Test)
+selenewatch_compile_options(SeleneWatchSimulatedCameraTests)
+add_test(NAME simulated_camera COMMAND SeleneWatchSimulatedCameraTests -o -,tap)
 
 add_executable(SeleneWatchGuidingTests tests/guiding_tests.cpp)
 target_link_libraries(SeleneWatchGuidingTests PRIVATE selenewatch_core Qt6::Test)

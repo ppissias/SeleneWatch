@@ -228,6 +228,9 @@ public:
     [[nodiscard]] QString eventsRoot() const;
     // Where time-lapses go (<outputRoot>/timelapses).
     [[nodiscard]] QString timelapsesFolder() const;
+    // Feature-119: the next watch or time-lapse is a trial by the observer's agent. Its folder
+    // is made here and not under events or timelapses, until this is set back to empty.
+    void setTrialFolder(QString folder) { trialFolder_ = std::move(folder); }
     // The unified output root (<outputRoot>).
     [[nodiscard]] QString outputRoot() const { return outputRoot_; }
     // Context thread. At each Start, on its own thread: the Windows time
@@ -356,6 +359,7 @@ private:
     // Feature-32: written on the source or context thread, read by the window.
     mutable std::mutex lastWatchMutex_;
     QString activeWatchFolder_;
+    QString trialFolder_; // Context thread.
     QString lastWatchFolder_;
     bool watchIntervalOpen_{false};
     std::atomic<bool> meteorOnlyRequested_{false};

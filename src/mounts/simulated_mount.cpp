@@ -121,6 +121,22 @@ SimulatedPointing::Offset SimulatedPointing::skyOffset(Clock::time_point now)
     return {ra_, dec_};
 }
 
+void SimulatedPointing::setMotion(double driftRa, double driftDec, double decBacklash, Clock::time_point now)
+{
+    std::lock_guard lock(mutex_);
+    advance(now);
+    settings_.driftRa = driftRa;
+    settings_.driftDec = driftDec;
+    settings_.decBacklash = decBacklash;
+}
+
+void SimulatedPointing::centre(Clock::time_point now)
+{
+    std::lock_guard lock(mutex_);
+    advance(now);
+    ra_ = dec_ = 0;
+}
+
 void SimulatedPointing::setTracking(bool tracking)
 {
     std::lock_guard lock(mutex_);

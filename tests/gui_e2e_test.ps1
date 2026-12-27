@@ -16,6 +16,8 @@
       5. Watch together on 127.0.0.1 with the simulated stations of the Test Lab: join, a bright and a faint flash,
          the highlights and the history of My Station, and leaving the group. Then join again, monitor in the
          group, remove a station and use Close Group: both reports, and the group's section in the nightly report.
+      6. Ask my agent with the simulated camera: the warning, the copied text, and SeleneWatchCli live as an agent uses it
+         (preview, exposure, a picture, a trial with test flashes), then Stop agent. The clipboard's text is put back.
 
     Saves screenshots of each stage into out\gui-e2e\ for visual verification.
 #>
@@ -320,6 +322,10 @@ try {
     Set-QSetting "timelapse\fixedCamera" "interval" "0.5"
     Set-QSetting "timelapse\fixedCamera" "window" "0.3"
     Set-QSetting "timelapse" "stopKind" "0"
+    # The simulated camera: a crescent on any day, and the same telescope on any PC.
+    Set-QSetting "simulatedCamera" "age" "5"
+    Set-QSetting "simulatedCamera" "aperture" "80"
+    Set-QSetting "simulatedCamera" "focalLength" "600"
 
     function Click-ElementAtFraction([System.Windows.Automation.AutomationElement]$El, [double]$XFrac, [double]$YFrac) {
         $hwnd = Get-NearestHwnd $El
@@ -987,6 +993,56 @@ try {
     Wait-Until { (Get-Collab "collabHostStartBtn").Current.IsEnabled } "The server has stopped" -TimeoutMs 30000
     $collabPat = $null
     if ($collabWin.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern, [ref]$collabPat)) { $collabPat.Close() }
+
+    # --- Feature-118 and 119: the observer's agent, with the simulated camera ---
+    Write-Host "`n[+] Ask my agent: warning, copied text, live commands from SeleneWatchCli, a trial, Stop agent..."
+    Select-UiaComboItem -Combo $sourceCombo -ItemText "Simulated camera" -ProcessId $proc.Id
+    Invoke-UiaClick (Find-UiaElement -Root $mainWin -IdSuffix "askMyAgentButton" -TimeoutMs 5000) "Ask my agent"
+    $agentWarning = Find-TopWindow -ProcessId $proc.Id -TitleContains "Ask my agent is experimental" -OwnerWindow $mainWin
+    Save-WindowScreenshot $agentWarning (Join-Path $ScreenshotDir "07a_agent_warning.png")
+    Invoke-UiaClick (Find-UiaElement -Root $agentWarning -Name "Continue" -TimeoutMs 5000) "Continue past the agent warning"
+    $agentWin = Find-TopWindow -ProcessId $proc.Id -TitleContains "Ask my agent (experimental)" -OwnerWindow $mainWin
+    $clipboardBefore = Get-Clipboard -Raw
+    try {
+        Invoke-UiaClick (Find-UiaElement -Root $agentWin -IdSuffix "agentSetupCopy" -TimeoutMs 5000) "Copy prompt and let the agent in"
+        Start-Sleep -Milliseconds 500
+        $agentText = Get-Clipboard -Raw
+    } finally {
+        if ($clipboardBefore) { Set-Clipboard -Value $clipboardBefore } else { Set-Clipboard -Value " " }
+    }
+    Assert-True ($agentText -match '"([^"]+SeleneWatchCli\.exe)" live --code ([0-9a-z]+) help') "The copied text has no command with a code"
+    $agentCli = $Matches[1]
+    $agentCode = $Matches[2]
+    # What an agent does: one command, one JSON answer. A long one is waited for.
+    function Ask-Window([string[]]$Words, [switch]$Refused) {
+        $answer = (& $agentCli live --code $agentCode @Words | Out-String) | ConvertFrom-Json
+        if ($answer.PSObject.Properties["stillRunning"]) { $answer = (& $agentCli live --code $agentCode wait | Out-String) | ConvertFrom-Json }
+        $problem = if ($answer.PSObject.Properties["problem"]) { $answer.problem } else { "" }
+        Assert-True ($answer.ok -ne [bool]$Refused) "live $($Words -join ' '): $problem"
+        return $answer
+    }
+    $null = Ask-Window @("preview")
+    $null = Ask-Window @("camera", "--exposure-ms", "30", "--gain", "75")
+    $null = Ask-Window @("camera", "--exposure-ms", "999999") -Refused
+    $agentLook = Ask-Window @("look")
+    Assert-True (Test-Path $agentLook.picture) "The agent's picture was not saved"
+    $eventsBeforeTrial = @(Get-ChildItem -Path $moonEventsDir -Directory).Count
+    # The crescent is burnt out with this exposure, so no flash can be tried there.
+    $onCrescent = Ask-Window @("trial", "--seconds", "20", "--test-flashes", "3", "--test-area", "1100,400,150,200") -Refused
+    Assert-True ($onCrescent.problem -like "*burnt out*") "Test flashes on the crescent: $($onCrescent.problem)"
+    $trial = Ask-Window @("trial", "--seconds", "20", "--test-flashes", "3", "--test-area", "250,300,400,300")
+    Write-Host "  Trial: $($trial.testFlashes.found) of $($trial.testFlashes.drawn) test flashes found, $($trial.triggersNotFromTestFlashes) other triggers, $($trial.framesLost) frames lost"
+    # They have 15, 7 and 33 times the noise. The first and the last are plain at K 6.
+    Assert-True ($trial.testFlashes.drawn -eq 3 -and $trial.testFlashes.found -ge 2) "The trial did not find its test flashes"
+    Assert-True (Test-Path $trial.report) "The trial has no report"
+    Assert-True (@(Get-ChildItem -Path $moonEventsDir -Directory).Count -eq $eventsBeforeTrial) "A trial must not be saved among the watches"
+    Save-WindowScreenshot $mainWin (Join-Path $ScreenshotDir "07_agent_main_window.png")
+    Save-WindowScreenshot $agentWin (Join-Path $ScreenshotDir "07b_agent_changes.png")
+    Invoke-UiaClick (Find-UiaElement -Root $agentWin -IdSuffix "agentStop" -TimeoutMs 5000) "Stop agent"
+    $agentState = Find-UiaElement -Root $agentWin -IdSuffix "agentState" -TimeoutMs 5000
+    Wait-Until { $agentState.Current.Name -notlike "Agent*connect*" } "The way in is closed"
+    $null = Ask-Window @("status") -Refused
+    Stop-StreamUi "Stop the simulated camera"
 
     # Close MainWindow cleanly.
     $winPat = $null

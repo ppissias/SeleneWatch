@@ -47,7 +47,7 @@ struct BrightnessSample
 {
     double level{0};    // The median, or the 99.9th percentile with brightest.
     double atZero{0};   // Share of the area's samples at 0.
-    double atMax{0};    // Share at the maximum code.
+    double atMax{0};    // Share that is burnt out (frameBurntOutCode).
     size_t samples{0};
     // Feature-34: the area's temporal noise over the measurement's frames
     // (TemporalNoise), as a share of full scale; 0 when not measured.

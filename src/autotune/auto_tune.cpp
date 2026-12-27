@@ -5,6 +5,7 @@
 #include "core/sample_grid.h"
 
 #include <algorithm>
+#include <numeric>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -172,12 +173,13 @@ std::optional<AreaSamples> sampleArea(const Frame& frame, const TuneArea& area)
     const Samples samples(frame);
     AreaSamples out;
     out.maxCode = samples.maxCode;
+    const int burntOut = frameBurntOutCode(frame);
     out.values.reserve(std::min(size_t{16384}, static_cast<size_t>(frame.width) * frame.height));
     sampleTuneArea(frame, area, 16384, [&](size_t i) {
         const double value = samples.at(i);
         out.values.push_back(value);
         if (value <= 0) ++out.atZero;
-        if (value >= samples.maxCode) ++out.atMax;
+        if (value >= burntOut) ++out.atMax;
     });
     if (out.values.empty()) return std::nullopt;
     return out;
@@ -229,7 +231,7 @@ std::optional<AreaHistogram> areaHistogram(const Frame& frame, const TuneArea& a
         return 1.0;
     };
     out.atZero = counts.front() / static_cast<double>(out.samples);
-    out.atMax = counts.back() / static_cast<double>(out.samples);
+    out.atMax = std::accumulate(counts.begin() + frameBurntOutCode(frame) * units, counts.end(), uint64_t{0}) / static_cast<double>(out.samples);
     out.low = fraction(0.05);
     out.median = fraction(0.5);
     out.high = fraction(0.95);

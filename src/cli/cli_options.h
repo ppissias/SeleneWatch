@@ -22,7 +22,8 @@ enum class CliCommand
     Scan,
     Tune,
     Inspect,
-    Profiles
+    Profiles,
+    Live // Feature-119: a question from the observer's agent to the open window.
 };
 
 // Parsed command-line options for one SeleneWatchCli invocation.
@@ -30,6 +31,9 @@ struct CliOptions
 {
     CliCommand command{CliCommand::Help};
     QStringList inputs;
+    // Live: the code from the observer's prompt, and the words for the window, which alone reads them.
+    QString liveCode;
+    QStringList liveArgs;
     bool recursive{false};
     Watch watch{Watch::MoonFlashes};
     bool watchExplicit{false};

@@ -6,7 +6,6 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QFile>
 #include <QtCore/QJsonArray>
-#include <QtGui/QImage>
 
 #include <algorithm>
 #include <array>
@@ -23,7 +22,7 @@ constexpr int kMargin = 16; // Room for the drift.
 constexpr double kDriftPx = 5.0;
 constexpr double kSkyLevel = 12.0;
 constexpr double kMoonLevel = 26.0;
-constexpr double kMoonContrast = 34.0;
+constexpr double kMoonContrast = 15.3; // For ground of average brightness.
 constexpr int kFlashRadius = 7;
 
 LunarEphemeris ephemerisAt(qint64 utcMs)
@@ -56,11 +55,6 @@ void blur(std::vector<float>& picture, int width, int height)
                 picture[static_cast<size_t>(y) * width + x] = value / sum;
             }
     }
-}
-
-int canvasSize(const ScenarioTelescope& telescope)
-{
-    return 2 * static_cast<int>(std::ceil(telescope.moonRadiusPx)) + 40;
 }
 
 } // namespace
@@ -184,38 +178,23 @@ FlashVisibility visibility(const ScenarioFlash& flash, const ScenarioTelescope& 
     return FlashVisibility::Uncertain;
 }
 
-QByteArray drawScenarioMoon(const ScenarioTelescope& telescope, qint64 utcMs)
-{
-    LocalLunarSolver maps;
-    if (!maps.loadMaps(defaultLunarMapDirectory())) return {};
-    const int size = canvasSize(telescope);
-    return QByteArray::fromBase64(maps.renderSyntheticMoonJpeg(ephemerisAt(utcMs), telescope.moonRadiusPx, size, size,
-        /*shaded=*/false, telescope.rotationDeg, 1));
-}
-
-ScenarioCamera::ScenarioCamera(const ScenarioTelescope& telescope, const QByteArray& moonPicture, const QString& frameList)
+ScenarioCamera::ScenarioCamera(const ScenarioTelescope& telescope, const QString& frameList)
     : telescope_(telescope), api_(std::make_shared<FakeZwoApi>()), random_(telescope.seed), frameList_(frameList)
 {
     if (!frameList_.open(QIODevice::WriteOnly | QIODevice::Append)) throw std::runtime_error("The list of frames cannot be written.");
     if (frameList_.size() == 0) frameList_.write("utc_ms,late_ms,sha1,flash\n");
-    const QImage drawn = QImage::fromData(moonPicture).convertToFormat(QImage::Format_Grayscale8);
     moonWidth_ = telescope.width + 2 * kMargin;
     const int moonHeight = telescope.height + 2 * kMargin;
-    moon_.resize(static_cast<size_t>(moonWidth_) * moonHeight);
-    // The map's own centre is at the middle of its square picture.
-    const double offsetX = drawn.width() * 0.5 - telescope.centreX - kMargin;
-    const double offsetY = drawn.height() * 0.5 - telescope.centreY - kMargin;
-    const double radius = telescope.moonRadiusPx;
-    for (int y = 0; y < moonHeight; ++y)
-        for (int x = 0; x < moonWidth_; ++x)
-        {
-            const int mx = static_cast<int>(std::lround(x + offsetX)), my = static_cast<int>(std::lround(y + offsetY));
-            float level = static_cast<float>(kSkyLevel);
-            if (drawn.rect().contains(mx, my)
-                && std::hypot(mx - drawn.width() * 0.5, my - drawn.height() * 0.5) < radius)
-                level = static_cast<float>(kMoonLevel + kMoonContrast * drawn.constScanLine(my)[mx] / 255.0);
-            moon_[static_cast<size_t>(y) * moonWidth_ + x] = level;
-        }
+    // The ground as the light of the Earth shows it, without a sunlit part.
+    LocalLunarSolver maps;
+    MoonLight light;
+    const MoonPlacement place{telescope.centreX + kMargin, telescope.centreY + kMargin, telescope.moonRadiusPx, telescope.rotationDeg, 1};
+    if (!maps.loadMaps(defaultLunarMapDirectory())
+        || !maps.moonLight(ephemerisAt(QDateTime::currentMSecsSinceEpoch()), place, moonWidth_, moonHeight, light))
+        throw std::runtime_error("The lunar maps cannot be read.");
+    moon_.resize(light.ground.size());
+    for (size_t i = 0; i < moon_.size(); ++i)
+        moon_[i] = static_cast<float>(light.ground[i] > 0 ? kMoonLevel + kMoonContrast * light.ground[i] : kSkyLevel);
     blur(moon_, moonWidth_, moonHeight);
     // One long strip of noise; every frame begins at another place in it.
     std::normal_distribution<float> noise(0.0f, static_cast<float>(telescope.noise));

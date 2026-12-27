@@ -367,6 +367,12 @@ void TimelapsePanel::setSettings(const TimelapseSettings& s)
     emit anchorChanged(settings().lunarAnchor);
 }
 
+void TimelapsePanel::applySettings(const TimelapseSettings& settings)
+{
+    setSettings(settings);
+    saveToQSettings();
+}
+
 void TimelapsePanel::setTransitOptions(bool moonWatch, bool hasSavedSettings, bool editable, bool stabilized)
 {
     moonWatch_ = moonWatch;

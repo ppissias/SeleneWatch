@@ -10,6 +10,7 @@
 #include "ui/widgets/control_help.h"
 #include "ui/widgets/timelapse_stack_strip.h"
 #include "ui/histogram_panel.h"
+#include "ui/live_agent.h"
 #include "ui/guiding_panel.h"
 #include "ui/lunar_atlas_client.h"
 #include "ui/lunar_atlas_panel.h"
@@ -24,6 +25,7 @@
 #include "ui/cameras/camera_panel.h"
 #include "ui/cameras/camera_support_dialog.h"
 #include "ui/cameras/playerone_camera_panel.h"
+#include "ui/cameras/simulated_camera_panel.h"
 #include "ui/cameras/qhy_camera_panel.h"
 #include "ui/cameras/touptek_camera_panel.h"
 
@@ -247,12 +249,16 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
         CameraFamilyPanel* camera=activeCamera();
         if (!camera) return;
         camera->showSourceReadback(true);
+        liveAgent_->onCameraReadBack();
         syncEffectiveSite();
         detectionPanel_->setNoiseMeasurement({}); // It belonged to the old camera settings.
         if (plateSolve_) plateSolve_->readback(session_->streamInfo().liveExposureSeconds);
         showMessage("Camera controls read back. Preview is settling and relearning.",4000);
     };
-    notifications.autoTuneChanged = [this] { detectionPanel_->setNoiseMeasurement(session_->autoTuneStatus()); };
+    notifications.autoTuneChanged = [this] {
+        const TuneWatchStatus status = session_->autoTuneStatus();
+        if (status.kind == TuneWatchRequest::Kind::Noise) detectionPanel_->setNoiseMeasurement(status);
+    };
     notifications.manualSaveHandled = [this](bool saved) {
         if (saved) { ++manualCaptures_; updateCandidateReadout(); }
         updateControls();
@@ -260,6 +266,8 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     };
     notifications.reportReady = [this](QString path, QString error) {
         if (!error.isEmpty()) { showMessage(error); return; }
+        // A trial of the observer's agent has a report as well, for the agent.
+        if (path.startsWith(liveAgent_->folder())) return;
         reportOffer_->setProperty("reportPath", path);
         reportOffer_->show();
         // Feature-32: why a session ended by itself stays in view.
@@ -280,6 +288,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     };
     notifications.timeLapseChanged = [this](const TimelapseStatus& status) {
         if (timelapsePanel_) timelapsePanel_->updateStatus(status);
+        liveAgent_->onTimelapseChanged(status);
         if (detectionPanel_ && session_->mode() == Session::Mode::TimeLapse)
         {
             const bool transits = timelapsePanel_ && timelapsePanel_->settings().watchTransits;
@@ -328,6 +337,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
         addCameraFamily(new PlayerOneCameraPanel(std::move(api),this),"Player One camera","playerOneCameraDock");
     if (auto api=toupTekApi?std::move(toupTekApi):makeToupTekApi())
         addCameraFamily(new ToupTekCameraPanel(std::move(api),this),"ToupTek camera","toupTekCameraDock");
+    setupSimulatedCamera();
     setupViewMenuExtras();
     setupSourceChoice();
     arrangeTopControls();
@@ -597,6 +607,7 @@ void MainWindow::arrangeTopControls()
     toolDisplayButton_ = makeToolBtn("Display", "toolDisplayButton",
         "Open or hide the floating live Display stretch window (screen only; raw recordings and detection are unchanged).");
     toolCameraButton_->hide();
+    setupAgent(wsRow);
     wsRow->addStretch(1);
     topModeBadge_ = new ModeHeaderBadge(ModeHeaderBadge::Variant::TopBarCompact, workspace_, wsBar);
     topModeBadge_->setObjectName("workspaceActiveBadge");
@@ -1023,13 +1034,13 @@ void MainWindow::setupSourceChoice()
     testingBadge_ = new QLabel("TESTING TOOLS ON", this);
     testingBadge_->setObjectName("testingToolsBadge");
     testingBadge_->setStyleSheet("background:#8a5a00; color:white; font-weight:bold; padding:1px 6px;");
-    testingBadge_->setToolTip("The synthetic source and the test flash are available (View → Testing tools). "
+    testingBadge_->setToolTip("The simulated camera, the synthetic source and the test flash are available (View → Testing tools). "
         "Injected frames are marked as test data, and session_start lines record testing_tools=\"on\".");
     ui_->sourceLayout->addWidget(testingBadge_);
     testingAction_ = viewMenu_->addAction("Testing tools");
     testingAction_->setObjectName("testingToolsAction");
     testingAction_->setCheckable(true);
-    testingAction_->setToolTip("Show the synthetic source and the test flash");
+    testingAction_->setToolTip("Show the simulated camera, the synthetic source and the test flash");
     connect(testingAction_, &QAction::toggled, this, &MainWindow::setTestingTools);
     applyTestingTools(QSettings().value("testing/tools", false).toBool());
 }
@@ -1045,7 +1056,7 @@ void MainWindow::setTestingTools(bool on)
     }
     QSettings().setValue("testing/tools", on);
     applyTestingTools(on);
-    showMessage(on ? "Testing tools on: the synthetic source and the test flash are available."
+    showMessage(on ? "Testing tools on: the simulated camera, the synthetic source and the test flash are available."
                    : "Testing tools off.", 4000);
 }
 
@@ -1076,7 +1087,8 @@ void MainWindow::rebuildSourceList()
         if (testingTools_) ui_->sourceComboBox->addItem("Synthetic (testing)", "synthetic");
         ui_->sourceComboBox->addItem("Recording file", "recording");
         for (const auto& family : cameraFamilies_)
-            ui_->sourceComboBox->addItem(family.panel->sourceName(), family.panel->sourceKey());
+            if (family.panel != simulatedCamera_ || testingTools_)
+                ui_->sourceComboBox->addItem(family.panel->sourceName(), family.panel->sourceKey());
         ui_->sourceComboBox->setCurrentIndex(std::max(0, ui_->sourceComboBox->findData(current)));
     }
     // The synthetic source went away with the testing tools: nothing is chosen.
@@ -1085,6 +1097,8 @@ void MainWindow::rebuildSourceList()
 
 MainWindow::~MainWindow()
 {
+    // An agent that waits for an answer is told, and a trial ends, while all it needs is there.
+    liveAgent_->close("SeleneWatch is closing.");
     // No waiting below for a lunar solve that nobody will see.
     ++flashesSolveGen_;
     ++lunarAtlasSolveGen_;
@@ -2481,6 +2495,7 @@ void MainWindow::closeAfterCollabWatch()
 void MainWindow::onTimeLapseFinished(const TimelapseFinishResult& result)
 {
     if (timelapsePanel_) timelapsePanel_->onSessionFinished(result);
+    liveAgent_->onTimelapseFinished(result);
     // Feature-32: timelapse.txt is written; what the mount did is added to it.
     writeTimeLapseMountLine(result.sessionDir);
     if (closeAfterTimeLapse_)
@@ -2870,6 +2885,14 @@ MainWindow::ResolvedSite MainWindow::resolvedObservingSite(bool forStillImage) c
     {
         resolved.site.pixelSizeUm = camera->pixelSizeUm();
         resolved.pixelFromCamera = true;
+    }
+    // Feature-118: the scale of what is seen, and no real telescope's name on it.
+    if (camera && camera == simulatedCamera_)
+    {
+        const SimulatedSkySettings sky = simulatedCamera_->skySettings();
+        resolved.site.telescope = "simulated";
+        resolved.site.apertureMm = sky.apertureMm;
+        resolved.site.focalLengthMm = sky.focalLengthMm;
     }
     return resolved;
 }
@@ -3288,7 +3311,8 @@ void MainWindow::showCollabDialog()
 void MainWindow::onCameraSupport()
 {
     std::vector<CameraFamilyPanel*> panels;
-    for (const auto& family : cameraFamilies_) panels.push_back(family.panel);
+    for (const auto& family : cameraFamilies_)
+        if (family.panel != simulatedCamera_) panels.push_back(family.panel);
     CameraSupportDialog dialog(panels, session_->isRunning(), this);
     // Checked once the window shows, so it does not appear late.
     QTimer::singleShot(0, &dialog, &CameraSupportDialog::checkAll);
@@ -3699,7 +3723,7 @@ void MainWindow::onConnectMount()
     if (guidingPanel_->mountKind() == GuidingPanel::MountKind::Simulated)
     {
         guider.requestConnect([pointing = simulatedPointing_] { return std::make_unique<SimulatedMount>(pointing); });
-        showMessage("Simulated mount: it moves the synthetic Moon. Use the Synthetic source.", 6000);
+        showMessage("Simulated mount: it moves the Moon of the simulated camera and of the Synthetic source, and nothing else.", 6000);
         return;
     }
     if (ascomDriver_.isEmpty())
@@ -4970,6 +4994,7 @@ std::unique_ptr<FrameSource> MainWindow::makeSource()
             return {};
         }
         if (CameraSettingsEditor* controls = camera->controls()) controls->alignRequestedRoi();
+        followMountInSimulation();
         return camera->makeSource();
     }
     const QString kind = ui_->sourceComboBox->currentData().toString();
@@ -5184,17 +5209,6 @@ void MainWindow::onMonitoringClicked()
     // the observer's own stop leaves it as it is.
     if (!monitoring && !askMountAtEnd()) return;
     if (monitoring) sessionRun_.reset();
-    if (!monitoring && activeCamera())
-    {
-        // Reopen with the requested controls, then read them back before any
-        // evidence frame. Never assign live Preview readbacks to buffered data.
-        if (!validateCameraSettings()) return;
-        bufferReadoutTimer_->stop();
-        session_->stop("monitoring settings boundary", true);
-        startStream(Session::Mode::Monitoring, true);
-        if (session_->isRunning()) beginSessionRun(false);
-        return;
-    }
     if (monitoring)
     {
         stopAfterPartnerChecks([this] {
@@ -5203,7 +5217,7 @@ void MainWindow::onMonitoringClicked()
         });
         return;
     }
-    if (session_->requestMonitoring(true))
+    if (beginMonitoring())
     {
         beginSessionRun(false);
         updateControls(); updateStatusLabel();
@@ -5372,6 +5386,7 @@ void MainWindow::onSourceKindChanged()
         ui_->fileLabel->clear();
         ui_->fileLabel->setToolTip({});
     }
+    followMountInSimulation();
     syncEffectiveSite();
     updateControls();
 }
@@ -5565,6 +5580,7 @@ void MainWindow::showLatestFrame()
         if (packet.detection)
         {
             latestDetection_ = packet.detection->summary;
+            liveAgent_->onView(*packet.detection);
             updateStabilizeReadout(latestDetection_);
         }
         // Track Flashes "before solve" ("Determine Lunar Coordinates"): accumulate

@@ -61,6 +61,10 @@ public:
     // Arcseconds along RA and Dec.
     [[nodiscard]] Offset skyOffset(Clock::time_point now);
     [[nodiscard]] Settings settings() const;
+    // Feature-118: how the mount behaves from now on, arcseconds and arcseconds per second.
+    void setMotion(double driftRa, double driftDec, double decBacklash, Clock::time_point now);
+    // The telescope points at the Moon again, as at the start.
+    void centre(Clock::time_point now);
     // Feature-32: whether the mount tracks, as the simulated mount reports
     // it. Only reported: the scene does not drift faster when it is off.
     void setTracking(bool tracking);

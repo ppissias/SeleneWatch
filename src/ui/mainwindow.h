@@ -63,6 +63,8 @@ class DisplayPanel;
 class HistogramPanel;
 class GuidingPanel;
 class LocalLunarSolver;
+class SimulatedCameraPanel;
+class TelescopeFollower;
 class LunarAtlasClient;
 class LunarAtlasPanel;
 class LunarFeaturePopup;
@@ -75,6 +77,9 @@ class TipsDialog;
 class AcknowledgementsDialog;
 class AboutDialog;
 class CollabDialog;
+class LiveAgent;
+class AgentDialog;
+class QHBoxLayout;
 class ReleaseChecker;
 class SimulatedPointing;
 class CameraFamilyPanel;
@@ -103,6 +108,8 @@ inline constexpr const char* kPolarAlignmentDisabledTip =
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
+    // Feature-119: the observer's agent uses the same functions as the controls.
+    friend class LiveAgent;
 
 public:
     // Empty outputRoot writes beside the executable. Tests supply an isolated
@@ -273,6 +280,14 @@ private:
     };
     [[nodiscard]] ResolvedSite resolvedObservingSite(bool forStillImage = false) const;
     void syncEffectiveSite();
+    // Feature-118, in mainwindow_simulation.cpp.
+    void setupSimulatedCamera();
+    void followMountInSimulation();
+    // Feature-119, in mainwindow_agent.cpp.
+    void setupAgent(QHBoxLayout* row);
+    void askMyAgent();
+    void showAgentDialog();
+    bool beginMonitoring();
     // Feature-32, in mainwindow_session_end.cpp.
     struct SessionRun
     {
@@ -594,6 +609,15 @@ private:
     // Moves the synthetic Moon for the simulated mount. Shared with the
     // synthetic source and the simulated mount on the guide thread.
     std::shared_ptr<SimulatedPointing> simulatedPointing_;
+    SimulatedCameraPanel* simulatedCamera_{nullptr};
+    // Shared with the camera thread, which asks it for each frame.
+    std::shared_ptr<TelescopeFollower> telescopeFollower_;
+    QTimer* simulatedMountTimer_{nullptr};
+    // Feature-119: the observer's agent, its window, its button and the line that says it has access.
+    LiveAgent* liveAgent_{nullptr};
+    AgentDialog* agentDialog_{nullptr};
+    QToolButton* agentButton_{nullptr};
+    QWidget* agentLine_{nullptr};
     QString ascomDriver_;
     int frameShortSide_{0};
     FramePtr latestFrame_;

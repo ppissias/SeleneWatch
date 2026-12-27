@@ -1,8 +1,18 @@
 #include "mounts/ascom_mount.h"
 
-#include <format>
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <format>
 #include <stdexcept>
+#include <string_view>
+
+bool isAscomSimulator(const std::string& progId)
+{
+    constexpr std::array<std::string_view, 5> known{"ASCOM.Simulator.Telescope", "ASCOM.OmniSim.Telescope",
+        "OmniSim.Telescope", "ScopeSim.Telescope", "EQMOD_SIM.Telescope"};
+    return std::ranges::find(known, progId) != known.end();
+}
 
 #if defined(_WIN32) && defined(SELENEWATCH_WITH_ASCOM)
 
@@ -436,6 +446,35 @@ void AscomMount::stopTracking()
     driver_->telescope.put(L"Tracking", off);
 }
 
+struct AscomSimulatorPosition::Reader
+{
+    explicit Reader(const std::string& progId)
+        : apartment(COINIT_MULTITHREADED)
+        , telescope(progId, "The ASCOM telescope simulator")
+    {
+    }
+    ComApartment apartment;
+    Dispatch telescope;
+};
+
+AscomSimulatorPosition::AscomSimulatorPosition(const std::string& progId)
+{
+    if (!isAscomSimulator(progId)) throw std::invalid_argument(progId + " is not a telescope simulator.");
+    reader_ = std::make_unique<Reader>(progId);
+    if (reader_->telescope.getBool(L"Connected")) return;
+    Variant on;
+    on.value = boolVariant(true);
+    reader_->telescope.put(L"Connected", on);
+}
+
+// Released without a disconnect: the program's own mount connection may still use the simulator.
+AscomSimulatorPosition::~AscomSimulatorPosition() = default;
+
+AscomSimulatorPosition::Position AscomSimulatorPosition::read()
+{
+    return {15 * reader_->telescope.getDouble(L"RightAscension"), reader_->telescope.getDouble(L"Declination")};
+}
+
 bool ascomAvailable()
 {
     CLSID id{};
@@ -488,6 +527,17 @@ MountState AscomMount::state() { return {}; }
 std::optional<MountPointing> AscomMount::pointing() { return {}; }
 void AscomMount::pulseGuide(GuideDirection, int) {}
 void AscomMount::stopTracking() {}
+
+struct AscomSimulatorPosition::Reader
+{
+};
+
+AscomSimulatorPosition::AscomSimulatorPosition(const std::string&)
+{
+    throw std::runtime_error("This build of SeleneWatch has no ASCOM adapter.");
+}
+AscomSimulatorPosition::~AscomSimulatorPosition() = default;
+AscomSimulatorPosition::Position AscomSimulatorPosition::read() { return {}; }
 
 bool ascomAvailable()
 {

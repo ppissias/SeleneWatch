@@ -313,7 +313,7 @@ std::optional<FeatureLock> FeatureLock::take(const Frame& frame, LockRegion regi
         const DiskCentroidSample centroid = measureDiskCentroid(frame, clamped);
         if (centroid.valid)
         {
-            const double highest = frameMaxCode(frame);
+            const double burntOut = frameBurntOutCode(frame);
             size_t saturated = 0;
             double sum = 0.0, sumSq = 0.0;
             const size_t total = static_cast<size_t>(clamped.width) * clamped.height;
@@ -322,7 +322,7 @@ std::optional<FeatureLock> FeatureLock::take(const Frame& frame, LockRegion regi
                 {
                     const double v = frameIntensity(frame, x, y);
                     sum += v; sumSq += v * v;
-                    if (v >= highest - 0.5) ++saturated;
+                    if (v >= burntOut - 0.5) ++saturated;
                 }
             const double satFrac = total > 0 ? static_cast<double>(saturated) / static_cast<double>(total) : 0.0;
             if (satFrac <= kMaxSaturatedFraction)
@@ -372,11 +372,11 @@ std::optional<FeatureLock> FeatureLock::take(const Frame& frame, LockRegion regi
     lock.bayer_ = frame.bayer;
     LockQuality& quality = lock.quality_;
 
-    const double highest = frameMaxCode(frame);
+    const double burntOut = frameBurntOutCode(frame);
     size_t saturated = 0;
     for (int y = y0; y < y0 + rows * binning; ++y)
         for (int x = x0; x < x0 + columns * binning; ++x)
-            if (frameIntensity(frame, x, y) >= highest - 0.5) ++saturated;
+            if (frameIntensity(frame, x, y) >= burntOut - 0.5) ++saturated;
     quality.saturatedFraction = static_cast<double>(saturated) / (static_cast<double>(columns) * rows * binning * binning);
     if (quality.saturatedFraction > kMaxSaturatedFraction)
     {

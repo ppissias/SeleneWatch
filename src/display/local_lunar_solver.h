@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <vector>
 
 // Selenographic ephemeris computed from UTC time and optional observing site.
 struct LunarEphemeris
@@ -57,6 +58,28 @@ struct LocalLunarSolveOptions
 // allowSourceFallback is true, in the build/source tree); returns empty if absent.
 [[nodiscard]] QString defaultLunarMapDirectory(bool allowSourceFallback = true);
 
+// Where the Moon stands in a picture: its centre and radius in pixels, turned
+// counter-clockwise from north up, and mirrored left to right with parity -1.
+struct MoonPlacement
+{
+    double centreX{0}, centreY{0};
+    double radiusPx{0};
+    double rotationDeg{0};
+    int parity{1};
+};
+
+// The light that comes from each place of the Moon, for the simulated camera
+// (Feature-118), row by row. Linear, not stretched for display.
+struct MoonLight
+{
+    int width{0}, height{0};
+    // Light of the Earth: how bright the ground is, 1 for the average of the near side.
+    std::vector<float> ground;
+    // Light of the Sun: 1 is the average of the full Moon. Real slopes, and the
+    // shadows that mountains cast.
+    std::vector<float> sunlit;
+};
+
 // Thread-safe offline lunar plate solver that loads the bundled NASA LROC/LOLA
 // nearside maps once, caches the synthetic rendered Moon and its features across
 // consecutive solves in the same session, and returns a standard LunarView.
@@ -87,6 +110,13 @@ public:
     [[nodiscard]] QByteArray renderSyntheticMoonJpeg(const LunarEphemeris& eph,
         double radiusPx, int width, int height, bool shaded = true,
         double rotationDeg = 0.0, int parity = 1);
+
+    // The Moon's light at any scale, without the limits of the picture above. The
+    // maps have a point every 1.3 km for the ground and every 1.9 km for the
+    // relief. False when they could not be loaded. Takes a second for the shadows
+    // of a new Sun direction, less afterwards.
+    [[nodiscard]] bool moonLight(const LunarEphemeris& eph, const MoonPlacement& placement,
+        int width, int height, MoonLight& out);
 
     // Thread-safe, non-blocking LOLA elevation query (km relative to 1737.4 km mean sphere).
     // Returns empty if the NASA maps are not loaded yet or the point is outside nearside bounds.

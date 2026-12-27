@@ -1,4 +1,5 @@
 #include "autotune/auto_tune.h"
+#include "guiding/feature_lock.h"
 #include "sky/sky_exposure.h"
 #include "autotune/auto_tune_watch.h"
 #include "session/blip_injector.h"
@@ -306,6 +307,7 @@ private slots:
     void theEarthshineAreaLeavesTheGlareHaloOut();
     void aRealCrescentsGlareHaloIsLeftOut();
     void theAreaHistogramShowsTheMeasuredSamples();
+    void aTwelveBitCameraIn16BitsBurnsOutBelowTheHighestCode();
     void nativeAreaCountsClippedShapes();
     void aTightCropMeasuresTheBoxAlone();
     void eachWorkflowReachesItsAim();
@@ -634,6 +636,26 @@ void AutoTuneTest::nativeAreaCountsClippedShapes()
         QVERIFY(!measure(DetectionMask::rectangle(3, 0, 10, 10)));
         QVERIFY(f.data == before && f.timestamp == stamp);
     }
+}
+
+void AutoTuneTest::aTwelveBitCameraIn16BitsBurnsOutBelowTheHighestCode()
+{
+    // Such a camera gives its 4095 as 65520.
+    Frame frame;
+    frame.width = frame.height = 100;
+    frame.significantBits = 16;
+    frame.format = PixelFormat::Mono16;
+    frame.data.resize(20000);
+    for (int i = 0; i < 10000; ++i)
+        qToLittleEndian<quint16>(static_cast<quint16>(i % 100 < 70 ? 65520 : 30000 + 16 * (i % 7)), frame.data.data() + 2 * i);
+    const auto histogram = areaHistogram(frame, {}, 1);
+    QVERIFY(histogram);
+    QCOMPARE(histogram->atMax, 0.7);
+    const auto brightness = measureBrightness(frame, {}, true);
+    QVERIFY(brightness && brightness->atMax > 0.6);
+    std::string refusal;
+    QVERIFY(!FeatureLock::take(frame, {10, 10, 80, 80}, refusal));
+    QVERIFY2(refusal.find("saturated") != std::string::npos, refusal.c_str());
 }
 
 void AutoTuneTest::theAreaHistogramShowsTheMeasuredSamples()

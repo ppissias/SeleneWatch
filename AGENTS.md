@@ -9,7 +9,7 @@ This file is the big picture. Keep it in mind for every change. The details are 
 One `Session` runs the whole path of a frame. The window and `SeleneWatchCli` both use it, so what the observer sees live and what a batch scan finds come from the same code.
 
 ```text
-camera, recording or synthetic source
+camera, simulated camera, recording or synthetic source
   └─ Session::onFrame (source thread): a requested test flash is drawn in, then the frame is PUBLISHED: read-only for everyone
        ├─ RecordingWriter    continuous recording, when it is on
        ├─ SkyTimelapse       time-lapse beside the slow sky watch, while Monitoring
@@ -27,6 +27,7 @@ camera, recording or synthetic source
 - **Three checks look for flashes** in the same frames: standard detection, enhanced detection and the faint search. They share the mask, **Ignore brighter than**, its margin and the stabilization. One flash gets one recording, whichever of them finds it.
 - **A clip can start in five ways:** the detector, **Save now**, a faint find that no other clip has, a partner's flash (Recover), and the transit watch of a time-lapse. All of them end in `EventWriter`.
 - **Watch together:** the window passes flashes from `Session` to `CollabDialog`, and `CollabClient` sends small messages to the Go server. No video is sent. SeleneWatch, the server and the Python client share one protocol.
+- **The observer's AI agent** prepares a watch: `SeleneWatchCli live` → `AgentLinkServer` → `LiveAgent` in the window, which calls what the buttons call. A trial is Monitoring into a folder of its own.
 - **The nightly report** is built from the saved files, not from memory. What was not written to a file cannot appear in it.
 - **Time-lapse processing** (`ResharpenDialog`) works on saved stacks after the capture. It shares its stacking and alignment code (`stack_processor`, `tile_alignment`) with the live time-lapse.
 
@@ -66,7 +67,8 @@ The maintainer decided these. Do not propose the opposite again without new fact
 - **Suspicious spots are labelled, not thrown away.** Many real faint flashes last one frame. ([Feature-79](implemented%20features.md#feature-79--fewer-false-flash-candidates-on-an-earthlit-crescent))
 - **The three flash checks stay side by side.** Standard detection always runs, and it tells the group. The faint search is on from the start and saves clips, but it sends nothing to a group. Enhanced detection is an option. ([Feature-112](implemented%20features.md#feature-112--three-checks-side-by-side-and-one-recording-for-each-flash), [Feature-113](implemented%20features.md#feature-113--the-faint-search-always-saves-clips-and-one-margin-for-all-three-checks))
 - **What is not watched is set in one place.** **Ignore brighter than** and its margin apply to all three checks exactly as the observer set them. ([Feature-113](implemented%20features.md#feature-113--the-faint-search-always-saves-clips-and-one-margin-for-all-three-checks))
-- **The program measures the noise, the observer chooses K.** **Measure noise level** offers a K; the starting settings stay K 6 with 8 pixels. No other advice on detection settings, by the program or by an AI agent. ([Feature-109](implemented%20features.md#feature-109--k-close-to-the-noise-a-fine-bar-the-measured-noise-level-and-auto-tune), [Feature-103](implemented%20features.md#feature-103--the-faintest-flash-you-would-catch-now), [Feature-102](features.md#feature-102-decisions))
+- **The program measures the noise, the observer chooses K.** **Measure noise level** offers a K; the starting settings stay K 6 with 8 pixels. No other advice on detection settings by the program. An AI agent gives none for an earlier night. ([Feature-109](implemented%20features.md#feature-109--k-close-to-the-noise-a-fine-bar-the-measured-noise-level-and-auto-tune), [Feature-103](implemented%20features.md#feature-103--the-faintest-flash-you-would-catch-now), [Feature-102](features.md#feature-102-decisions))
+- **An agent may set everything in a live setup, and the observer starts the watch.** It sees the picture, the measured noise and a trial, so it may also choose K. There is no command that starts a watch, and no **Put my settings back**. ([Feature-119](implemented%20features.md#decisions-of-the-maintainer-on-feature-119))
 - **The obstruction map says what the camera can see.** It does not limit where the telescope travels. ([Feature-95, fix 8](features.md#decision-on-fix-8-23-december-2026))
 - **While observing, the mount gets only guide pulses,** and a stop of tracking at the end if the observer chose it. Slews exist only in supervised polar alignment, each with its own approval. The one planned exception, small checked GoTos on alt-azimuth mounts, is not built. ([Mount guiding](PROJECT_DESCRIPTION.md#mount-guiding), [Feature-71](features.md#feature-71--guiding-on-alt-azimuth-mounts))
 - **The polar alignment assistant stays switched off** (`kPolarAlignmentEnabled`) until somebody has tried it on a real mount. ([Feature-116](implemented%20features.md#feature-116--stabilization-on-from-the-start-polar-alignment-switched-off-and-missing-credits))
@@ -88,6 +90,8 @@ Read these before changing code: [evidence rules](PROJECT_DESCRIPTION.md#4-evide
 | Guiding, polar alignment | `guiding/`, `mounts/`, `sky/`, `session/polar_sequence` | [Polar alignment](PROJECT_DESCRIPTION.md#polar-alignment), [Mount guiding](PROJECT_DESCRIPTION.md#mount-guiding) |
 | Lunar Atlas and solving | `display/`, `ui/lunar_atlas_*` | [MANUAL, Lunar Atlas](MANUAL.md#lunar-atlas), [Code organization](DEVELOPER.md#10-code-organization-and-extension-boundaries) |
 | Cameras | `cameras/`, `ui/cameras/` | [Camera support](PROJECT_DESCRIPTION.md#camera-support), "A camera family" in [How to add](DEVELOPER.md#3-how-to-add) |
+| The observer's agent | `ui/live_*`, `ui/agent_dialog`, `ui/mainwindow_agent.cpp`, `remote/agent_link` | [MANUAL 1.10](MANUAL.md#110-letting-your-ai-agent-set-up-a-watch-experimental), [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch) |
+| Simulated camera | `simulation/`, `ui/cameras/simulated_camera_panel` | [MANUAL, The simulated camera](MANUAL.md#the-simulated-camera), [Feature-118](implemented%20features.md#feature-118--a-simulated-camera-with-a-real-looking-moon) |
 | Reports and saved files | `recording/` | [MANUAL section 8](MANUAL.md#8-the-report-and-the-saved-files) |
 | Batch scans | `cli/`, `ui/batch_scan_dialog` | [MANUAL, Annex B](MANUAL.md#annex-b-command-line-scanner-selenewatchcli) |
 

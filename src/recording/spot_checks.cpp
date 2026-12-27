@@ -108,7 +108,7 @@ SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIn
     // The shape on the trigger frame, from pixels clearly above the noise.
     double total = 0, peak = 0, sx = 0, sy = 0;
     std::vector<std::array<double, 3>> points;
-    const double fullScale = frameMaxCode(trigger);
+    const double fullScale = frameBurntOutCode(trigger);
     for (int dy = -kBox; dy <= kBox; ++dy)
         for (int dx = -kBox; dx <= kBox; ++dx)
         {

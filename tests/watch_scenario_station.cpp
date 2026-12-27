@@ -47,8 +47,7 @@ class Station : public QObject
 public:
     Station(const ScenarioTelescope& telescope, const QString& folder)
         : telescope_(telescope), folder_(folder),
-          camera_(telescope.recording.isEmpty() ? std::make_unique<ScenarioCamera>(telescope,
-              drawScenarioMoon(telescope, QDateTime::currentMSecsSinceEpoch()), folder + "/camera_frames.csv") : nullptr),
+          camera_(telescope.recording.isEmpty() ? std::make_unique<ScenarioCamera>(telescope, folder + "/camera_frames.csv") : nullptr),
           window_(std::make_unique<MainWindow>(nullptr, folder + "/output", camera_ ? camera_->api() : std::make_shared<FakeZwoApi>()))
     {
         window_->setLunarMapDirectory(defaultLunarMapDirectory());

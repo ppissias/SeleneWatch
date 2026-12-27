@@ -306,10 +306,8 @@ CameraSettingsEditor::CameraSettingsEditor(RoiConstraints constraints,QWidget* p
     connect(drawRoi_,&QToolButton::toggled,this,&CameraSettingsEditor::roiDrawingChanged);
     connect(fullRoi_,&QToolButton::clicked,this,[this] {
         if (sensorWidth_<=0 || sensorHeight_<=0) return;
-        const int bw=binnedWidth(),bh=binnedHeight();
-        const AlignedRoi full=alignRoi(bw,bh,constraints_,0,0,bw,bh,false);
-        applyAlignedToBoxes(full);
-        emit roiApplyRequested(QString("Camera ROI reset to full sensor (%1 × %2).").arg(full.width).arg(full.height));
+        requestFullRoi();
+        emit roiApplyRequested(QString("Camera ROI reset to full sensor (%1 × %2).").arg(width_->value()).arg(height_->value()));
     });
     connect(centerRoi_,&QToolButton::clicked,this,[this] {
         if (sensorWidth_<=0 || sensorHeight_<=0) return;
@@ -411,6 +409,18 @@ AlignedRoi CameraSettingsEditor::setDrawnRoi(const QRect& previewRegion)
     const AlignedRoi aligned=alignRoi(bw,bh,constraints_,sensorX,sensorY,sensorW,sensorH,true);
     applyAlignedToBoxes(aligned);
     return aligned;
+}
+void CameraSettingsEditor::requestFullRoi()
+{
+    const int bw=binnedWidth(),bh=binnedHeight();
+    applyAlignedToBoxes(alignRoi(bw,bh,constraints_,0,0,bw,bh,false));
+}
+bool CameraSettingsEditor::requestFormat(PixelFormat format)
+{
+    const int index=format_->findData(static_cast<int>(format));
+    if (index<0) return false;
+    format_->setCurrentIndex(index);
+    return true;
 }
 AlignedRoi CameraSettingsEditor::alignRequestedRoi()
 {

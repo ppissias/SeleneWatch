@@ -27,6 +27,7 @@ SeleneWatch uses a camera on a telescope or a fixed lens pointed at the sky. Aft
    - [1.7 Measure](#17-measure)
    - [1.8 Ending a session by itself](#18-ending-a-session-by-itself)
    - [1.9 Checking on SeleneWatch from your phone](#19-checking-on-selenewatch-from-your-phone)
+   - [1.10 Letting your AI agent set up a watch (experimental)](#110-letting-your-ai-agent-set-up-a-watch-experimental)
 2. [Watching the sky](#2-watching-the-sky)
 3. [Time-lapses of the Moon and the planets](#3-time-lapses-of-the-moon-and-the-planets)
 4. [Shadows crossing the Moon](#4-shadows-crossing-the-moon)
@@ -44,6 +45,7 @@ SeleneWatch uses a camera on a telescope or a fixed lens pointed at the sky. Aft
    - [The recording viewer](#the-recording-viewer)
    - [What is in the output folder](#what-is-in-the-output-folder)
 9. [Test signals](#9-test-signals)
+   - [The simulated camera](#the-simulated-camera)
 10. [Troubleshooting](#10-troubleshooting)
 11. [What has been tested](#11-what-has-been-tested)
 - [Lunar Atlas](#lunar-atlas)
@@ -83,7 +85,7 @@ To guide a mount (for the Moon and the planets), install the [ASCOM Platform](ht
 **The mode bar** at the very top switches between the five workspaces — **Flashes**, **Shadows / crossings**, **Sky**, **Time-lapse**, and **Lunar Atlas** — each with its own icon, colour accent, top-bar badge, and right-sidebar header banner (in **Red night vision**, icons and contrast replace non-red colours). Choosing a mode selects the matching watch, swaps the right sidebar to that mode's controls (**Detection**, **Time-lapse**, or **Lunar Atlas**), and updates the primary start action without resetting settings. Right beside them on the same bar, highlighted **Tools** buttons (**Camera settings**, **Guiding**, **Polar alignment**, **Display**) open or hide floating instrument windows (which can also be docked by dragging) without crowding the sidebar. **Polar alignment** is [switched off in this release](#polar-alignment-assistant).
 
 **The command bar** below it holds what you use most:
-- **Source**: a camera, a recording, or the synthetic test scenes (with testing tools on). **Connect at startup** opens the same camera next time.
+- **Source**: a camera, a recording, or, with testing tools on, the synthetic test scenes and the [simulated camera](#the-simulated-camera). **Connect at startup** opens the same camera next time.
 - **Start preview** and then **Stop**; once Preview is running, **Start monitoring** / **Stop monitoring** (or **Start time-lapse** / **Stop time-lapse** in **Time-lapse**, or **Identify Moon** in **Lunar Atlas**); **Save now**, which saves a clip by hand while monitoring; and **Record** with an optional number of frames ([chapter 7](#7-recording-every-frame)). Preview always comes first—even for recordings—so you can check framing, exposure, and anchor/lock boxes before starting a session.
 - **Detector learning period:** Whenever a stream starts (or after a watch change or detector reset), the detector adapts to the scene's background and noise for one **Reference time** (`2 s` by default for Moon and Fast sky, `10 s` for Slow sky, capped at `15 s`). During this countdown, **Peak σ** feedback and triggers pause with a clear *Adapting detector to the scene…* progress bar so startup spikes never distort the graph or fire false clips, while your sliders and profiles stay editable. Once Preview has adapted, pressing **Start monitoring** arms immediately.
 - **Ends** and **Change…**: when the session ends by itself ([1.8](#18-ending-a-session-by-itself)).
@@ -162,6 +164,7 @@ If the load stays high, try a smaller capture area or a lower frame rate. In Fla
    - **A camera.** Press **Refresh cameras** in its panel and choose your camera.
    - **Recording file**, then **Open…**: a SER file, or an uncompressed AVI. When FireCapture's log file is beside it, its start time, exposure, gain and frame rate are used. **Speed** plays it in real time or as fast as possible. Tick **Loop first … s** to repeat the start of the recording and choose how each lap transitions: **Reset each lap** restarts the detector and history at every wrap, **Continuous (ping-pong)** plays forward and backward with no jump at the ends so the detector and history run as one uninterrupted stream, and **Continuous (wrap)** wraps back to the start without resetting the detector.
    - **Synthetic** (with **View → Testing tools** on): a cratered Moon, or a starry sky with a horizon, depending on what you watch. Useful for practice without hardware.
+   - **Simulated camera (testing)** (with testing tools on): the Moon as your own telescope would show it, with real controls. See [The simulated camera](#the-simulated-camera).
 2. Press **Start preview**. Nothing is saved in Preview unless you press **Record**. While a recording's index is being read, **Cancel start** clears the request. Choosing another file or source also clears it. Start the new source when you are ready.
 3. In the camera's panel, set **Exposure**, **Gain**, **Offset** and the other controls with their sliders or by typing a value. When a camera is first connected, SeleneWatch starts its speed and USB bandwidth / USB traffic controls at their fastest settings for maximum frame rate (you can lower them if a shared USB hub drops frames). **Exposure range** sets the slider's steps for what you watch (**Planetary**, up to 20 ms; **Fast**, 5 to 100 ms; **Sky**, 50 ms to 5 s), and changes by itself when you change what you watch. Changes reach the camera within a moment; the detector then relearns the background for a few seconds (**Settling**). Changing the raw format, the binning, or a typed region of interest needs **Apply settings**, which restarts Preview briefly.
    - **Region of interest:** **Draw ROI** and drag a box on the image to crop the sensor to it at once; or choose a centred crop under **ROI preset**; **Center** centres the crop and **Full** returns to the whole sensor. Each camera's own rules for crop sizes are applied for you.
@@ -453,6 +456,44 @@ The phone must be on the same network as the computer, normally your home Wi-Fi.
 **Safety.** The page answers only devices on your local network, and only with the access key that is in the QR code. **New key…** makes a new key, so addresses saved with the old one stop working. The page shows nothing about where your site is.
 
 **Away from home.** The page works only on the same network. Rather than opening a port on your router, install a private network app such as [Tailscale](https://tailscale.com) on the computer and the phone; its address then appears under **Address** too.
+
+### 1.10 Letting your AI agent set up a watch (experimental)
+
+If you use an AI agent that can run commands on your computer, such as Claude Code, Codex or Gemini CLI, it can prepare a watch for you. It looks through the camera, sets the exposure, calibrates and guides the mount, leaves out what disturbs, sets the detection, and tries it all on the live picture. **You start the watch yourself.** The agent has no command for it.
+
+**This is experimental.** So far it has only been tried with the [simulated camera](#the-simulated-camera) and with simulated mounts, not under a real sky. SeleneWatch says so each time before it lets an agent in. Look at what the agent set before you start.
+
+**How to use it:**
+
+1. Point the telescope at the Moon and focus. The agent cannot do either.
+2. Choose **Flashes**, **Shadows / crossings** or **Time-lapse** at the top. If you use a mount, choose it under **Guiding**.
+3. Click **Ask my agent…** at the top of the window, read the warning and choose **Continue**.
+4. Under **Set up this watch**, click **Copy prompt and let the agent in**, and paste the text into your agent. You can read and change the text first.
+5. Wait for the agent's answer. It tells you what it chose and why, what its last trial showed, and what it is not sure about.
+6. Start the watch. **Every start turns guiding off, for safety**, so turn it on again under **Guiding** afterwards. The calibration stays valid.
+
+![The window while an agent works](docs/images/manual-agent.png)
+
+*Simulated camera, five days after new Moon. The agent has calibrated the simulated mount, exposed for the dark side, set the lock box and turned guiding on. At the bottom right the window shows its last step and **Stop agent**.*
+
+![The small window with the text and the changes](docs/images/manual-agent-changes.png)
+
+*The small window has the text to copy, and below it every setting that the agent changed, with the value before.*
+
+**What you should know:**
+
+- **You stay in control.** You can use every button while the agent works. **Stop agent**, at the bottom of the window, ends what it is doing and closes the way in. Closing SeleneWatch closes it too.
+- **Its settings stay.** They are saved for the next night, as if you had set them yourself.
+- **During a watch the agent can only look.** Every change is refused while a watch, a recording or a time-lapse runs. While a group watch is open, trials are refused too.
+- **The mount gets only guide pulses.** The agent cannot turn the telescope or switch tracking on or off.
+- **What the agent sees:** the live picture, the settings, and in the trials what triggered. Its answers hold no name, no position of your site and no serial number. If your agent runs in the cloud, it sends the pictures to its provider.
+- **Only programs of your own Windows user can get in,** and only with the code in the copied text. The code is new each time. Nothing goes through the network.
+
+**The trial.** The agent can start a trial of 20 seconds to 5 minutes. It is a real watch with your settings, but it is saved under `agent/trials` and not among your watches. It ends by itself. In **Flashes** it can draw a few test flashes of known brightness, marked as test data, to see which of them the settings catch. A real flash during a trial is saved like in a watch. In **Time-lapse** a trial takes one burst and shows the stack.
+
+**Asking a question.** The second page, **Ask a question**, copies a text for anything else: a report, a clip, your recordings, or SeleneWatch itself. It tells the agent where the manual, the reports and your files are, and which watch was the last one. It gives no access to the camera. The files themselves can hold your name, your site and the camera's serial number, and the text asks the agent to keep them out of its answers.
+
+**For agents.** The commands are `SeleneWatchCli live --code CODE …`. `help` lists all of them with what they do, and every answer is one JSON document. See [Annex B](#live-commands-for-an-agent).
 
 ---
 
@@ -1579,6 +1620,9 @@ Light from the Moon passes through moving air and the telescope, so a point of l
         test-runs/host-<UTC>/        Test Lab demo fleet host runs (marked simulated; no videos)
         client/watch-<UTC>-<group>/  Client runs (client_session.jsonl, evidence_index.json, my_evidence.csv, client_report.html)
     collab_cache/                    temporary copies for Recover (deleted after each check, on stop and on exit)
+    agent/                           made for your own AI agent (when used); you can delete it at any time
+        pictures/                    pictures of the live image that it looked at
+        trials/                      its trials: one folder for each, like a watch or a time-lapse
     recordings/<UTC>/                recordings made in Preview (`recording.ser`, `frames.txt`, `recording.txt`; plus `lunar_atlas_overlay.png`, `lunar_atlas.txt`, `lunar_atlas.json` when recorded in Lunar Atlas with an active solve). Replaying an undated file names the folder with the current UTC time (`recorded_at_utc`), keeps the source frame intervals in `recording.ser` anchored at save time, and records capture UTC as `unknown` in `recording.txt`.
     timelapses/<UTC start>/
         stacks/                      each stack, as 32-bit FITS
@@ -1626,6 +1670,38 @@ With **View → Testing tools** on, the **Test flash** bar adds a known signal t
 
 Every frame a test signal touches is marked as test data, and so is every clip that contains it. In a [group watch](#how-a-watch-ends), test flashes stay on your PC: partners get no notice and no report of them, and a check never counts them as evidence. You can therefore test your sensitivity during a watch. To try a group watch with invented flashes, use its **Test Lab**. Nothing is added while a recording runs. Turn testing tools off before observing for real.
 
+### The simulated camera
+
+With **View → Testing tools** on, **Source** also offers **Simulated camera (testing)**. It shows the Moon as your own telescope would show it and reacts to exposure, gain, offset, format and region of interest like a real camera. You can practise a whole evening indoors: set the exposure, calibrate and guide, add test flashes, or try [your agent](#110-letting-your-ai-agent-set-up-a-watch-experimental).
+
+![The Moon in the simulated camera](docs/images/manual-simulated-camera.png)
+
+*Two simulated pictures, with an 80 mm telescope of 580 mm and an ASI120MM. Left: four days after new Moon, exposed for the dark side. Right: half Moon, exposed for the sunlit part. Both are a little brightened here. The Moon comes from NASA's maps.*
+
+The usual camera controls are in its panel. Below them, **Simulated telescope, Moon and air** holds the rest:
+
+| Control | What it does | Starts at |
+| --- | --- | --- |
+| **Aperture**, **Focal length** | The telescope. More aperture gives more light and a sharper picture. | Your **Site & instrument** |
+| **Camera angle**, **Mirrored, as by a star diagonal** | How the camera sits. Guiding has to find it out by calibration. | 0°, off |
+| **The Moon's phase of now**, **Phase** | The real phase, or one that you choose. The side that the Moon turns to us is always the one of now. | Now |
+| **Seeing**, **Speed of the air** | How wide a point of light is, and how fast the picture shakes and boils | 3″, 1 × |
+| **Noise** | 1 is the noise that light and sensor really have | 1 × |
+| **Scattered light** | The glow of the sunlit part over the dark side. Haze gives more. | 1 × |
+| **Mount drift**, **Dec backlash** | For the simulated mount: how fast the Moon moves away, and the slack in the gear | 0.10 and 0.25″/s, 0″ |
+| **Centre the Moon** | Puts the Moon back to the middle of the sensor | |
+
+The camera is an ASI120MM or an ASI178MM, both mono. There are no colours, planets, clouds or satellites.
+
+**The picture moves with the mount** that you choose under **Guiding**: with the **Simulated mount**, or with an **ASCOM telescope** when you choose the simulator of the ASCOM Platform (`ASCOM.Simulator.Telescope`). The picture then follows its pulses and slews. It never follows a real mount. Two settings of that simulator matter:
+
+- **Switch its tracking on.** It is off after every start, and the Moon then runs out of the picture.
+- **Lower its guide rate.** With the usual 15″ per second, SeleneWatch refuses to calibrate at normal frame rates, because one pulse would move the picture too fast. 10″ per second worked with an 80 mm telescope of 600 mm.
+
+**How real is it?** The light and the noise of the dark side were measured on clips of two evenings in December 2026, with an 80 mm and an 8-inch telescope and an ASI120MM. Other phases, telescopes and cameras are calculated. NASA's maps have one point for about 1.3 km on the Moon, so the finest details look soft at long focal lengths.
+
+Every file made with this camera says that it is test data.
+
 ---
 
 ## 10. Troubleshooting
@@ -1668,6 +1744,7 @@ Every frame a test signal touches is marked as test data, and so is every clip t
 | **Measure** | Automated tests with known pixel values, a recorded crescent and simulated lunar edges |
 | **Reading recordings & AVI export** | 352 AVI and SER files from 2010 to 2019 read, with FireCapture's times; uncompressed AVI export (**Export AVI…**) tested across mono, raw mosaic, Bayer colour, 10–16-bit reductions, OpenDML > 1 GB, and real 8-bit SERs up to 2.5 GB verified frame-for-frame identical and played in Windows Media Player. **Waiting for checks in ALFI / LunarScan and a real colour camera recording** |
 | **Batch scanning & CLI (`SeleneWatchCli`)** | Automated tests for desktop **Results → Batch scan recordings…** (selective folder/file inspection, batch execution, and per-recording reports) and CLI single files, recursive folders, watch-folder exclusion, `--scan-only` vs full clip parity, crossings on AVI, `K` just above the measured noise (quiet recordings, recordings full of flashes, and recordings too short to measure), lunar edge-artifact filtering, profiles/config overrides, and `--resume`; verified on public-domain NASA ISS transit and lunar impact flash sequences, real planetary folders, and packaged Release smoke checks |
+| **Your AI agent (experimental)** | Automated tests, and setups of **Flashes**, **Shadows / crossings** and **Time-lapse** by an agent with only the copied text, with the simulated camera at Moon phases of 3 to 10 days, with the simulated mount, the ASCOM simulator and without a mount. **Waiting for a night under the Moon** |
 | **The window** | Automated tests of the window offscreen, and tests on the real Windows desktop |
 
 The design, the measurements and the history of each feature are recorded in [implemented features.md](implemented%20features.md) and [docs/](docs/).
@@ -1855,6 +1932,28 @@ A learning period longer than the recording leaves nothing to scan. Use `--no-wa
 ### Frames with limited patch search
 
 **Limited patch search** means that too many pixels changed to check every small patch. SeleneWatch still checks quieter areas where possible. It ignores partial shapes that touch an omitted patch. The batch report counts these frames under **Frames with limited patch search** (`limited_frames` in JSON and CSV). Check that count even when there were no candidates. A quiet result on those frames can miss events in the busiest areas.
+
+### Live commands for an agent
+
+`SeleneWatchCli live --code CODE …` talks to the window that is open now. The code comes from [**Ask my agent…**](#110-letting-your-ai-agent-set-up-a-watch-experimental). Each command prints one JSON document with `ok`, and with `problem` when something was refused. The window does what its own buttons and boxes do, so a value out of range is refused with its limits.
+
+| Command | What it does |
+| --- | --- |
+| `help` | All commands with their options |
+| `status` | What is set and running now, and all changes of the agent |
+| `look` | Saves a picture of the live image and gives its path |
+| `measure` | Brightness and noise of an area, and how wide a point of light is |
+| `preview` | Starts the live picture |
+| `camera` | Exposure, gain, offset, format and region of interest, or finds the exposure for an area |
+| `lock` | Sets or releases the lock box, or suggests three places |
+| `guide` | Connects the mount you chose, calibrates, turns guiding on or off, or measures for a minute how well it holds |
+| `mask` | Leaves an area out of the search |
+| `detect`, `timelapse` | The settings of the two panels |
+| `noise` | **Measure noise level** |
+| `trial` | Tries the settings for 20 seconds to 5 minutes, or takes one burst of a time-lapse |
+| `wait` | Waits for a command that takes longer than 90 seconds |
+
+The exit code is `0` when the command was done and `1` when it was refused or no window answered.
 
 ### Batch outputs and exit codes
 

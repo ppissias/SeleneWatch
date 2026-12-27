@@ -34,6 +34,8 @@ public:
 
     [[nodiscard]] TimelapseSettings settings() const;
     void setSettings(const TimelapseSettings& settings);
+    // As if the observer had set them: also saved for the next night.
+    void applySettings(const TimelapseSettings& settings);
     void setTransitOptions(bool moonWatch, bool hasSavedSettings, bool editable, bool stabilized = false);
 
     void setStreamInfo(bool running, bool monitoring, bool recording, bool timeLapsing,

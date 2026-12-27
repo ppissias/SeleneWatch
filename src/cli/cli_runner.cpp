@@ -8,6 +8,7 @@
 #include "display/local_lunar_solver.h"
 #include "recording/metadata_text.h"
 #include "recording/recording_reader.h"
+#include "remote/agent_link.h"
 #include "selenewatch_version.h"
 #include "session/session.h"
 #include "settings/detection_profiles.h"
@@ -474,6 +475,15 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
     {
         out << SELENEWATCH_VERSION << "\n";
         return CliExitCode::Ok;
+    }
+    if (opts.command == CliCommand::Live)
+    {
+        // The longest answer of the window comes after 90 s; see LiveAgent.
+        QString error;
+        QJsonObject answer = askWindow(opts.liveCode, opts.liveArgs, 120000, error);
+        if (answer.isEmpty()) answer = QJsonObject{{"ok", false}, {"problem", error}};
+        out << QString::fromUtf8(QJsonDocument(answer).toJson());
+        return answer["ok"].toBool() ? CliExitCode::Ok : CliExitCode::Error;
     }
     if (opts.command == CliCommand::Profiles)
     {

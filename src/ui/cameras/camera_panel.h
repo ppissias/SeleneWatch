@@ -14,7 +14,8 @@ class CameraSettingsEditor;
 
 // ZWO ASI: requested settings and separate actual readbacks. Native control
 // edits are queued during Preview; layout edits restart it. Monitoring fixes settings.
-class CameraPanel final : public CameraFamilyPanel
+// The simulated camera has a panel of its own that adds to this one.
+class CameraPanel : public CameraFamilyPanel
 {
     Q_OBJECT
 public:

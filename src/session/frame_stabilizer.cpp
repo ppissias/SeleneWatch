@@ -154,7 +154,7 @@ std::vector<FeatureLock> FrameStabilizer::takePatches(const Frame& frame, size_t
     const int spanY = frame.height - 2 * margin - box;
     const int nx = std::max(1, std::min(7, spanX / (box / 2) + 1));
     const int ny = std::max(1, std::min(7, spanY / (box / 2) + 1));
-    const double maxCode = frameMaxCode(frame);
+    const double burntOut = frameBurntOutCode(frame);
 
     for (int gy = 0; gy < ny; ++gy)
     {
@@ -172,7 +172,7 @@ std::vector<FeatureLock> FrameStabilizer::takePatches(const Frame& frame, size_t
                 {
                     const double v = frameIntensity(frame, x, y);
                     sum += v; sumSq += v * v; ++count;
-                    if (v >= maxCode - 1.0) ++saturated;
+                    if (v >= burntOut - 1.0) ++saturated;
                 }
             }
             if (count == 0 || static_cast<double>(saturated) / count > 0.15) continue;

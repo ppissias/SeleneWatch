@@ -263,6 +263,7 @@ QString cliUsageText()
         "  SeleneWatchCli tune <file-or-folder>... [options]\n"
         "  SeleneWatchCli inspect <file-or-folder>... [--recursive]\n"
         "  SeleneWatchCli profiles [--watch <watch>]\n"
+        "  SeleneWatchCli live --code <code> <question>...\n"
         "  SeleneWatchCli --help | --version\n"
         "\n"
         "Commands:\n"
@@ -270,6 +271,8 @@ QString cliUsageText()
         "  tune      Only measure the noise level, and print the K that stays just above it.\n"
         "  inspect   List recording metadata as JSON without running detection.\n"
         "  profiles  List named detection profiles saved in the SeleneWatch GUI.\n"
+        "  live      Experimental. Ask the open SeleneWatch window, or change its settings before a\n"
+        "            watch. The code comes from the window's Ask my agent. 'live help' lists the rest.\n"
         "\n"
         "Watch & Input Options:\n"
         "  -w, --watch <name>         Watch: flashes (moon-flashes), crossings (shadows/transits),\n"
@@ -412,9 +415,23 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
         out.command = CliCommand::Profiles;
         ++idx;
     }
+    else if (first == QStringLiteral("live"))
+    {
+        out.command = CliCommand::Live;
+        out.liveArgs = args.mid(2);
+        const auto code = out.liveArgs.indexOf(QStringLiteral("--code"));
+        if (code < 0 || code + 1 >= out.liveArgs.size())
+        {
+            error = "live needs --code with the code from the prompt that Ask my agent gives in the SeleneWatch window.";
+            return false;
+        }
+        out.liveCode = out.liveArgs[code + 1];
+        out.liveArgs.remove(code, 2);
+        return true;
+    }
     else
     {
-        error = QString("Unknown command: %1. Use 'scan', 'tune', 'inspect', 'profiles', or --help.").arg(first);
+        error = QString("Unknown command: %1. Use 'scan', 'tune', 'inspect', 'profiles', 'live', or --help.").arg(first);
         return false;
     }
 

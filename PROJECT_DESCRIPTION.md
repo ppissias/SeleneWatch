@@ -301,13 +301,14 @@ SeleneWatch/
 │   ├── app/         # main.cpp and the Windows resource script
 │   ├── ui/          # The window, its docks and dialogs; ui/cameras/ and ui/widgets/
 │   ├── collab/      # Opt-in /v1 collaborative flash watching client, logger, and process managers
-│   ├── remote/      # Local read-only phone status page server and QR code generator link
+│   ├── remote/      # Local read-only phone status page server and QR code generator link; the local pipe of the observer's agent
 │   ├── cli/         # Headless batch scanner (SeleneWatchCli.exe)
 │   ├── session/     # Session: the frame path from source to capture, preview, and guider
 │   ├── settings/    # What is saved between launches
 │   ├── timelapse/   # Lunar and planetary time-lapses, sky time-lapse, viewer GIF/AVI export
 │   ├── guiding/     # Feature lock, guider, calibration
 │   ├── mounts/      # One adapter per mount family, and the simulated mount
+│   ├── simulation/  # The simulated camera: the Moon, the air and the sensor
 │   ├── autotune/    # Area/brightness statistics; noise level for K, live and batch
 │   ├── sky/         # Sun and Moon times, exposure follower, plate solving, polar alignment, limb PSF
 │   ├── cameras/     # One adapter per camera family, each optional at build time

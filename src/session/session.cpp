@@ -315,7 +315,7 @@ Session::~Session()
 
 QString Session::prepareWatchFolder(QString& error) const
 {
-    const QString root = eventsRoot();
+    const QString root = trialFolder_.isEmpty() ? eventsRoot() : trialFolder_;
     const QString stamp = "session-" + utcStamp(std::chrono::system_clock::now());
     const QString folder = createUniqueOutputFolder(root, stamp, error);
     if (folder.isEmpty()) error = "Could not create a monitoring session under " + QDir(root).absolutePath();
@@ -1389,7 +1389,7 @@ bool Session::startTimeLapse(const TimelapseSettings& settings, QString& error,
         if (!start(error, Mode::Preview)) return false;
     }
     TimelapseSession::Config cfg;
-    cfg.timelapsesRoot = timelapsesFolder();
+    cfg.timelapsesRoot = trialFolder_.isEmpty() ? timelapsesFolder() : trialFolder_;
     cfg.settings = settings;
     {
         std::lock_guard lock(requestMutex_);

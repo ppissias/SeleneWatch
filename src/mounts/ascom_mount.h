@@ -50,6 +50,32 @@ private:
     std::unique_ptr<Driver> driver_;
 };
 
+// The telescope simulators of the ASCOM Platform and of EQMOD, by their ProgID.
+[[nodiscard]] bool isAscomSimulator(const std::string& progId);
+
+// Feature-118: where a telescope simulator points, for the simulated camera. A
+// connection of its own beside AscomMount's: the simulators share their state between
+// programs. It only reads; a real mount is refused, so that nothing here can ever
+// disturb one. Create, use and destroy it on one thread. Errors are thrown with the
+// reason.
+class AscomSimulatorPosition
+{
+public:
+    struct Position
+    {
+        double raDeg{0}, decDeg{0};
+    };
+    explicit AscomSimulatorPosition(const std::string& progId);
+    ~AscomSimulatorPosition();
+    AscomSimulatorPosition(const AscomSimulatorPosition&) = delete;
+    AscomSimulatorPosition& operator=(const AscomSimulatorPosition&) = delete;
+    [[nodiscard]] Position read();
+
+private:
+    struct Reader;
+    std::unique_ptr<Reader> reader_;
+};
+
 // True when this build has the adapter and the ASCOM Platform is installed.
 [[nodiscard]] bool ascomAvailable();
 

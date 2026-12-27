@@ -1,0 +1,46 @@
+#pragma once
+
+#include "simulation/simulated_sky.h"
+
+#include <chrono>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+
+// Feature-118: lets the simulated camera follow an ASCOM telescope simulator. A
+// thread of its own reads where the simulator points and works out where that leaves
+// the Moon in the picture. The place where it points at first counts as the Moon's.
+// From then on the picture follows guide pulses, slews and a tracking that is off,
+// and the Moon moves on among the stars.
+//
+// It connects beside the program's own mount connection and only reads. A simulator
+// that does not answer is tried again every two seconds; the picture stands still.
+class TelescopeFollower
+{
+public:
+    // Throws when progId is not a simulator that is known by name.
+    TelescopeFollower(std::string progId, std::optional<double> latitudeDeg, std::optional<double> longitudeDeg);
+    ~TelescopeFollower();
+    TelescopeFollower(const TelescopeFollower&) = delete;
+    TelescopeFollower& operator=(const TelescopeFollower&) = delete;
+
+    // Any thread.
+    [[nodiscard]] MoonOffset offset() const;
+    // The telescope now points at the Moon.
+    void centre();
+    // Why it does not follow; empty while it does.
+    [[nodiscard]] std::string problem() const;
+    [[nodiscard]] const std::string& progId() const { return progId_; }
+
+private:
+    void run(std::stop_token stop);
+
+    const std::string progId_;
+    const std::optional<double> latitudeDeg_, longitudeDeg_;
+    mutable std::mutex mutex_;
+    MoonOffset offset_;
+    std::string problem_{"connecting"};
+    bool centre_{true};
+    std::jthread thread_;
+};

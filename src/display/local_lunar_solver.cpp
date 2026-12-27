@@ -338,6 +338,19 @@ struct LocalLunarSolver::Impl
     };
     std::optional<UndatedFit> lastUndatedFit;
 
+    // Which ground the Sun reaches, 255 for all of its disk, on the grid of the
+    // relief map. Kept for the last direction of the Sun (dataMutex).
+    struct Sunshine
+    {
+        double sunLonDeg{0}, sunLatDeg{0};
+        std::shared_ptr<const MapData> maps;
+        cv::Mat share;
+    };
+    std::shared_ptr<const Sunshine> sunshine;
+
+    [[nodiscard]] static std::shared_ptr<const Sunshine> castShadows(std::shared_ptr<const MapData> maps,
+        double sunLonDeg, double sunLatDeg);
+
     CachedSynthetic& getOrRender(const LunarEphemeris& eph, double synR, bool shaded)
     {
         for (auto& c : cache)
@@ -1855,6 +1868,181 @@ try
 catch (...)
 {
     return {};
+}
+
+// Follows a ray from each place near the terminator towards the Sun, and keeps the
+// smallest share of the Sun's disk that the ground along it leaves free.
+std::shared_ptr<const LocalLunarSolver::Impl::Sunshine> LocalLunarSolver::Impl::castShadows(
+    std::shared_ptr<const MapData> maps, double sunLonDeg, double sunLatDeg)
+{
+    constexpr double kMapRadiusKm = 1727.4;  // Where the heights in the map begin.
+    constexpr double kHighestKm = 1748.5;    // No ground is farther from the centre.
+    constexpr double kFarthestKm = 400.0;
+    constexpr double kSunRadius = 0.00465;   // Radians.
+    constexpr double kHighSun = 0.36;        // Sine of 21 degrees: steeper ground is rare.
+    constexpr double kDarkSide = -0.09;      // From here the highest peak is dark, too.
+
+    auto out = std::make_shared<Sunshine>();
+    out->sunLonDeg = sunLonDeg;
+    out->sunLatDeg = sunLatDeg;
+    const cv::Mat dem = maps->demU16;
+    out->maps = std::move(maps);
+    out->share.create(dem.rows, dem.cols, CV_8UC1);
+
+    const double sLon = sunLonDeg * kDegToRad, sLat = sunLatDeg * kDegToRad;
+    const double sx = std::cos(sLat) * std::cos(sLon), sy = std::cos(sLat) * std::sin(sLon), sz = std::sin(sLat);
+    const double lonStep = (kNearsideLonMax - kNearsideLonMin) * kDegToRad / (dem.cols - 1);
+    const double latStep = kPi / (dem.rows - 1);
+    const double lonMin = kNearsideLonMin * kDegToRad;
+    const double gridKm = latStep * 1737.4;
+    cv::Mat& share = out->share;
+    cv::parallel_for_(cv::Range(0, dem.rows), [&](const cv::Range& rows) {
+        for (int y = rows.start; y < rows.end; ++y)
+        {
+            const double lat = kPi / 2 - y * latStep, cosLat = std::cos(lat), sinLat = std::sin(lat);
+            const uint16_t* heights = dem.ptr<uint16_t>(y);
+            uint8_t* result = share.ptr<uint8_t>(y);
+            for (int x = 0; x < dem.cols; ++x)
+            {
+                const double lon = lonMin + x * lonStep;
+                const double nx = cosLat * std::cos(lon), ny = cosLat * std::sin(lon), nz = sinLat;
+                const double sine = nx * sx + ny * sy + nz * sz;
+                if (sine > kHighSun || sine < kDarkSide)
+                {
+                    result[x] = sine > 0 ? 255 : 0;
+                    continue;
+                }
+                const double r = kMapRadiusKm + heights[x] * 0.0005;
+                double free = 1.0;
+                for (double t = gridKm; t < kFarthestKm && free > 0; t += std::max(gridKm, t * 0.04))
+                {
+                    const double px = r * nx + t * sx, py = r * ny + t * sy, pz = r * nz + t * sz;
+                    const double height = std::sqrt(px * px + py * py + pz * pz);
+                    if (height > kHighestKm) break;
+                    const double column = (std::atan2(py, px) - lonMin) / lonStep;
+                    if (column < 0 || column > dem.cols - 1) break;
+                    const double row = (kPi / 2 - std::asin(pz / height)) / latStep;
+                    const double ground = kMapRadiusKm
+                        + dem.at<uint16_t>(static_cast<int>(row + 0.5), static_cast<int>(column + 0.5)) * 0.0005;
+                    free = std::min(free, std::clamp(0.5 + (height - ground) / (2 * kSunRadius * t), 0.0, 1.0));
+                }
+                result[x] = static_cast<uint8_t>(std::lround(255 * free));
+            }
+        }
+    });
+    return out;
+}
+
+bool LocalLunarSolver::moonLight(const LunarEphemeris& eph, const MoonPlacement& placement,
+    int width, int height, MoonLight& out)
+try
+{
+    if (width <= 0 || height <= 0 || !(placement.radiusPx > 0)) return false;
+    if (!isReady() && !loadMaps()) return false;
+    std::shared_ptr<const Impl::MapData> maps;
+    std::shared_ptr<const Impl::Sunshine> sunshine;
+    {
+        std::lock_guard<std::mutex> lock(impl_->dataMutex);
+        maps = impl_->maps;
+        sunshine = impl_->sunshine;
+    }
+    if (!sunshine || sunshine->maps != maps || std::abs(sunshine->sunLatDeg - eph.sunLatDeg) > 0.02
+        || std::abs(norm180(sunshine->sunLonDeg - eph.sunLonDeg)) > 0.02)
+    {
+        sunshine = Impl::castShadows(maps, eph.sunLonDeg, eph.sunLatDeg);
+        std::lock_guard<std::mutex> lock(impl_->dataMutex);
+        impl_->sunshine = sunshine;
+    }
+
+    out.width = width;
+    out.height = height;
+    out.ground.assign(static_cast<size_t>(width) * height, 0.0f);
+    out.sunlit.assign(static_cast<size_t>(width) * height, 0.0f);
+
+    // How the whole disk fades from full to new Moon (Allen), without what the
+    // changing shape of the lit part explains by itself (Lommel-Seeliger).
+    const double phase = std::clamp(eph.phaseAngleDeg, 0.0, 179.0);
+    const double half = 0.5 * phase * kDegToRad;
+    const double shape = phase < 0.1 ? 1.0
+        : std::max(1e-4, 1.0 - std::sin(half) * std::tan(half) * std::log(1.0 / std::tan(half / 2)));
+    const float fading = static_cast<float>(
+        std::pow(10.0, -0.4 * (0.026 * phase + 4e-9 * std::pow(phase, 4))) / shape);
+
+    constexpr float kAverageAlbedo = 0.45f * 255.0f;
+    const double lon0 = eph.lon0Deg * kDegToRad, lat0 = eph.lat0Deg * kDegToRad;
+    const float cl0 = static_cast<float>(std::cos(lat0)), sl0 = static_cast<float>(std::sin(lat0));
+    const double sLon = eph.sunLonDeg * kDegToRad, sLat = eph.sunLatDeg * kDegToRad;
+    const float sunX = static_cast<float>(std::cos(sLat) * std::sin(sLon));
+    const float sunY = static_cast<float>(std::sin(sLat));
+    const float sunZ = static_cast<float>(std::cos(sLat) * std::cos(sLon));
+    const float turnC = static_cast<float>(std::cos(placement.rotationDeg * kDegToRad));
+    const float turnS = static_cast<float>(std::sin(placement.rotationDeg * kDegToRad));
+    const float perRadius = static_cast<float>(1.0 / placement.radiusPx);
+    const float lonLeft = static_cast<float>(kNearsideLonMin);
+    const float lonSpan = static_cast<float>(kNearsideLonMax - kNearsideLonMin);
+
+    cv::parallel_for_(cv::Range(0, height), [&](const cv::Range& rows) {
+        cv::Mat groundX(1, width, CV_32FC1), groundY(1, width, CV_32FC1), reliefX(1, width, CV_32FC1), reliefY(1, width, CV_32FC1);
+        std::vector<float> lat(width), lon(width), front(width), edge(width);
+        cv::Mat albedo, slopeE, slopeN, lit;
+        for (int y = rows.start; y < rows.end; ++y)
+        {
+            const float dy = static_cast<float>(y - placement.centreY) * perRadius;
+            bool any = false;
+            for (int x = 0; x < width; ++x)
+            {
+                const float dx = static_cast<float>((x - placement.centreX) * placement.parity) * perRadius;
+                const float xs = turnC * dx - turnS * dy, ys = -(turnS * dx + turnC * dy);
+                const float r = std::sqrt(xs * xs + ys * ys);
+                // The share of the pixel that the disk covers.
+                edge[x] = std::clamp(0.5f + (1.0f - r) / perRadius, 0.0f, 1.0f);
+                groundX.at<float>(0, x) = groundY.at<float>(0, x) = reliefX.at<float>(0, x) = reliefY.at<float>(0, x) = -10.0f;
+                if (edge[x] <= 0) continue;
+                any = true;
+                const float inside = std::min(1.0f, 0.99999f / std::max(r, 1e-6f));
+                const float xi = xs * inside, yi = ys * inside;
+                const float z = std::sqrt(std::max(0.0f, 1.0f - xi * xi - yi * yi));
+                front[x] = z;
+                lat[x] = std::asin(std::clamp(z * sl0 + yi * cl0, -1.0f, 1.0f));
+                lon[x] = static_cast<float>(lon0) + std::atan2(xi, z * cl0 - yi * sl0);
+                const float lonShare = (static_cast<float>(norm180(lon[x] * kRadToDeg)) - lonLeft) / lonSpan;
+                const float latShare = (90.0f - static_cast<float>(lat[x] * kRadToDeg)) / 180.0f;
+                groundX.at<float>(0, x) = lonShare * (maps->albedo.cols - 1);
+                groundY.at<float>(0, x) = latShare * (maps->albedo.rows - 1);
+                reliefX.at<float>(0, x) = lonShare * (maps->gradE.cols - 1);
+                reliefY.at<float>(0, x) = latShare * (maps->gradE.rows - 1);
+            }
+            if (!any) continue;
+            cv::remap(maps->albedo, albedo, groundX, groundY, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
+            cv::remap(maps->gradE, slopeE, reliefX, reliefY, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
+            cv::remap(maps->gradN, slopeN, reliefX, reliefY, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
+            cv::remap(sunshine->share, lit, reliefX, reliefY, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
+            float* ground = &out.ground[static_cast<size_t>(y) * width];
+            float* sunlit = &out.sunlit[static_cast<size_t>(y) * width];
+            for (int x = 0; x < width; ++x)
+            {
+                if (edge[x] <= 0) continue;
+                const float a = albedo.at<uint8_t>(0, x) / kAverageAlbedo;
+                ground[x] = edge[x] * a;
+                if (lit.at<uint8_t>(0, x) == 0) continue;
+                const float cLat = std::cos(lat[x]), sLatP = std::sin(lat[x]);
+                const float cLon = std::cos(lon[x]), sLonP = std::sin(lon[x]);
+                const float se = slopeE.at<int16_t>(0, x) / static_cast<float>(kSlopeQuantScale);
+                const float sn = slopeN.at<int16_t>(0, x) / static_cast<float>(kSlopeQuantScale);
+                const float nx = cLat * sLonP - se * cLon + sn * (sLatP * sLonP);
+                const float ny = sLatP - sn * cLat;
+                const float nz = cLat * cLon + se * sLonP + sn * (sLatP * cLon);
+                const float mu0 = (nx * sunX + ny * sunY + nz * sunZ) / std::sqrt(nx * nx + ny * ny + nz * nz);
+                if (mu0 <= 0) continue;
+                sunlit[x] = edge[x] * a * fading * (lit.at<uint8_t>(0, x) / 255.0f) * 2.0f * mu0 / (mu0 + std::max(0.05f, front[x]));
+            }
+        }
+    });
+    return true;
+}
+catch (const std::exception&)
+{
+    return false;
 }
 
 namespace

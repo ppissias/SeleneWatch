@@ -33,6 +33,9 @@ struct TopocentricMoon
     // In the ecliptic of the date, for the libration.
     double longitudeDeg{0};
     double latitudeDeg{0};
+    // Among the stars, in the equator of the date.
+    double rightAscensionDeg{0};
+    double declinationDeg{0};
     // The Moon's own north, and up to the zenith, on the sky at the Moon: from
     // celestial north through east, 0 to 360.
     double northAngleDeg{0};

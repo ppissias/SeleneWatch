@@ -133,6 +133,8 @@ TopocentricMoon topocentricMoon(const GeocentricMoon& moon, double latitudeDeg, 
     const Vector sight = scaled(line, 1 / seen.distanceKm);
     seen.direction = {turn(degrees(std::atan2(dot(sight, east), dot(sight, cross(up, east))))),
         degrees(std::asin(std::clamp(dot(sight, up), -1.0, 1.0)))};
+    seen.rightAscensionDeg = turn(degrees(std::atan2(sight[1], sight[0])));
+    seen.declinationDeg = degrees(std::asin(std::clamp(sight[2], -1.0, 1.0)));
     const Vector ecliptic = tilted(sight, -obliquity);
     seen.longitudeDeg = turn(degrees(std::atan2(ecliptic[1], ecliptic[0])));
     seen.latitudeDeg = degrees(std::asin(std::clamp(ecliptic[2], -1.0, 1.0)));

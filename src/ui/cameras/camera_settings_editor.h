@@ -73,6 +73,9 @@ public:
     void setDrawingRoi(bool drawing);
     AlignedRoi setDrawnRoi(const QRect& previewRegion);
     AlignedRoi alignRequestedRoi();
+    void requestFullRoi();
+    // False when the camera does not offer the format.
+    bool requestFormat(PixelFormat format);
     [[nodiscard]] QString alignmentHint() const;
     void clearControls();
     void addControl(int id,const QString& name,double minimum,double maximum,double step,double value,

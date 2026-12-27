@@ -135,7 +135,7 @@ public:
     // frameList gets one line for each frame delivered: time, how late it was in
     // ms, checksum and the flash in it. The times are when the picture was
     // finished. A station that was started again adds to its list.
-    ScenarioCamera(const ScenarioTelescope& telescope, const QByteArray& moonPicture, const QString& frameList);
+    ScenarioCamera(const ScenarioTelescope& telescope, const QString& frameList);
 
     // For MainWindow. The camera must live longer than the window.
     [[nodiscard]] std::shared_ptr<FakeZwoApi> api() const { return api_; }
@@ -161,9 +161,5 @@ private:
     std::chrono::steady_clock::time_point first_{};
     std::chrono::system_clock::time_point firstUtc_{};
 };
-
-// The lunar maps drawn once at a telescope's scale and rotation, without
-// shadows, as the earthlit side looks. Empty when the maps are missing.
-[[nodiscard]] QByteArray drawScenarioMoon(const ScenarioTelescope& telescope, qint64 utcMs);
 
 [[nodiscard]] double lunarDistanceKm(double lonA, double latA, double lonB, double latB);

@@ -160,6 +160,14 @@ using FramePtr = std::shared_ptr<const Frame>;
     return frameMaxCode(frame.format, frame.significantBits);
 }
 
+// The lowest code that counts as burnt out. A camera that stretches 10, 12 or 14 bits over
+// 16 stops a little below the highest code: at 65,472, 65,520 or 65,532.
+[[nodiscard]] inline int frameBurntOutCode(const Frame& frame)
+{
+    const int highest = frameMaxCode(frame);
+    return highest == 65535 ? 65472 : highest;
+}
+
 [[nodiscard]] constexpr int frameBitShift(PixelFormat format, BitAlignment alignment, int bits)
 {
     return format == PixelFormat::Mono16 && alignment == BitAlignment::High ? 16 - std::clamp(bits, 1, 16) : 0;
