@@ -90,6 +90,7 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-117 — A warning before Watch together opens](#feature-117--a-warning-before-watch-together-opens)
 - [Feature-118 — A simulated camera with a real-looking Moon](#feature-118--a-simulated-camera-with-a-real-looking-moon)
 - [Feature-119 — Your agent sets up the watch](#feature-119--your-agent-sets-up-the-watch)
+- [Feature-120 — The processing previews without the alignment points](#feature-120--the-processing-previews-without-the-alignment-points)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -8123,3 +8124,27 @@ I did the work with only the copied text: Flashes at Moon ages of 3, 5 and 8 day
 The flashes that were missed had 7 or 10 times the noise at their brightest pixel, with a K of 4.6 to 5. All frames were 1280 × 960 at about 33 to 36 a second, with the three flash checks on.
 
 **Not checked:** a real sky, a real camera and a real mount, and agents other than the one that built it.
+
+## Feature-120 — The processing previews without the alignment points
+
+**Status: built, 27 December 2026.** Asked for by the maintainer: with tile alignment or multi-point alignment the many points are always on the picture, "we cannot really see how well we do the sharpening". A checkbox like **Show alignment points** should switch them.
+
+### How Feature-120 fits
+
+1. **What the observer gets.** A checkbox above the previews of **Process time-lapse**. Without the tick, **Before** and **After** show only the picture while the alignment goes on using its points.
+2. **Where it joins.** Only in `ResharpenDialog`, where the points and zones are handed to the two previews (`updateRealignPointOverlay`, `updateRealignControls`). The points are still worked out, because the status line and the alignment need them.
+3. **Rows of the list that matter.** *Evidence:* display only. No pixel, export, `processing.json` or profile changes. *Colour, modes, partners, disk and the other rows* do not apply: it is a window on saved stacks.
+4. **Left out.** No separate switch for the zones, no saved setting, and nothing for the feature box of planets, which is only one outline.
+
+### What it does
+
+- **Show alignment points** stands beside **Blink**, not among the settings of the points, so that it can be reached from the sharpening section. It is there only with **Tile alignment** and **Whole image, multi-point**. The hint about the mouse wheel beside it gets shorter, and then goes, when the window is narrow.
+- It is ticked when the window opens, and keeps its state while the window is open.
+- It covers the exclusion zones too, because they are hatched over the same ground.
+- **Nobody edits what is not shown.** Removing the tick ends **Edit points** and **Draw exclusion zone**, and either of them sets it again.
+- The status line under the settings still says how many points are used.
+
+### What was checked for Feature-120
+
+- **`resharpenTilePointsZonesAndSavedChoices`:** points and zones leave both previews, the pictures themselves stay the same, the points stay off on another stack and are still used there, and both tools bring them back. The first version failed this test: with another stack shown, **Edit points** went off again at once.
+- **The desktop test** hides the points on a real lunar time-lapse, takes a picture, and processes it with tile alignment.

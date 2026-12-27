@@ -212,6 +212,7 @@ private:
     QToolButton* drawExclusionBtn_{nullptr};
     QToolButton* clearExclusionBtn_{nullptr};
     QWidget* realignPointsRow_{nullptr};
+    QCheckBox* showPoints_{nullptr}; // points and zones on the previews; the alignment uses them either way
     QToolButton* editPointsBtn_{nullptr};
     QToolButton* undoPointsBtn_{nullptr};
     QToolButton* clearPointsBtn_{nullptr};

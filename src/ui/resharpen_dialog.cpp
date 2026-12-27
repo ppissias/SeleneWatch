@@ -6,6 +6,7 @@
 #include "ui/preview_widget.h"
 #include "ui/widgets/collapsible_section.h"
 #include "ui/widgets/control_help.h"
+#include "ui/widgets/elided_label.h"
 #include "ui/widgets/stack_quality_plot.h"
 #include "ui/widgets/theme.h"
 #include "ui/widgets/workspace_mode.h"
@@ -356,14 +357,23 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     blinkBtn_->setCheckable(true);
     blinkBtn_->setToolTip("Alternates the After pane between After and Before, twice a second, so the change "
         "made by the sharpening stands out. Best at 100% or 200%.");
-    auto* zoomHint = new QLabel("Mouse wheel: zoom · Drag: pan (synced)", this);
+    showPoints_ = new QCheckBox("Show alignment points", this);
+    showPoints_->setObjectName("resharpenShowPoints");
+    showPoints_->setChecked(true);
+    showPoints_->setToolTip("Draws the alignment points and the exclusion zones on Before and After. Untick it to judge "
+        "the sharpening on the picture alone: the alignment uses them all the same. Edit points and Draw exclusion zone "
+        "tick it again.");
+    auto* zoomHint = new ElidedLabel("Mouse wheel: zoom · Drag: pan (synced)", Qt::ElideRight, this);
+    zoomHint->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    zoomHint->setShortForms({"Wheel: zoom · Drag: pan", "Wheel: zoom", ""}); // nothing rather than half a word
     zoomHint->setStyleSheet("color: #888888;");
     zoomRow->addSpacing(6);
     zoomRow->addWidget(zoomReadout_);
     zoomRow->addSpacing(10);
     zoomRow->addWidget(blinkBtn_);
-    zoomRow->addStretch(1);
-    zoomRow->addWidget(zoomHint);
+    zoomRow->addSpacing(10);
+    zoomRow->addWidget(showPoints_);
+    zoomRow->addWidget(zoomHint, 1);
     previewCol->addLayout(zoomRow);
 
     auto makePreviewView = [](QWidget* parent, const QString& objName) {
@@ -1480,11 +1490,22 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
                     const QSignalBlocker block(other);
                     other->setChecked(false);
                 }
-                if (button == editPointsBtn_ || button == drawExclusionBtn_) showReferenceForEditing();
+                if (button == editPointsBtn_ || button == drawExclusionBtn_)
+                {
+                    showReferenceForEditing();
+                    showPoints_->setChecked(true);
+                }
             }
             updatePreviewDragTools();
         });
     }
+    connect(showPoints_, &QCheckBox::toggled, this, [this](bool on) {
+        // Nobody edits what is not shown.
+        if (!on)
+            for (QToolButton* tool : {drawExclusionBtn_, editPointsBtn_}) tool->setChecked(false);
+        updateRealignControls();
+        updateRealignPointOverlay();
+    });
     connect(clearExportCropBtn_, &QToolButton::clicked, this, [this] {
         drawExportCropBtn_->setChecked(false);
         exportCrop_.reset();
@@ -2798,6 +2819,12 @@ void ResharpenDialog::updateRealignPointOverlay()
             realignPointsValid_ = true;
         }
     }
+    if (!showPoints_->isChecked())
+    {
+        beforeView_->setControlPoints({}, {});
+        afterView_->setControlPoints({}, {});
+        return;
+    }
     const auto show = [](PreviewWidget* view, const AlignmentPoints& points, bool inStack) {
         std::vector<QRect> squares;
         std::vector<PreviewWidget::PointNote> notes;
@@ -3373,6 +3400,7 @@ void ResharpenDialog::updateRealignControls()
     realignExclusionRow_->setVisible(isAuto);
     realignPointsRow_->setVisible(isAuto);
     realignRefRow_->setVisible(isAuto);
+    showPoints_->setVisible(isAuto);
     realignOptsBox_->setVisible(!isOff);
     // Tiles bend the ground onto the reference, which includes any rotation.
     correctRotationRow_->setVisible(mode != StackRealignMode::Tiles);
@@ -3401,7 +3429,7 @@ void ResharpenDialog::updateRealignControls()
     afterView_->setAnchorBox(shownBox, featureBoxLegendLabel());
     // The zones lie where they were drawn: on the reference, and on every
     // stack once it is aligned to it.
-    const std::vector<QRect> zones = isAuto ? pointEditor_.zones() : std::vector<QRect>{};
+    const std::vector<QRect> zones = isAuto && showPoints_->isChecked() ? pointEditor_.zones() : std::vector<QRect>{};
     beforeView_->setExclusionZones(stackCombo_->currentIndex() == refIdx ? zones : std::vector<QRect>{});
     afterView_->setExclusionZones(zones);
 

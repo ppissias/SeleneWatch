@@ -7325,6 +7325,35 @@ void UiTest::resharpenTilePointsZonesAndSavedChoices()
     QVERIFY((before->controlPoints().back().center() - QPoint(100, 120)).manhattanLength() <= 4);
     QTest::mouseClick(before, Qt::LeftButton, Qt::NoModifier, onWidget(QPoint(100, 120)));
     QCOMPARE(before->controlPoints().size(), size_t(3));
+
+    // Feature-120: points and zones off the picture, and the picture itself stays as it is.
+    auto* showPoints = dlg.findChild<QCheckBox*>("resharpenShowPoints");
+    auto* after = dlg.findChild<PreviewWidget*>("resharpenAfter");
+    QVERIFY(showPoints && after && showPoints->isVisible() && showPoints->isChecked() && edit->isChecked());
+    QTest::qWait(600); // the preview of the last edit
+    const QImage beforePicture = before->image(), afterPicture = after->image();
+    showPoints->click();
+    QVERIFY(before->controlPoints().empty() && after->controlPoints().empty());
+    QVERIFY(before->exclusionZones().empty() && after->exclusionZones().empty());
+    QVERIFY(!edit->isChecked()); // nobody edits what is not shown
+    QCOMPARE(before->image(), beforePicture);
+    QCOMPARE(after->image(), afterPicture);
+    // They stay off on another stack, and the alignment uses them all the same.
+    auto* realignStatus = dlg.findChild<QLabel*>("resharpenRealignStatus");
+    QVERIFY(realignStatus);
+    stackCombo->setCurrentIndex(1);
+    QTRY_VERIFY2(realignStatus->text().contains("of 3 points"), qPrintable(realignStatus->text()));
+    QVERIFY(before->controlPoints().empty() && after->controlPoints().empty() && after->exclusionZones().empty());
+    // A tool that is used on the picture brings them back.
+    edit->click();
+    QVERIFY(showPoints->isChecked() && edit->isChecked());
+    QCOMPARE(before->controlPoints().size(), size_t(3));
+    QCOMPARE(before->exclusionZones().size(), size_t(1));
+    showPoints->click();
+    drawZone->click();
+    QVERIFY(showPoints->isChecked() && drawZone->isChecked());
+    drawZone->click();
+    edit->click();
     clearZones->click();
     QVERIFY(before->exclusionZones().empty() && before->controlPointNotes().at(1).used);
 
@@ -7469,6 +7498,7 @@ void UiTest::resharpenQualityGraphAlignmentPointsAndHistogram()
     auto* afterView = dlg.findChild<PreviewWidget*>("resharpenAfter");
     QVERIFY(realignMode && autoSpacing && autoSize && drawExclusion && clearExclusion && beforeView && afterView);
     QVERIFY(!autoSpacing->isVisibleTo(&dlg) && !autoSize->isVisibleTo(&dlg));
+    QVERIFY(!dlg.findChild<QCheckBox*>("resharpenShowPoints")->isVisibleTo(&dlg));
     realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)));
     QCoreApplication::processEvents();
     QVERIFY(autoSpacing->isVisible() && autoSpacing->isEnabled());

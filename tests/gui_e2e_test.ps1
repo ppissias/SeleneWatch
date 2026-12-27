@@ -860,6 +860,14 @@ try {
         Wait-Until { $undoPoints.Current.IsEnabled } "A click on Before changed the points"
         Save-WindowScreenshot $moonDlg (Join-Path $ScreenshotDir "06_tile_alignment_points.png")
         Invoke-UiaClick $undoPoints "Undo the point"
+        # Feature-120: the picture without the points. The run below uses them all the same.
+        $showPoints = Find-UiaElement -Root $moonDlg -IdSuffix "resharpenShowPoints"
+        $shown = $showPoints.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        Assert-True ($shown.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On) "The alignment points are not shown from the start"
+        $shown.Toggle()
+        Wait-Until { $shown.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::Off } "The alignment points are hidden"
+        Start-Sleep -Milliseconds 500
+        Save-WindowScreenshot $moonDlg (Join-Path $ScreenshotDir "06_tile_alignment_without_points.png")
         Invoke-UiaClick (Find-UiaElement -Root $moonDlg -IdSuffix "resharpenApply") "Process with tile alignment"
         $moonDone = Find-TopWindow -ProcessId $proc.Id -TitleContains "Time-lapse ready" -OwnerWindow $moonDlg -TimeoutMs 60000
         Invoke-UiaClick (Find-UiaElement -Root $moonDone -Name "Not now" -ControlType ([System.Windows.Automation.ControlType]::Button)) "Not now (tiles)"
