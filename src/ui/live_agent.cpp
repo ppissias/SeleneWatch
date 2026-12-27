@@ -359,6 +359,7 @@ QJsonObject LiveAgent::guidingStatus() const
     {
         const LockRegion& r = all.lock.region;
         lock["box"] = QJsonArray{r.x, r.y, r.width, r.height};
+        lock["automatic"] = all.lock.automatic;
         lock["method"] = lockMethodName(all.lock.method);
         lock["contrast"] = liveRound(all.lock.quality.contrast, 1);
         lock["structure"] = liveRound(all.lock.quality.structureRatio, 2);

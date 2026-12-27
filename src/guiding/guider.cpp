@@ -124,7 +124,18 @@ void Guider::requestLock(LockRegion region)
 {
     {
         std::lock_guard lock(mutex_);
-        requests_.lock = region;
+        requests_.lock = Requests::Lock{region};
+        requests_.unlock = false;
+        wanted_.store(true);
+    }
+    wake_.notify_one();
+}
+
+void Guider::requestAutomaticLock()
+{
+    {
+        std::lock_guard lock(mutex_);
+        requests_.lock = Requests::Lock{};
         requests_.unlock = false;
         wanted_.store(true);
     }
@@ -167,6 +178,7 @@ void Guider::requestCalibration()
         std::lock_guard lock(mutex_);
         requests_.calibrate = true;
         requests_.guide.reset();
+        wanted_.store(true);
     }
     wake_.notify_one();
 }
@@ -255,7 +267,7 @@ void Guider::requestGuiding(bool on)
     {
         std::lock_guard lock(mutex_);
         requests_.guide = on;
-        if (on) requests_.calibrate = false;
+        requests_.calibrate = false;
     }
     wake_.notify_one();
 }
@@ -851,7 +863,11 @@ void Guider::handleMountRequests(Requests& requests, bool recording)
     {
         stopActivity("Calibration requested.", recording);
         std::string refusal = mountRefusal(mountState_);
-        if (refusal.empty() && !o.locked) refusal = "There is no lock. Lock on a feature with clear detail first.";
+        if (refusal.empty() && !o.locked)
+        {
+            const LockStatus& lock = tracker_.status();
+            refusal = "There is no lock. " + (lock.state == LockState::Off && !lock.message.empty() ? lock.message : "Lock on a feature with clear detail first.");
+        }
         if (!refusal.empty())
         {
             message_ = "Cannot calibrate: " + refusal;
@@ -1095,9 +1111,14 @@ void Guider::run(std::stop_token stopToken)
         Requests requests;
         {
             std::unique_lock lock(mutex_);
+            // A calibration without a lock waits for a frame to take the automatic one from.
+            const auto lockFirst = [&] {
+                return requests_.calibrate && mount_ && tracker_.status().state == LockState::Off
+                    && !requests_.lock && !requests_.unlock && !requests_.disconnect;
+            };
             auto ready = [&] {
                 return pending_ != nullptr || requests_.unlock || requests_.discontinuity || requests_.connect
-                    || requests_.disconnect || requests_.calibrate || requests_.guide || requests_.tolerance
+                    || requests_.disconnect || (requests_.calibrate && !lockFirst()) || requests_.guide || requests_.tolerance
                     || requests_.giveUpTolerance || requests_.gain || requests_.maxPulseMs || requests_.end
                     || requests_.lostAfter || requests_.stopTracking || requests_.watchSnapshot || requests_.pointing
                     || requests_.setup || requests_.simulator;
@@ -1108,6 +1129,8 @@ void Guider::run(std::stop_token stopToken)
             if (stopToken.stop_requested()) break;
             frame = std::exchange(pending_, nullptr);
             recording = recording_;
+            const bool takeLock = lockFirst();
+            if (frame && takeLock) requests_.lock = Requests::Lock{};
             requests.unlock = std::exchange(requests_.unlock, false);
             requests.discontinuity = std::exchange(requests_.discontinuity, false);
             // A lock is taken from a frame, so the request waits for one.
@@ -1118,7 +1141,7 @@ void Guider::run(std::stop_token stopToken)
             requests.prediction = std::exchange(requests_.prediction, std::nullopt);
             requests.setup = std::exchange(requests_.setup, std::nullopt);
             requests.simulator = std::exchange(requests_.simulator, std::nullopt);
-            requests.calibrate = std::exchange(requests_.calibrate, false);
+            if (frame || !takeLock) requests.calibrate = std::exchange(requests_.calibrate, false);
             requests.discardCalibration = std::exchange(requests_.discardCalibration, false);
             requests.guide = std::exchange(requests_.guide, std::nullopt);
             requests.tolerance = std::exchange(requests_.tolerance, std::nullopt);
@@ -1158,7 +1181,8 @@ void Guider::run(std::stop_token stopToken)
                 noteFrame(*frame);
                 if (requests.lock)
                 {
-                    if (tracker_.lock(*frame, *requests.lock)) measurementArrival_ = lastFrameArrival_;
+                    const auto& region = requests.lock->region;
+                    if (region ? tracker_.lock(*frame, *region) : tracker_.lockAutomatically(*frame)) measurementArrival_ = lastFrameArrival_;
                     staleSince_.reset();
                     locked = true;
                 }
@@ -1187,7 +1211,7 @@ void Guider::run(std::stop_token stopToken)
             stopActivity("The lock was lost: " + tracker_.status().message, recording, true);
         {
             std::lock_guard lock(mutex_);
-            wanted_.store(tracker_.active() || requests_.lock.has_value());
+            wanted_.store(tracker_.active() || requests_.lock.has_value() || requests_.calibrate);
         }
 
         const LockStatus& after = tracker_.status();

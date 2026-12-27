@@ -114,6 +114,30 @@ bool FeatureLock::isIsolatedDisk(const Frame& frame, LockRegion region)
     return isolatedDisk(frame, region).has_value();
 }
 
+bool FeatureLock::isPlanet(const Frame& frame)
+{
+    // A disk this large, and at least half as large as the picture, is the Moon or the Sun.
+    constexpr int moonDiameter = 600;
+    const auto disk = isolatedDisk(frame, {0, 0, frame.width, frame.height});
+    return disk && std::max(disk->width, disk->height) < std::max(moonDiameter, std::min(frame.width, frame.height) / 2);
+}
+
+int FeatureLock::wideMargin(const Frame& frame)
+{
+    return std::max(40, std::max(frame.width, frame.height) / 20);
+}
+
+std::optional<FeatureLock> FeatureLock::takeWide(const Frame& frame, std::string& refusal)
+{
+    // Less than a chosen box or a small patch needs: a bright edge of the Moon
+    // outweighs the rest of the picture, but the rest still fixes the place along it.
+    constexpr double structureRatio = 0.03;
+    const int margin = wideMargin(frame) / 2 * 2;
+    auto lock = take(frame, {margin, margin, frame.width - 2 * margin, frame.height - 2 * margin}, refusal, false, structureRatio);
+    if (lock) lock->wide_ = true;
+    return lock;
+}
+
 std::optional<LockRegion> FeatureLock::isolatedDisk(const Frame& frame, LockRegion region)
 {
     const int x0 = std::clamp(region.x, 0, frame.width);

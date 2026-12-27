@@ -469,7 +469,7 @@ If you use an AI agent that can run commands on your computer, such as Claude Co
 2. Choose **Flashes**, **Shadows / crossings** or **Time-lapse** at the top. If you use a mount, choose it under **Guiding**.
 3. Click **Ask my agent…** at the top of the window, read the warning and choose **Continue**.
 4. Under **Set up this watch**, click **Copy prompt and let the agent in**, and paste the text into your agent. You can read and change the text first.
-5. Wait for the agent's answer. It tells you what it chose and why, what its last trial showed, and what it is not sure about.
+5. Wait for the agent's answer. The text asks it to be ready after 5 to 10 minutes, to keep the whole field of the camera, and to set a lock only if it is necessary. Change these words if you want something else. It tells you what it chose and why, what its last trial showed, and what it is not sure about.
 6. Start the watch. If the agent left guiding on, it goes on by itself as soon as the lock holds again after your start, and the status bar says so.
 
 ![The window while an agent works](docs/images/manual-agent.png)
@@ -954,7 +954,7 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 | **Minimum flash score** | Appears when enhanced detection is on. Lower values accept more spots and may add false triggers | 20 |
 | **Faint search (experimental)** | While Monitoring, also searches the whole picture for flashes too faint for the detection. It saves a clip of each find at a new place, at most 30 in one watch, and lists all finds in the nightly report. See [Possible faint flashes](#possible-faint-flashes-experimental) | On |
 | **Ignore brighter than** | For all three checks: leaves out the sunlit side and its glare. **Off** watches every brightness | 30% |
-| **Margin around it** | For all three checks: also leaves out this many pixels all round that area, up to 30. **No margin** leaves out only the area itself | 8 px |
+| **Margin around it** | For all three checks: also leaves out this many pixels all round that area, up to 30. **No margin** leaves out only the area itself. | 8 px |
 | **Determine Lunar Coordinates**, **Overlay**, **Solver** | Finds out which part of the Moon the camera sees, so that each flash gets its place. **Overlay** shows the names and the edge of the Moon to check it. **Solver** chooses the maps in the program or the website skysolver.app. See [Lunar coordinates](#lunar-coordinates) | Waiting for lock, Overlay on, Local only |
 | **Reference time**, **Minimum noise** | How quickly the background is learned, and the smallest noise assumed | 2 s, 0.5 |
 | **Mask** | Camera pixels left out: sensor defects such as a flickering pixel cluster, a dust shadow or a reflection. See [Masking sensor defects](#masking-sensor-defects) | None |
@@ -1359,9 +1359,9 @@ For the Moon and the planets. Even with the mount tracking, the Moon drifts slow
 
 ### Step by step
 
-1. **Lock on a feature.** In Preview, open **View → Guiding**. **Draw lock box** and drag a box around a crater or other detail with contrast in both directions (not a straight limb or a flat sea), or click a point and **Lock at selection**. A planet (or a full-disk Moon or Sun): put the box around the whole disk with some dark sky; SeleneWatch automatically tracks it by **Disk centroid** rather than a fixed crater template ([section 6.1](#61-how-selenewatch-tracks-the-moon-sun-and-planets)). The box turns amber when the lock is briefly lost (clouds, a bump), and searches for it for **Lock lost after** (2 minutes unless you change it).
+1. **Choose what to follow, if you want to.** You can skip this step: **Calibrate** chooses the box by itself, and that is a good choice most of the time ([more](#the-automatic-box)). To see the box first, open **View → Guiding** in Preview and click **Auto select**. To choose the place yourself, click **Draw lock box** and drag a box around a crater or other detail with contrast in both directions (not a straight limb or a flat sea). A planet (or a full-disk Moon or Sun): put the box around the whole disk with some dark sky; SeleneWatch automatically tracks it by **Disk centroid** rather than a fixed crater template ([section 6.1](#61-how-selenewatch-tracks-the-moon-sun-and-planets)). The box turns amber when the lock is briefly lost (clouds, a bump), and searches for it for **Lock lost after** (2 minutes unless you change it).
 2. **Connect the mount.** Under **Mount**, choose **ASCOM telescope**, **Choose…** your driver, and **Connect**. Make sure tracking is on in the mount's driver: SeleneWatch never turns it on.
-3. **Calibrate.** With the lock held, press **Calibrate** (about a minute). SeleneWatch measures how the field drifts on its own, then moves the mount a little west, east, north (taking up declination backlash perpendicular to RA) and south, and learns which way each axis moves the image. If unsteady RA periodic error skews the measured axes between 20° and 45° off perpendicular, SeleneWatch projects declination perpendicular to RA (and notes it in the calibration readout) so guiding remains cross-talk-free; skew beyond 45° fails safely and logs the measured vectors to `guiding.txt`. Calibrate again after a meridian flip.
+3. **Calibrate.** Press **Calibrate** (about a minute). Without a lock, it takes the automatic box first. SeleneWatch measures how the field drifts on its own, then moves the mount a little west, east, north (taking up declination backlash perpendicular to RA) and south, and learns which way each axis moves the image. If unsteady RA periodic error skews the measured axes between 20° and 45° off perpendicular, SeleneWatch projects declination perpendicular to RA (and notes it in the calibration readout) so guiding remains cross-talk-free; skew beyond 45° fails safely and logs the measured vectors to `guiding.txt`. Calibrate again after a meridian flip.
 4. **Start guiding.** **Tolerance** (3% of the frame's shorter side) is how far the feature may drift before a correction. Above the lock buttons, the live telemetry header (**Match score**, **Drift speed**, **Mount**) and the 2D **drift bullseye plot** show recent `(ΔX, ΔY)` offsets inside the tolerance circle so you can judge tracking stability at a glance. Secondary limits—**Give up at** (15%), **Aggressiveness**, **Max pulse**, and **Lock lost after**—sit inside the collapsible **Advanced guiding** section.
 
 **What guiding never does.** It sends only guide pulses: no slews, syncs or parks. It stops by itself if the lock is lost, tracking stops, the mount flips, corrections stop working, or it would pulse too much. While guiding, a stop like this ends the session too ([1.8](#18-ending-a-session-by-itself)); stopping guiding yourself ends nothing. Every correction is recorded, and a candidate that happens during a correction is marked as such.
@@ -1372,9 +1372,10 @@ If frames stop arriving, **Waiting for fresh camera frames** shows how old the l
 
 | Control | What it does |
 | --- | --- |
-| **Lock at selection**, **Draw lock box**, **Unlock** | Lock on a feature; the readouts show the drift and its speed |
+| **Auto select** | Chooses the lock box as the stabilization does, nearly the whole picture: the Moon's edge, the terminator and all craters together. A planet is followed by its middle |
+| **Draw lock box**, **Unlock** | Lock on a place that you choose, or release the lock; the readouts show the drift and its speed |
 | **ASCOM telescope** / **Simulated mount**, **Connect** | The mount to guide (the simulated one for practice with the synthetic Moon) |
-| **Calibrate**, **Start guiding** | Learn the mount's directions; start correcting |
+| **Calibrate**, **Start guiding** | Learn the mount's directions, on the automatic box if there is no lock; start correcting |
 | **Tolerance**, **Give up at** | When corrections start (3%), and when guiding gives up (15%) |
 | **Aggressiveness**, **Max pulse** | The share of the drift removed each time (85%), and the longest correction (3 s) |
 | **Lock lost after** | How long a lost feature is searched for (2 min) |
@@ -1388,8 +1389,8 @@ SeleneWatch aligns images in three places: **Guiding**, **Live detection stabili
 
 | Task | How it tracks | Automatic or chosen by you? |
 | --- | --- | --- |
-| **Guiding** (mount corrections) | **Disk centroid** if your lock box encloses an isolated bright disk with dark sky borders; **Feature Lock** if your lock box lies on lunar terrain | Automatic from the box you draw |
-| **Live detection stabilization** (on from the start in **Flashes**, off in **Shadows / crossings**) | **Feature Lock** using your guiding box if it sits on lunar terrain, or [nearly the whole picture](#the-automatic-box-of-the-stabilization) if no lock box is set; **Disk centroid** on an isolated bright disk too small to be the Moon, less than 600 pixels across (even if you drew a guiding box around the planet) | Automatic from the frame and guiding box |
+| **Guiding** (mount corrections) | **Disk centroid** if your lock box encloses an isolated bright disk with dark sky borders; **Feature Lock** if your lock box lies on lunar terrain. **Auto select** chooses by itself | Automatic from the box you draw, or without a box |
+| **Live detection stabilization** (on from the start in **Flashes**, off in **Shadows / crossings**) | **Feature Lock** using your guiding box if it sits on lunar terrain, or [nearly the whole picture](#the-automatic-box) if you drew no lock box; **Disk centroid** on an isolated bright disk too small to be the Moon, less than 600 pixels across (even if you drew a guiding box around the planet) | Automatic from the frame and guiding box |
 | **Time-lapse stacking** (burst alignment and video) | **Moon** aligns stacks by shift and rotation. **Planet** centres each stack on the disk. **Fixed camera** skips alignment. | Chosen by you (**Target preset** in Time-lapse) |
 
 **Drawing a guiding box on a planet vs. the Moon.** When guiding on Jupiter, Mars or Saturn, draw the lock box around the whole planet with dark sky around all four sides of the box. Both Guiding and Live detection stabilization recognize the isolated disk and track it by **Disk centroid**, while Time-lapse follows your **Planet** preset. When watching lunar craters or earthshine, draw the box on craters inside the lunar surface: both Guiding and Live detection stabilization use **Feature Lock** on your chosen crater.
@@ -1397,11 +1398,13 @@ SeleneWatch aligns images in three places: **Guiding**, **Live detection stabili
 **Drawing a lock box on earthshine when the sunlit side is overexposed.** When exposing for faint earthshine (5–15% of full scale), the sunlit crescent is intentionally clipped to full white. To keep guiding and live detection stabilization steady:
 - **Best choice — a large box purely on the earthlit side (no saturated pixels):** Drag a box roughly **250–400 pixels** across spanning dark maria and brighter earthlit highlands, or a curved stretch of the **dark limb against dark sky**. SeleneWatch automatically bins boxes wider than 96 pixels down to ≤ 96×96 pixels, cutting pixel noise 3–4× so faint earthshine locks cleanly without glare bias.
 - **If you include part of the overexposed sunlit side:** Keep **less than half of the box saturated** (more than 50% clipped pixels is refused) and frame a clear 2D shape—a **crescent horn (cusp)**, a **jagged, cratered section of the terminator**, or the **whole crescent** in a wide field (which guiding tracks by **Disk centroid**). Avoid placing the lock box across a smooth, mostly straight stretch of overexposed limb, which lacks detail along the edge and can be refused or drift slowly along the limb.
-- **For stabilizing detection alone you need no box:** the automatic one is nearly the whole picture, and it held on the earthshine of both our test nights. A box that you draw for guiding is used instead. Draw it large, and let it include the edge of the Moon.
+- **Often you need no box at all.** The stabilization takes nearly the whole picture by itself, and it held on the earthshine of both our test nights. **Auto select** in **Guiding** does the same for the mount. A box that you draw is used for both. Draw it large, and let it include the edge of the Moon.
 
-#### The automatic box of the stabilization
+<a id="the-automatic-box-of-the-stabilization"></a>
 
-Without a lock box, SeleneWatch matches nearly the whole picture: the edge of the Moon, the terminator and all craters together. Only a rim is left out, 1/20 of the picture's longer side and at least 40 pixels. Before, it chose one small patch of 128 pixels. On faint earthshine such a patch often has too little detail, and then nothing was stabilized. Measured on 21 clips of two real nights:
+#### The automatic box
+
+The stabilization without a lock box, and guiding with **Auto select**, use the same area. SeleneWatch matches nearly the whole picture: the edge of the Moon, the terminator and all craters together. Only a rim is left out, 1/20 of the picture's longer side and at least 40 pixels. Before, it chose one small patch of 128 pixels. On faint earthshine such a patch often has too little detail, and then nothing was stabilized. Measured on 21 clips of two real nights:
 
 | Movement that is left, typical (rms) | No stabilization | Small patch, before | Nearly the whole picture, now |
 | --- | ---: | ---: | ---: |
@@ -1693,7 +1696,9 @@ The usual camera controls are in its panel. Below them, **Simulated telescope, M
 | **Mount drift**, **Dec backlash** | For the simulated mount: how fast the Moon moves away, and the slack in the gear | 0.10 and 0.25″/s, 0″ |
 | **Centre the Moon** | Puts the Moon back to the middle of the sensor | |
 
-The camera is an ASI120MM or an ASI178MM, both mono. There are no colours, planets, clouds or satellites.
+**The camera** is one of five, all mono: ASI120MM, ASI174MM, ASI178MM, ASI533MM or ASI2600MM. The ASI120MM was measured on real recordings, the others follow the maker's data. The ASI2600MM draws 26 megapixels. That needs a fast computer and much memory, and like the real camera it gives only 3.5 full frames a second. There are no colours, planets, clouds or satellites.
+
+**Lost frames are real.** The simulated camera does not lose frames on purpose. Like a real one, it goes on while SeleneWatch is busy, keeps a few frames, and then loses some and counts them (**SDK drops**). Many of them mean that this computer cannot keep up with these settings: use fewer pixels, a longer exposure, or switch **Enhanced flash detection (experimental)** off.
 
 **The picture moves with the mount** that you choose under **Guiding**: with the **Simulated mount**, or with an **ASCOM telescope** when you choose the simulator of the ASCOM Platform (`ASCOM.Simulator.Telescope`). The picture then follows its pulses and slews. It never follows a real mount. Two settings of that simulator matter:
 
@@ -1947,7 +1952,7 @@ A learning period longer than the recording leaves nothing to scan. Use `--no-wa
 | `measure` | Brightness and noise of an area, and how wide a point of light is |
 | `preview` | Starts the live picture |
 | `camera` | Exposure, gain, offset, format and region of interest, or finds the exposure for an area |
-| `lock` | Sets or releases the lock box, or suggests three places |
+| `lock` | Locks on the automatic box or on one of its own, releases the lock, or suggests three small places |
 | `guide` | Connects the mount you chose, calibrates, turns guiding on or off, or measures for a minute how well it holds |
 | `mask` | Leaves an area out of the search |
 | `detect`, `timelapse` | The settings of the two panels |

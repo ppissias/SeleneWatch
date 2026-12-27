@@ -187,37 +187,43 @@ QString LiveAgent::setupPrompt() const
     if (lapse)
         text += "1. status and look. Is the target in the picture, sharp, and not cut off?\n"
                 "2. camera --aim on the brightest part of the target, so that nothing burns out. Prefer a short exposure and a low gain.\n"
-                "3. If a mount is connected or chosen: lock on good structure (lock suggest), guide connect, guide calibrate, guide on, guide report. "
+                "3. If a mount is connected or chosen: guide connect, guide calibrate, guide on, guide report. "
                 "Without a mount, do not guide.\n"
                 "4. timelapse: the interval, the length of a burst, the share of frames to keep. For the Moon, an anchor on sunlit ground with "
                 "craters, and alignTiles for sharper stacks when the computer is fast enough.\n"
-                "5. trial takes one burst and shows its stack. Look at it, improve and repeat.\n";
+                "5. trial takes one burst and shows its stack. Look at it, improve once or twice, then stop.\n";
     else if (shadows)
         text += "1. status and look. Is the sunlit Moon in the picture and sharp?\n"
                 "2. camera --aim on the brightest sunlit ground, so that nothing burns out.\n"
-                "3. If a mount is connected or chosen: lock on craters (lock suggest), guide connect, guide calibrate, guide on, guide report. "
+                "3. If a mount is connected or chosen: guide connect, guide calibrate, guide on, guide report. "
                 "Without a mount, do not guide.\n"
                 "4. detect stabilizeDetection=on, so that the picture's own movement does not trigger. look --show excluded; mask what does not belong to the sky.\n"
                 "5. noise, then detect with a sigma just above it.\n"
                 "6. trial --seconds 120. Look at every trigger: at the Moon's edge and at craters they come from moving air, not from an object. "
-                "filterLunarArtifacts=on leaves those out. Improve and repeat until a quiet minute stays quiet.\n";
+                "filterLunarArtifacts=on leaves those out. Improve once or twice, until a quiet minute stays quiet.\n";
     else
         text += "1. status and look. Is the dark side of the Moon in the picture and sharp? Where is the bright crescent?\n"
-                "2. If a mount is connected or chosen, calibrate first: a short exposure that shows craters on the sunlit part, lock suggest, "
-                "lock, guide connect, guide calibrate. Without a mount, do not guide.\n"
+                "2. If a mount is connected or chosen, calibrate first: a short exposure that shows craters on the sunlit part, "
+                "guide connect, guide calibrate. Without a mount, do not guide.\n"
                 "3. Expose for the dark side: camera --aim on dark ground away from the crescent. Between 5% and 15% of full scale is good, "
                 "about 10% is ideal. An exposure near 33 ms or shorter keeps short flashes bright. --aim raises the gain first; when it ends near the "
                 "highest gain, try nearly 33 ms with less gain and compare noiseFrameToFramePercent. The crescent may burn out.\n"
-                "4. Lock again, now on structure of the dark side, and guide on. The calibration stays valid. guide report shows how well it holds.\n"
-                "5. detect stabilizeDetection=on. measure --limb tells how wide a point of light is.\n"
+                "4. guide on. If the lock did not survive the new exposure, lock auto first. The calibration stays valid. guide report shows how well it holds.\n"
+                "5. detect stabilizeDetection=on faintSearch=on. measure --limb tells how wide a point of light is.\n"
                 "6. look --show excluded: the crescent and its glare should be left out (ignoreAboveShare, ignoreMarginPixels), the dark ground "
                 "not. mask what does not belong to the sky, such as a tree.\n"
                 "7. noise, then detect with the sigma and minPixels just above the noise.\n"
                 "8. trial --seconds 120 --test-flashes 10. It watches as a real night would and draws marked test flashes. Real triggers should be "
                 "rare, and the brighter test flashes found. Several triggers at one place, such as the tips of the crescent, mean that this "
-                "place should be left out: raise ignoreMarginPixels or add a mask. A higher sigma gives fewer false triggers but loses faint flashes. Improve and repeat.\n";
+                "place should be left out: raise ignoreMarginPixels or add a mask. A higher sigma gives fewer false triggers but loses faint flashes. Improve once or twice, then stop.\n";
     text += "\n"
             "Please keep to this:\n"
+            "- Time under the sky is precious: every minute of setting up is a minute without a watch. Try not to take more than 5 to 10 "
+            "minutes. Good enough is good; do not go on for the last bit. One trial is often enough, two at most.\n"
+            "- Keep the whole field of the camera, with as much of the Moon in it as possible: something can only be caught where the camera "
+            "looks. Choose a smaller ROI only for a good reason, for example when framesLost keeps growing also with enhancedFlashes=off, and tell me.\n"
+            "- Set a lock only if it is necessary. The stabilization chooses its own box, and guide calibrate takes the same box when guiding "
+            "has no lock yet. If you must choose a box yourself, make it large and include the Moon's edge.\n"
             "- I start the real watch myself. There is no command for it. Guiding that you turned on goes on when I start, so leave it on if it holds well.";
     text += "\n"
             "- You cannot focus or move the telescope. Tell me when that is needed, and wait for me.\n"

@@ -40,7 +40,22 @@ const char* lockStateName(LockState state)
 bool LockTracker::lock(const Frame& frame, LockRegion region)
 {
     std::string refusal;
-    std::optional<FeatureLock> taken = FeatureLock::take(frame, region, refusal);
+    auto taken = FeatureLock::take(frame, region, refusal);
+    return adopt(frame, std::move(taken), refusal);
+}
+
+bool LockTracker::lockAutomatically(const Frame& frame)
+{
+    std::string refusal;
+    auto taken = FeatureLock::isPlanet(frame) ? FeatureLock::take(frame, {0, 0, frame.width, frame.height}, refusal)
+                                              : FeatureLock::takeWide(frame, refusal);
+    const bool locked = adopt(frame, std::move(taken), refusal);
+    status_.automatic = locked;
+    return locked;
+}
+
+bool LockTracker::adopt(const Frame& frame, std::optional<FeatureLock> taken, const std::string& refusal)
+{
     lock_ = std::move(taken);
     clearEstimate();
     candidate_.reset();
@@ -104,6 +119,52 @@ void LockTracker::reacquire()
     clearEstimate();
 }
 
+LockMatch LockTracker::measure(const Frame& frame, int radius) const
+{
+    double fromX = status_.foundDx - anchorDx_, fromY = status_.foundDy - anchorDy_;
+    LockMatch match = lock_->find(frame, fromX, fromY, radius);
+    // Between the template's coarse pixels a match is up to a few pixels wrong. Another
+    // look with the coarse pixels laid where the last one ended has them in place.
+    constexpr int looks = 3;
+    for (int i = 0; i < looks && match.valid && lock_->binning() > 1 && std::max(std::abs(match.dx - fromX), std::abs(match.dy - fromY)) > 0.5; ++i)
+    {
+        fromX = match.dx;
+        fromY = match.dy;
+        const LockMatch closer = lock_->find(frame, fromX, fromY, 1);
+        if (!closer.valid) break;
+        match = closer;
+    }
+    if (match.valid)
+    {
+        match.dx += anchorDx_;
+        match.dy += anchorDy_;
+    }
+    return match;
+}
+
+bool LockTracker::renew(const Frame& frame, const LockMatch& match)
+{
+    std::string refusal;
+    std::optional<FeatureLock> fresh;
+    if (lock_->isWide()) fresh = FeatureLock::takeWide(frame, refusal);
+    else
+    {
+        const bool mosaic = frame.bayer != BayerPattern::None && frame.format != PixelFormat::RGB888;
+        const auto step = [mosaic](double by) { return mosaic ? 2 * static_cast<int>(std::lround(by / 2.0)) : static_cast<int>(std::lround(by)); };
+        LockRegion next = lock_->region();
+        next.x += step(match.dx - anchorDx_);
+        next.y += step(match.dy - anchorDy_);
+        if (next.x < 0 || next.y < 0 || next.x + next.width > frame.width || next.y + next.height > frame.height) return false;
+        fresh = FeatureLock::take(frame, next, refusal, false);
+    }
+    if (!fresh) return false;
+    lock_ = std::move(fresh);
+    anchorDx_ = match.dx;
+    anchorDy_ = match.dy;
+    ++status_.templateRefreshes;
+    return true;
+}
+
 bool LockTracker::step(const Frame& frame)
 {
     if (!active()) return false;
@@ -134,13 +195,7 @@ bool LockTracker::step(const Frame& frame)
     status_.timestampKnown = frame.timestampKnown;
 
     const bool searching = status_.state == LockState::Searching;
-    LockMatch match = lock_->find(frame, status_.foundDx - anchorDx_, status_.foundDy - anchorDy_,
-        searching ? kSearchRadius : kTrackRadius);
-    if (match.valid)
-    {
-        match.dx += anchorDx_;
-        match.dy += anchorDy_;
-    }
+    const LockMatch match = measure(frame, searching ? kSearchRadius : kTrackRadius);
     status_.lastMatch = match;
 
     if (!searching)
@@ -163,35 +218,19 @@ bool LockTracker::step(const Frame& frame)
                 if (!decaySince_) decaySince_ = now;
                 const bool sustained = seconds(now - *decaySince_) >= kRefreshDecaySeconds;
                 const bool cooled = !lastRefresh_ || seconds(now - *lastRefresh_) >= kRefreshCooldownSeconds;
-                if (sustained && cooled)
+                if (sustained && cooled && renew(frame, match))
                 {
-                    const bool mosaic = frame.bayer != BayerPattern::None && frame.format != PixelFormat::RGB888;
-                    const int stepX = mosaic ? 2 * static_cast<int>(std::lround((match.dx - anchorDx_) / 2.0))
-                                             : static_cast<int>(std::lround(match.dx - anchorDx_));
-                    const int stepY = mosaic ? 2 * static_cast<int>(std::lround((match.dy - anchorDy_) / 2.0))
-                                             : static_cast<int>(std::lround(match.dy - anchorDy_));
-                    LockRegion next = lock_->region();
-                    next.x += stepX;
-                    next.y += stepY;
-                    std::string refusal;
-                    if (next.x >= 0 && next.y >= 0 && next.x + next.width <= frame.width && next.y + next.height <= frame.height)
-                    {
-                        if (auto fresh = FeatureLock::take(frame, next, refusal, false))
-                        {
-                            lock_ = std::move(fresh);
-                            anchorDx_ = match.dx;
-                            anchorDy_ = match.dy;
-                            lastRefresh_ = now;
-                            decaySince_.reset();
-                            ++status_.templateRefreshes;
-                        }
-                    }
+                    lastRefresh_ = now;
+                    decaySince_.reset();
                 }
             }
             else
             {
                 decaySince_.reset();
             }
+            // The whole picture stays in the middle, so the Moon moves out of it.
+            if (lock_->isWide() && std::max(std::abs(match.dx - anchorDx_), std::abs(match.dy - anchorDy_)) >= FeatureLock::wideMargin(frame) / 2.0)
+                renew(frame, match);
         }
         else if (seconds(now - lastValid_) > kLockLostSeconds)
         {

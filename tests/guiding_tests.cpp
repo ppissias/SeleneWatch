@@ -293,6 +293,34 @@ private slots:
             std::abs(large->find(*moved, 0, 0, LockTracker::kTrackRadius).dy + 2.6), worst);
     }
 
+    // Feature-121: no box to choose, and the Moon may drift further than the border it leaves.
+    void theAutomaticBoxIsFollowedAcrossTheField()
+    {
+        LockTracker tracker;
+        QVERIFY2(tracker.lockAutomatically(*render({})), tracker.status().message.c_str());
+        QVERIFY(tracker.status().automatic);
+        QCOMPARE(tracker.status().region.x, 40);
+        QVERIFY(tracker.status().region.width >= 158 && tracker.status().region.height >= 98);
+        double worst = 0;
+        for (int i = 1; i <= 40; ++i)
+        {
+            const double x = -1.6 * i, y = 0.9 * i;
+            const Render r{.shiftX = x, .shiftY = y, .noiseSeed = static_cast<uint32_t>(i) + 3};
+            QVERIFY(tracker.step(*render(r, i * 0.25, static_cast<uint64_t>(i))));
+            QVERIFY2(tracker.status().state == LockState::Locked && tracker.status().lastMatch->valid, tracker.status().message.c_str());
+            worst = std::max({worst, std::abs(tracker.status().foundDx - x), std::abs(tracker.status().foundDy - y)});
+        }
+        qInfo("64 px of drift: %d new templates, at most %.2f px wrong", tracker.status().templateRefreshes, worst);
+        QVERIFY(tracker.status().templateRefreshes >= 2);
+        QVERIFY(worst < 0.5);
+
+        // A box of the observer's replaces it, and bare ground is refused in words.
+        QVERIFY(tracker.lock(*render({}), kRegion));
+        QVERIFY(!tracker.status().automatic);
+        QVERIFY(!tracker.lockAutomatically(*Canvas::blank(11)));
+        QVERIFY(!tracker.status().automatic && !tracker.status().message.empty());
+    }
+
     void refusesRegionsWithoutTwoDimensionalDetail()
     {
         std::string refusal;
@@ -466,6 +494,46 @@ private slots:
         // One offset line per second of source time over 1.6 s, plus the first.
         QCOMPARE(text.count("guide_offset"), 2);
         QCOMPARE(writer.usage().guidingWriteFailures, uint64_t{0});
+    }
+
+    // Feature-121: Calibrate without a lock takes the automatic one, but only from a frame of this stream.
+    void calibrationTakesTheAutomaticBox()
+    {
+        QTemporaryDir directory;
+        QObject context;
+        EventWriter writer(&context, directory.path(), size_t{1} << 20, {});
+        Guider guider(writer, {});
+        const auto pointing = std::make_shared<SimulatedPointing>(SimulatedPointing::Settings{});
+        guider.requestConnect([pointing] { return std::make_unique<SimulatedMount>(pointing); });
+        QTRY_VERIFY_WITH_TIMEOUT(guider.status().guide.mountConnected, 3000);
+
+        // It waits for a frame, and the end of the stream or Stop takes the request back.
+        for (const bool streamEnds : {true, false})
+        {
+            guider.requestCalibration();
+            QTest::qWait(250);
+            QCOMPARE(guider.status().guide.mode, GuideMode::Idle);
+            if (streamEnds) guider.endGuiding("The stream ended.");
+            else guider.requestGuiding(false);
+            QTest::qWait(250);
+            guider.offer(render({}, 0.2, 1), false);
+            QTest::qWait(250);
+            QCOMPARE(guider.status().lock.state, LockState::Off);
+            QCOMPARE(guider.status().guide.mode, GuideMode::Idle);
+        }
+
+        // Bare ground: no lock, so no pulses, and the reason in words.
+        guider.requestCalibration();
+        guider.offer(render({.blank = true}, 0.4, 2), false);
+        QTRY_VERIFY_WITH_TIMEOUT(guider.status().guide.message.starts_with("Cannot calibrate: There is no lock. Cannot lock: "), 3000);
+        QCOMPARE(guider.status().guide.mode, GuideMode::Idle);
+
+        guider.requestCalibration();
+        guider.offer(render({}, 0.6, 3), false);
+        QTRY_COMPARE_WITH_TIMEOUT(guider.status().guide.mode, GuideMode::Calibrating, 3000);
+        QVERIFY(guider.status().lock.state == LockState::Locked && guider.status().lock.automatic);
+        guider.requestGuiding(false);
+        QTRY_COMPARE_WITH_TIMEOUT(guider.status().guide.mode, GuideMode::Idle, 3000);
     }
 
     void cameraStallDoesNotAdvanceCalibration()

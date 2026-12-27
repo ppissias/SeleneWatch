@@ -1662,7 +1662,8 @@ FrameShift Session::stepStabilizer(const Frame& frame, bool enabled, const QStri
     {
         std::optional<LockRegion> preferred;
         const GuiderStatus gStatus = guider_.status();
-        if (gStatus.lock.state == LockState::Locked) preferred = gStatus.lock.region;
+        // The whole picture is what the stabilizer takes by itself; only a chosen box replaces that.
+        if (gStatus.lock.state == LockState::Locked && !gStatus.lock.automatic) preferred = gStatus.lock.region;
         res = stabilizer_.step(frame, dt, preferred);
     }
     if (res.resetDetector)

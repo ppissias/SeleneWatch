@@ -326,18 +326,20 @@ void SimulatedSky::draw(std::span<uint8_t> pixels, const Exposure& exposure, Clo
 
     // Which point of the light falls on each pixel.
     cv::Mat gridX(warpHeight_, warpWidth_, CV_32FC1, warpX_.data()), gridY(warpHeight_, warpWidth_, CV_32FC1, warpY_.data());
-    cv::Mat mapX(region.height, region.width, CV_32FC1), mapY(region.height, region.width, CV_32FC1);
     const float baseX = static_cast<float>(kMargin - (shiftX - light->shiftX) - sway * swayX_);
     const float baseY = static_cast<float>(kMargin - (shiftY - light->shiftY) - sway * swayY_);
-    const int stripes = 4; // The camera is a guest on this computer.
-    cv::parallel_for_(cv::Range(0, region.height), [&](const cv::Range& rows) {
-        for (int y = rows.start; y < rows.end; ++y)
+    const cv::Mat steadyLight(light->height, light->width, CV_32FC1, const_cast<float*>(light->steady.data()));
+    const cv::Mat restlessLight(light->height, light->width, CV_32FC1, const_cast<float*>(light->restless.data()));
+    // Electrons for each second on the binned pixels of the rows top to bottom.
+    const auto lightOn = [&](int top, int bottom) {
+        cv::Mat mapX((bottom - top) * bin, region.width, CV_32FC1), mapY(mapX.size(), CV_32FC1);
+        for (int y = top * bin; y < bottom * bin; ++y)
         {
             const float gy = static_cast<float>(y) / kWarpCell;
             const int cy = static_cast<int>(gy);
             const float fy = gy - cy;
-            float* toX = mapX.ptr<float>(y);
-            float* toY = mapY.ptr<float>(y);
+            float* toX = mapX.ptr<float>(y - top * bin);
+            float* toY = mapY.ptr<float>(y - top * bin);
             for (int cx = 0; cx * kWarpCell < region.width; ++cx)
             {
                 const auto between = [&](const cv::Mat& grid, int column) {
@@ -353,18 +355,17 @@ void SimulatedSky::draw(std::span<uint8_t> pixels, const Exposure& exposure, Clo
                 }
             }
         }
-    }, stripes);
-    const cv::Mat steadyLight(light->height, light->width, CV_32FC1, const_cast<float*>(light->steady.data()));
-    const cv::Mat restlessLight(light->height, light->width, CV_32FC1, const_cast<float*>(light->restless.data()));
-    cv::Mat good, bad, rate;
-    cv::remap(steadyLight, good, mapX, mapY, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
-    cv::remap(restlessLight, bad, mapX, mapY, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
-    cv::addWeighted(good, 1.0 - restless, bad, restless, 0.0, rate);
-    if (bin > 1)
-    {
-        cv::resize(rate, rate, {width, height}, 0, 0, cv::INTER_AREA);
-        rate *= static_cast<double>(bin) * bin;
-    }
+        cv::Mat good, bad, rate;
+        cv::remap(steadyLight, good, mapX, mapY, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+        cv::remap(restlessLight, bad, mapX, mapY, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+        cv::addWeighted(good, 1.0 - restless, bad, restless, 0.0, rate);
+        if (bin > 1)
+        {
+            cv::resize(rate, rate, {width, bottom - top}, 0, 0, cv::INTER_AREA);
+            rate *= static_cast<double>(bin) * bin;
+        }
+        return rate;
+    };
 
     if (patternOf_ != sensor.name)
     {
@@ -391,39 +392,48 @@ void SimulatedSky::draw(std::span<uint8_t> pixels, const Exposure& exposure, Clo
     std::vector<size_t> starts(height);
     for (size_t& start : starts) start = anywhere(random_);
     const int shiftUp = 16 - sensor.adcBits, shiftDown = sensor.adcBits - 8;
-    cv::parallel_for_(cv::Range(0, height), [&](const cv::Range& rows) {
+    // A strip at a time, from the light to the bytes: the maps of a whole frame of 26
+    // megapixels would need a gigabyte. At most four threads, because the camera is a
+    // guest on this computer.
+    constexpr int kStrip = 32;
+    cv::parallel_for_(cv::Range(0, (height + kStrip - 1) / kStrip), [&](const cv::Range& strips) {
         std::vector<float> value(width);
-        for (int y = rows.start; y < rows.end; ++y)
+        for (int strip = strips.start; strip < strips.end; ++strip)
         {
-            const float* light_s = rate.ptr<float>(y);
-            const float* random = &noise_[starts[y]];
-            const float* own = &pattern_[static_cast<size_t>(region.y + y * bin) * sensor.width + region.x];
-            const float* column = &columns_[region.x];
-            for (int x = 0; x < width; ++x)
+            const int top = strip * kStrip, bottom = std::min(height, top + kStrip);
+            const cv::Mat rate = lightOn(top, bottom);
+            for (int y = top; y < bottom; ++y)
             {
-                const float electrons = std::min(light_s[x] * time, fullWell);
-                const float variance = electrons + readVariance;
-                const float z = random[x];
-                // Light comes in single electrons: few of them spread more to the bright side.
-                const float spread = std::sqrt(variance) * z + electrons / (6.0f * variance) * (z * z - 1.0f);
-                value[x] = black + gain * (electrons + loud * (spread + own[x * bin] + column[x * bin]));
-            }
-            if (exposure.format == PixelFormat::Mono8)
-            {
-                uint8_t* out = &pixels[static_cast<size_t>(y) * width];
-                for (int x = 0; x < width; ++x)
-                    out[x] = static_cast<uint8_t>(static_cast<int>(std::clamp(value[x] + 0.5f, 0.0f, maxAdc)) >> shiftDown);
-            }
-            else
-            {
-                uint8_t* out = &pixels[static_cast<size_t>(y) * width * 2];
+                const float* light_s = rate.ptr<float>(y - top);
+                const float* random = &noise_[starts[y]];
+                const float* own = &pattern_[static_cast<size_t>(region.y + y * bin) * sensor.width + region.x];
+                const float* column = &columns_[region.x];
                 for (int x = 0; x < width; ++x)
                 {
-                    const int word = static_cast<int>(std::clamp(value[x] + 0.5f, 0.0f, maxAdc)) << shiftUp;
-                    out[2 * x] = static_cast<uint8_t>(word & 255);
-                    out[2 * x + 1] = static_cast<uint8_t>(word >> 8);
+                    const float electrons = std::min(light_s[x] * time, fullWell);
+                    const float variance = electrons + readVariance;
+                    const float z = random[x];
+                    // Light comes in single electrons: few of them spread more to the bright side.
+                    const float spread = std::sqrt(variance) * z + electrons / (6.0f * variance) * (z * z - 1.0f);
+                    value[x] = black + gain * (electrons + loud * (spread + own[x * bin] + column[x * bin]));
+                }
+                if (exposure.format == PixelFormat::Mono8)
+                {
+                    uint8_t* out = &pixels[static_cast<size_t>(y) * width];
+                    for (int x = 0; x < width; ++x)
+                        out[x] = static_cast<uint8_t>(static_cast<int>(std::clamp(value[x] + 0.5f, 0.0f, maxAdc)) >> shiftDown);
+                }
+                else
+                {
+                    uint8_t* out = &pixels[static_cast<size_t>(y) * width * 2];
+                    for (int x = 0; x < width; ++x)
+                    {
+                        const int word = static_cast<int>(std::clamp(value[x] + 0.5f, 0.0f, maxAdc)) << shiftUp;
+                        out[2 * x] = static_cast<uint8_t>(word & 255);
+                        out[2 * x + 1] = static_cast<uint8_t>(word >> 8);
+                    }
                 }
             }
         }
-    }, stripes);
+    }, 4);
 }

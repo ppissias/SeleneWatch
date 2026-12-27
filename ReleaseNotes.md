@@ -4,16 +4,6 @@ The newest release comes first. Each release is tagged `vYYYY.MM-NN` and publish
 
 ---
 
-## In development, after 2026.12-04
-
-- **Your AI agent sets up the watch (experimental).** **Ask my agent…** at the top of the window copies a text for your own agent, such as Claude Code, Codex or Gemini CLI. The agent looks through the camera, sets exposure, guiding, stabilization, mask and detection for **Flashes**, **Shadows / crossings** or a **Time-lapse**, and tries them on the live picture. You start the watch yourself, and guiding that the agent turned on goes on. So far it has only been tried with a simulated camera and simulated mounts, and SeleneWatch says so before it lets an agent in. [Letting your AI agent set up a watch](MANUAL.md#110-letting-your-ai-agent-set-up-a-watch-experimental)
-- **A text for any other question** to your agent, with the place of the manual, your reports and the last watch.
-- **A simulated camera.** With **View → Testing tools** on, it shows the Moon as your own telescope would, in any phase, with seeing, noise and scattered light that you can set. It follows the simulated mount and the ASCOM telescope simulator, so calibration and guiding can be practised indoors. [The simulated camera](MANUAL.md#the-simulated-camera)
-- **Show alignment points** in **Process time-lapse** takes the points and the exclusion zones off the previews, so that you can judge the sharpening. The alignment uses them all the same.
-- **Corrected: burnt-out ground in RAW16.** Cameras with 12 bits burn out slightly below the highest value of a 16-bit file. **Measure** showed 0% burnt out there, and a lock box could be set on ground without any detail.
-
----
-
 ## 2026.12-04 (27 December 2026)
 
 This release is mostly about **lunar impact flashes**: finding fainter ones, knowing where on the Moon they were, and watching for them together with other observers.
@@ -25,6 +15,8 @@ This release is mostly about **lunar impact flashes**: finding fainter ones, kno
 - **Settings that fit your night.** **Measure noise level** takes about 20 seconds and offers a K just above the noise of your own picture. **Measure** reads the exposure and the sharpness.
 - **A place for each flash.** **Determine Lunar Coordinates** gives each flash its latitude and longitude on the Moon, and it works without the internet.
 - **Watch lunar flashes together (experimental).** Observers at different places tell each other about a flash within seconds, and each station can look for it in its own frames. So far this has only been validated in simulations, not in a real field test with many observers.
+- **Your AI agent can set up the watch (experimental).** It looks through the camera, sets exposure, guiding and detection, and tries them. You start the watch yourself. So far this has only been tried with a simulated camera.
+- **Practise indoors.** A simulated camera shows the Moon as your own telescope would.
 - **Steadier, sharper lunar time-lapses.** **Tile alignment** puts each part of the Moon in place by itself. On a two-hour session less than half of the shake was left.
 
 The **polar alignment assistant** is still under test and stays switched off.
@@ -65,11 +57,26 @@ So far this has only been validated in simulations, not in a real field test wit
 - **A report at the end** for the host and for each observer. The **Test Lab** tab lets you try everything with simulated stations.
 - **For developers:** the [protocol](docs/collab-protocol-v1.md) with example exchanges, and a [Python client](clients/python/README.md) in one file, so that other programs can take part.
 
+### Your AI agent sets up the watch (experimental)
+
+- **Ask my agent…** at the top of the window copies a text for your own agent, such as Claude Code, Codex or Gemini CLI. The agent looks through the camera, sets exposure, guiding, stabilization, mask and detection for **Flashes**, **Shadows / crossings** or a **Time-lapse**, and tries them on the live picture. You start the watch yourself, and guiding that the agent turned on goes on. So far it has only been tried with a simulated camera and simulated mounts, and SeleneWatch says so before it lets an agent in. [Letting your AI agent set up a watch](MANUAL.md#110-letting-your-ai-agent-set-up-a-watch-experimental)
+- **A text for any other question** to your agent, with the place of the manual, your reports and the last watch.
+
+### Guiding
+
+- **The lock box chooses itself.** **Calibrate** now takes the same box as the stabilization, nearly the whole picture, so you no longer need to look for a good crater. **Auto select** shows it before that, and **Draw lock box** stays for a box of your own. **Lock at selection** is gone. [The automatic box](MANUAL.md#the-automatic-box)
+
+### A simulated camera
+
+- **The Moon as your own telescope would show it.** With **View → Testing tools** on, **Source** offers a camera that shows it in any phase, with seeing, noise and scattered light that you can set. It follows the simulated mount and the ASCOM telescope simulator, so calibration and guiding can be practised indoors. [The simulated camera](MANUAL.md#the-simulated-camera)
+- **Five ZWO cameras to choose from:** ASI120MM, ASI178MM, ASI174MM, ASI533MM and ASI2600MM. Read noise and frame rate follow the maker's data; the hot pixels and the pattern of the sensor are assumed.
+
 ### Time-lapses of the Moon
 
 - **Tile alignment (Moon)** in **Process time-lapse** matches many small squares of ground and bends each part of a stack onto the reference. The air moves each part of the Moon differently, and one shift for the whole picture leaves its parts shaking. On a two-hour session the shake fell from 0.45 to 0.17 pixels. You can add and remove alignment points by hand and draw several exclusion zones. [Improving it afterwards](MANUAL.md#improving-it-afterwards)
 - **Align tiles in each burst** does the same inside each burst while you capture, for sharper stacks. In three recordings it kept 30 to 37% more fine detail. Stacking takes longer. Off until you turn it on.
 - **Rebuild stacks from raw SER…** makes the stacks again from a session with saved raw bursts.
+- **Show alignment points** in **Process time-lapse** takes the points and the exclusion zones off the previews, so that you can judge the sharpening. The alignment uses them all the same.
 - **A report for each Moon time-lapse:** how high and how far the Moon was, how its size changed, calculated and measured in the pictures, and the first and last picture to compare.
 
 ### Shadows crossing the Moon
@@ -96,6 +103,7 @@ So far this has only been validated in simulations, not in a real field test wit
 ### Corrected
 
 - **Lock coverage in the nightly report.** The report said that guiding had held the Moon 0% of the time, even when it had held it all night, and it never counted a lost lock. Both numbers are now right.
+- **Burnt-out ground in RAW16.** Cameras with 12 bits burn out slightly below the highest value of a 16-bit file. **Measure** showed 0% burnt out there, and a lock box could be set on ground without any detail.
 - **What is being saved.** The badge at the top right now names the event clips and the recording of every frame separately, and says so when a recording has failed.
 
 ### Polar alignment assistant: still under test
@@ -108,7 +116,7 @@ The **Polar alignment** button and **Session → Polar alignment…** stay switc
 
 ### What was tested
 
-All 50 automated test suites pass (27 December 2026). The desktop end-to-end test passes too. It works through the program's windows with a drawn Moon, a drawn sky, a time-lapse that is processed and rebuilt, and a real recording of the Moon.
+All 52 automated test suites pass (27 December 2026). The desktop end-to-end test passes too. It works through the program's windows with a drawn Moon, a drawn sky, a time-lapse that is processed and rebuilt, and a real recording of the Moon.
 
 - **Watch together:** five whole group watches ran on one computer without a failed check: three stations, seven stations, a night on which much goes wrong, real recordings, and the Python client. Together they make about 2,700 checks.
 - **Flash detection:** measured with the simulated recording and with 65 real clips of two nights, as in the table above. 167 real clips without drawn flashes were searched for false finds.

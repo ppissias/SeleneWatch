@@ -30,7 +30,8 @@ SimulatedCameraPanel::SimulatedCameraPanel(std::shared_ptr<SimulatedCameraApi> a
     if (auto* cameras = findChild<QComboBox*>("asiCameras"))
     {
         cameras->setObjectName("simulatedCameras");
-        cameras->setToolTip("The camera to imitate. The ASI120MM was measured on real recordings; the ASI178MM follows its data sheet.");
+        cameras->setToolTip("The camera to imitate. The ASI120MM was measured on real recordings; the others follow the maker's data. "
+            "The ASI2600MM draws 26 megapixels, which needs a fast computer and much memory.");
     }
     if (auto* refresh = findChild<QPushButton*>("refreshCameras"))
     {

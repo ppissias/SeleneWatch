@@ -165,6 +165,8 @@ public:
 
     // Any thread. The lock is taken on the next frame offered.
     void requestLock(LockRegion region);
+    // Feature-121: without a box of the observer's.
+    void requestAutomaticLock();
     void requestUnlock();
 
     // Any thread. The factory runs on the guide thread.
@@ -187,6 +189,7 @@ public:
         double westDeg, double targetDecDeg, std::uint64_t liveConnection = 0,
         std::optional<MountPointing> verifiedHome = {});
     void abortSetupTurn();
+    // Feature-121: without a lock, it first takes the automatic one from the next frame.
     void requestCalibration();
     // Any thread. A physical polar adjustment invalidates the previous
     // guide calibration and lock. No command goes to the mount.
@@ -240,7 +243,8 @@ private:
 
     struct Requests
     {
-        std::optional<LockRegion> lock;
+        struct Lock { std::optional<LockRegion> region; }; // Empty: chosen by the program.
+        std::optional<Lock> lock;
         bool unlock{false};
         bool discontinuity{false};
         std::optional<MountFactory> connect;

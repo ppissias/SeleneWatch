@@ -1246,8 +1246,9 @@ void PartnerCheckTests::everyClipHasItsOwnNotice()
     QSignalSpy cancelled(&watch.partner, &CollabClient::remoteNoticeCancelled);
     watch.station.clips = 4;
     // Two spots in one moment of clip 1, and three clips before the first of them is solved.
-    dialog.notifyLocalFlashCandidate(isoUtc(-9000), 33.0, {1});
-    dialog.notifyLocalFlashCandidate(isoUtc(-8900), 33.0, {1});
+    // All well under 9 seconds old: an older flash is not announced.
+    dialog.notifyLocalFlashCandidate(isoUtc(-7000), 33.0, {1});
+    dialog.notifyLocalFlashCandidate(isoUtc(-6900), 33.0, {1});
     const QString second = isoUtc(-6000);
     dialog.notifyLocalFlashCandidate(second, 33.0, {2});
     dialog.notifyLocalFlashCandidate(isoUtc(-3000), 33.0, {3});
@@ -1266,7 +1267,7 @@ void PartnerCheckTests::everyClipHasItsOwnNotice()
     QTRY_COMPARE_WITH_TIMEOUT(watch.partner.snapshot().events.size(), 1, 5000);
     QCOMPARE(watch.partner.snapshot().events.first().reports.first().observationId, id(1));
     QCOMPARE(cancelled.count(), 1);
-    dialog.notifyLocalClipFinished({}, isoUtc(-9000), 1);
+    dialog.notifyLocalClipFinished({}, isoUtc(-7000), 1);
     QTRY_COMPARE_WITH_TIMEOUT(cancelled.count(), 2, 5000);
     QCOMPARE(cancelled.last().at(1).toString(), id(0));
 }

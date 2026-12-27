@@ -87,8 +87,8 @@ public:
     // The observer's place, for the Moon's distance and face. Without one: the
     // centre of the Earth.
     void setPlace(std::optional<double> latitudeDeg, std::optional<double> longitudeDeg);
-    // Where the mount leaves the Moon. Asked once for each frame, on the camera's
-    // thread. Empty: it stays in the middle.
+    // Where the mount leaves the Moon. Asked once for each frame, on the thread that
+    // draws. Empty: it stays in the middle.
     void setPointing(std::function<MoonOffset()> pointing);
 
     // Camera thread. A new sensor or region needs new light.
@@ -96,8 +96,8 @@ public:
     [[nodiscard]] bool ready() const;
     // Why there is no Moon, for example missing maps.
     [[nodiscard]] std::string problem() const;
-    // Camera thread. pixels is the binned region in the given format. at is the end
-    // of the exposure.
+    // One thread at a time. pixels is the binned region in the given format. at is the
+    // end of the exposure.
     void draw(std::span<uint8_t> pixels, const Exposure& exposure, Clock::time_point at);
 
     [[nodiscard]] static double arcsecPerPixel(const SimulatedSkySettings& settings, const SimulatedSensor& sensor)

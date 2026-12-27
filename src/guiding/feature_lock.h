@@ -95,10 +95,24 @@ public:
     [[nodiscard]] static std::optional<FeatureLock> take(const Frame& frame, LockRegion region, std::string& refusal,
         bool allowDiskCentroid = true, double minStructureRatio = kMinStructureRatio);
 
+    // Nearly the whole picture as one lock (Feature-115 for stabilization,
+    // Feature-121 for guiding). The Moon's edge, the terminator and all craters
+    // together hold where a small patch of faint ground has too little detail.
+    // Its place is the picture's middle; when the Moon has drifted for half of
+    // wideMargin, take it anew there.
+    [[nodiscard]] static std::optional<FeatureLock> takeWide(const Frame& frame, std::string& refusal);
+    // How far it stays from the picture's border.
+    [[nodiscard]] static int wideMargin(const Frame& frame);
+    [[nodiscard]] bool isWide() const { return wide_; }
+
     // Shared isolated-disk check and clipped-limb centroid estimator, reused by
     // both FeatureLock guiding and FrameStabilizer (one implementation).
     [[nodiscard]] static bool isIsolatedDisk(const Frame& frame);
     [[nodiscard]] static bool isIsolatedDisk(const Frame& frame, LockRegion region);
+    // An isolated disk that is too small to be the Moon or the Sun. A planet turns, so its
+    // middle is the better hold. The surface of the Moon and the Sun holds better than their
+    // middle: the edge of the lit part moves with every small change of brightness.
+    [[nodiscard]] static bool isPlanet(const Frame& frame);
     // The box around its bright part: of a crescent Moon, nearly the whole disk's height.
     [[nodiscard]] static std::optional<LockRegion> isolatedDisk(const Frame& frame, LockRegion region);
     [[nodiscard]] static DiskCentroidSample measureDiskCentroid(const Frame& frame, LockRegion searchBox);
@@ -122,6 +136,7 @@ private:
 
     LockMethod method_{LockMethod::FeatureLock};
     LockRegion region_;
+    bool wide_{false};
     int binning_{1};
     int templateWidth_{0}, templateHeight_{0};
     int frameWidth_{0}, frameHeight_{0};

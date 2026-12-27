@@ -316,8 +316,8 @@ const std::vector<StartupTip>& allStartupTips()
         {
             "Surface-feature & planetary guiding",
             "Hold a lunar crater or planetary disk steady without a guide scope: open <b>Tools &rarr; Guiding</b> in "
-            "<b>Preview</b>, click <b>Draw lock box</b> (or <b>Lock box</b> above the preview) and drag around a sharp "
-            "feature, connect your <b>ASCOM telescope</b>, run <b>Calibrate</b>, and press <b>Start guiding</b>. "
+            "<b>Preview</b>, connect your <b>ASCOM telescope</b>, run <b>Calibrate</b>, and press <b>Start guiding</b>. "
+            "SeleneWatch chooses the lock box; with <b>Draw lock box</b> you choose it yourself. "
             "Keeping <b>Tolerance</b> around <code>3.0%</code> avoids chasing atmospheric seeing.",
             kSectionGuides
         },

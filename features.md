@@ -893,6 +893,7 @@ Two rare parts of `M7a` belong here too (done). A message sent just as the group
 | `L3a` Database busy | Another program writes to the server's database during the watch. | A short wait. | Drop. It could delay every station. |
 | `L4a` Server settings and removed stations | The server is started by hand with no waiting time, or a station is removed while its notice is active. | Use one checked value; delete the notices with the station. | SeleneWatch always sets a valid time, and notices expire within two minutes. |
 | `L8b` Flash during a dip in brightness | A barely detectable flash coincides with thin cloud. | Correct the local brightness before the first test. | It changes the detection limit. Wait for a real recording that shows it. |
+| Margin around hot pixels | A single pixel above **Ignore brighter than** gets the whole margin, so no check looks at a square of 33 x 33 pixels around it (margin 16). Seen with the simulated ASI178MM at gain 462. | Give the margin only where at least 6 of the 25 pixels around a place are above the limit. | Decided on 27 December 2026. In a replay of one real clip from each of two nights, one pixel was above the limit and nothing stayed hidden with the stabilization on (0.1% of the dark side without it). In two simulated trials the squares covered 6 to 7% at the first frames and under 0.1% after about 6 s. The fix could cost small sunlit peaks their margin. |
 
 The maintainer decided on 22 December 2026 not to implement these 14 issues, and all later reviews agree:
 

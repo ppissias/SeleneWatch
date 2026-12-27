@@ -144,7 +144,7 @@ QString matchText(const std::optional<LockMatch>& match)
 QString regionText(const LockStatus& lock)
 {
     if (lock.state == LockState::Off) return "—";
-    return QString("%1, %2, %3 x %4 px, binned %5 x %5; contrast %6, structure %7")
+    return QString(lock.automatic ? "Auto: " : "") + QString("%1, %2, %3 x %4 px, binned %5 x %5; contrast %6, structure %7")
         .arg(lock.region.x).arg(lock.region.y).arg(lock.region.width).arg(lock.region.height)
         .arg(lock.binning).arg(lock.quality.contrast, 0, 'f', 0).arg(lock.quality.structureRatio, 0, 'f', 2);
 }
@@ -223,6 +223,7 @@ GuiderStatus widestStatus()
     LockStatus& lock = status.lock;
     lock.state = LockState::Searching;
     lock.region = {1279, 1023, 512, 512};
+    lock.automatic = true;
     lock.binning = 8;
     lock.quality.contrast = 999;
     lock.quality.structureRatio = 0.99;
@@ -454,7 +455,7 @@ GuidingPanel::GuidingPanel(QWidget* parent)
         "Once calibrated, splits drift along RA and Dec so you can tune polar alignment live "
         "(note: the Moon itself moves up to ~0.25″/s in Dec). Resets after each guide pulse and feeds drift compensation.");
     match_ = readout(lockBox, "lockMatchLabel", {matchText(widest.lock.lastMatch)});
-    region_ = readout(lockBox, nullptr, {regionText(widest.lock)});
+    region_ = readout(lockBox, "lockRegionLabel", {regionText(widest.lock)});
     message_ = readout(lockBox, "lockMessageLabel", {ReadoutLabel::blankLines(2)});
     message_->setStyleSheet("color: #e0a030;");
     logProblem_ = new QLabel("guiding.txt could not be written. Guiding continues; its record is incomplete.", lockBox);
@@ -467,6 +468,11 @@ GuidingPanel::GuidingPanel(QWidget* parent)
     lockForm->addRow("Drift speed", driftSpeed_);
     lockForm->addRow("Last match", match_);
     lockForm->addRow("Region", region_);
+    // Feature-121: the box that the stabilization takes by itself.
+    autoSelect_ = new QPushButton("Auto select", lockBox);
+    autoSelect_->setObjectName("autoSelectLockButton");
+    autoSelect_->setToolTip("Chooses the lock box for you, as the stabilization of the detection does: nearly the whole picture, "
+        "with the Moon's edge, the terminator and all craters. A planet is followed by its middle. It replaces a box that you drew.");
     // Feature-28: a drag on the preview locks only after this is pressed, so
     // it is not mistaken for the measured area or the sky mask.
     drawLock_ = new QPushButton("Draw lock box", lockBox);
@@ -474,15 +480,12 @@ GuidingPanel::GuidingPanel(QWidget* parent)
     drawLock_->setCheckable(true);
     drawLock_->setToolTip("While on, the next rectangle dragged on the preview becomes the guiding lock box. It turns "
         "off by itself after one box, or when another drawing (measured area, mask, anchor) is chosen.");
-    lockButton_ = new QPushButton("Lock at selection", lockBox);
-    lockButton_->setObjectName("lockAtSelectionButton");
-    lockButton_->setToolTip(QString("Lock on a %1 x %1 pixel box centred on the selected pixel.").arg(kDefaultLockSide));
     unlockButton_ = new QPushButton("Unlock", lockBox);
     unlockButton_->setObjectName("unlockButton");
     unlockButton_->setToolTip("Releases the feature lock. Guiding stops using it until a new region is locked.");
     auto* lockButtons = new QHBoxLayout;
+    lockButtons->addWidget(autoSelect_);
     lockButtons->addWidget(drawLock_);
-    lockButtons->addWidget(lockButton_);
     lockButtons->addWidget(unlockButton_);
     lockButtons->addStretch();
     auto* lockLayout = new QVBoxLayout(lockBox);
@@ -532,7 +535,8 @@ GuidingPanel::GuidingPanel(QWidget* parent)
     guideHint->setWordWrap(true);
     calibrateButton_ = new QPushButton("Calibrate", guideBox);
     calibrateButton_->setObjectName("calibrateButton");
-    calibrateButton_->setToolTip("Pulses west, east, north (after taking up backlash), and south, and measures how the image moves.");
+    calibrateButton_->setToolTip("Pulses west, east, north (after taking up backlash), and south, and measures how the image moves. "
+        "Without a lock, it first chooses the box as Auto select does.");
     calibration_ = readout(guideBox, "calibrationLabel", {calibrationText(widest.guide)});
     tolerance_ = new QDoubleSpinBox(guideBox);
     tolerance_->setObjectName("toleranceSpinBox");
@@ -645,8 +649,8 @@ GuidingPanel::GuidingPanel(QWidget* parent)
     layout->addWidget(logProblem_);
     layout->addStretch();
 
+    connect(autoSelect_, &QPushButton::clicked, this, &GuidingPanel::autoSelectRequested);
     connect(drawLock_, &QPushButton::toggled, this, &GuidingPanel::drawLockToggled);
-    connect(lockButton_, &QPushButton::clicked, this, &GuidingPanel::lockAtSelectionRequested);
     connect(unlockButton_, &QPushButton::clicked, this, &GuidingPanel::unlockRequested);
     connect(chooseButton_, &QPushButton::clicked, this, &GuidingPanel::chooseDriverRequested);
     connect(connectButton_, &QPushButton::clicked, this, &GuidingPanel::connectRequested);
@@ -669,7 +673,7 @@ GuidingPanel::GuidingPanel(QWidget* parent)
         emit mountKindChanged();
     });
     setStatus({});
-    setAvailable(false, false);
+    setAvailable(false);
     updateTolerance();
 }
 
@@ -679,6 +683,7 @@ void GuidingPanel::setStatus(const GuiderStatus& status)
     const GuideStatus& guide = status.guide;
     locked_ = lock.state != LockState::Off;
     readyLock_ = lock.state == LockState::Locked && !guide.framesStale && !guide.pulseInFlight;
+    pulseInFlight_ = guide.pulseInFlight;
     connected_ = guide.mountConnected;
     mode_ = guide.mode;
     calibrated_ = guide.calibration.has_value();
@@ -770,7 +775,9 @@ void GuidingPanel::updateMountControls()
     connectButton_->setEnabled(!connected_ && (!ascom || (ascomAvailable_ && !driver_->property("progId").toString().isEmpty())));
     disconnectButton_->setEnabled(connected_);
     const bool ready = connected_ && readyLock_ && !mountStartBlocked_;
-    calibrateButton_->setEnabled(ready && mode_ == GuideMode::Idle);
+    // Feature-121: without a lock, the calibration takes the automatic one.
+    const bool takesLock = connected_ && running_ && !locked_ && !pulseInFlight_ && !mountStartBlocked_;
+    calibrateButton_->setEnabled((ready || takesLock) && mode_ == GuideMode::Idle);
     guideButton_->setText(mode_ == GuideMode::Calibrating ? "Cancel calibration"
         : mode_ == GuideMode::Guiding ? "Stop guiding" : "Start guiding");
     guideButton_->setEnabled(mode_ != GuideMode::Idle || (ready && calibrated_));
@@ -795,10 +802,12 @@ void GuidingPanel::updateTolerance()
     if (driftPlot_) driftPlot_->setTolerance(tolerancePercent() / 100.0 * frameShortSide_);
 }
 
-void GuidingPanel::setAvailable(bool running, bool pixelSelected)
+void GuidingPanel::setAvailable(bool running)
 {
-    lockButton_->setEnabled(running && pixelSelected);
+    running_ = running;
     drawLock_->setEnabled(running);
+    autoSelect_->setEnabled(running);
+    updateMountControls();
     if (!running) setDrawingLock(false);
 }
 

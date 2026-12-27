@@ -343,10 +343,11 @@ void AgentUiTest::itsGuidingGoesOnInTheObserversWatch()
     QVERIFY(night.prompt.contains("Guiding that you turned on goes on when I start"));
     QVERIFY(night.good("preview")["ok"].toBool());
     QVERIFY(night.good("camera --roi 320,240,640,480 --exposure-ms 4 --gain 0")["ok"].toBool());
-    const QJsonArray box = night.good("lock suggest")["best"].toArray().first().toObject()["box"].toArray();
-    QVERIFY(night.good(QString("lock %1,%2,%3,%4").arg(box[0].toInt()).arg(box[1].toInt()).arg(box[2].toInt()).arg(box[3].toInt()))["ok"].toBool());
     QVERIFY(night.good("guide connect")["ok"].toBool());
+    // The calibration needs no lock before it, and a new lock does not end it.
     QVERIFY(night.good("guide calibrate")["ok"].toBool());
+    QVERIFY(night.good("status")["lock"].toObject()["automatic"].toBool());
+    QVERIFY(night.good("lock auto")["ok"].toBool());
     QVERIFY(night.good("guide on")["ok"].toBool());
     const auto* agent = night.window->findChild<LiveAgent*>();
     QVERIFY(agent->guides());

@@ -386,7 +386,7 @@ private:
     [[nodiscard]] CollabFieldAnswer collabFieldOf(const QString& eventUtc, double lonDeg, double latDeg) const;
     void onProcessTimeLapse(const QString& sessionDir = {});
     void onLockChanged();
-    void onLockAtSelection();
+    void autoSelectLock();
     void onConnectMount();
     void onChooseMountDriver();
     void sendTolerance();

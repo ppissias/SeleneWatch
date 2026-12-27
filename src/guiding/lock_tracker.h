@@ -29,6 +29,8 @@ struct LockStatus
     LockState state{LockState::Off};
     LockMethod method{LockMethod::FeatureLock};
     LockRegion region;
+    // Taken by lockAutomatically, not as a box of the observer's.
+    bool automatic{false};
     int binning{1};
     LockQuality quality;
     int templateRefreshes{0};
@@ -95,6 +97,9 @@ public:
     // Takes the template from frame. False, with the reason in the status,
     // when the region cannot be locked; an earlier lock is then released.
     bool lock(const Frame& frame, LockRegion region);
+    // The same without a chosen region (Feature-121): the Moon by nearly the
+    // whole picture, a planet by its middle.
+    bool lockAutomatically(const Frame& frame);
     // Clamped to kMinSearchSeconds..kMaxSearchSeconds; a search in progress uses it at once.
     void setSearchSeconds(double seconds);
     [[nodiscard]] double searchSeconds() const { return searchSeconds_; }
@@ -123,6 +128,10 @@ private:
         double dx, dy;
     };
 
+    bool adopt(const Frame& frame, std::optional<FeatureLock> taken, const std::string& refusal);
+    [[nodiscard]] LockMatch measure(const Frame& frame, int radius) const;
+    // A new template from this frame, at the offset that match found.
+    bool renew(const Frame& frame, const LockMatch& match);
     void updateEstimate(std::chrono::nanoseconds now);
     void clearEstimate();
 

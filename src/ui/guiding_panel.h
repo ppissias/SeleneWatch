@@ -21,15 +21,12 @@ class GuidingPanel final : public QWidget
 {
     Q_OBJECT
 public:
-    // The side of the box locked around a selected pixel, in frame pixels.
-    static constexpr int kDefaultLockSide = 64;
     enum class MountKind { Simulated, Ascom };
 
     explicit GuidingPanel(QWidget* parent = nullptr);
     void setStatus(const GuiderStatus& status);
-    // Lock at selection needs a running stream and a selected pixel; Draw
-    // lock box needs a running stream.
-    void setAvailable(bool running, bool pixelSelected);
+    // Auto select and Draw lock box need a running stream.
+    void setAvailable(bool running);
     void setMountStartBlocked(bool blocked);
     // Feature-28: whether the next drag on the preview draws the lock box.
     void setDrawingLock(bool on);
@@ -58,7 +55,7 @@ public:
     void setLostAfterSeconds(double seconds);
 
 signals:
-    void lockAtSelectionRequested();
+    void autoSelectRequested();
     void drawLockToggled(bool on);
     void unlockRequested();
     void chooseDriverRequested();
@@ -86,8 +83,8 @@ private:
     QLabel* region_;
     QLabel* message_;
     QLabel* logProblem_;
+    QPushButton* autoSelect_;
     QPushButton* drawLock_;
-    QPushButton* lockButton_;
     QPushButton* unlockButton_;
 
     QComboBox* mountKind_;
@@ -113,6 +110,8 @@ private:
 
     bool locked_{false};
     bool readyLock_{false};
+    bool pulseInFlight_{false};
+    bool running_{false};
     bool mountStartBlocked_{false};
     bool connected_{false};
     bool ascomAvailable_{false};

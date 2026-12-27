@@ -429,9 +429,9 @@ try {
     $toolGuidingBtn = Find-UiaElement -Root $mainWin -IdSuffix "toolGuidingButton" -TimeoutMs 5000
     Invoke-UiaClick $toolGuidingBtn "Open floating Guiding tool"
     $guidingWin = Find-TopWindow -ProcessId $proc.Id -TitleContains "Guiding" -OwnerWindow $mainWin -TimeoutMs 8000
-    $lockAtSelBtn = Find-UiaElement -Root $guidingWin -IdSuffix "lockAtSelectionButton" -TimeoutMs 5000
-    Wait-Until { $lockAtSelBtn.Current.IsEnabled } "Lock at selection enabled in floating Guiding window" -TimeoutMs 5000
-    Invoke-UiaClick $lockAtSelBtn "Lock on synthetic Moon crater"
+    $autoLockBtn = Find-UiaElement -Root $guidingWin -IdSuffix "autoSelectLockButton" -TimeoutMs 5000
+    Wait-Until { $autoLockBtn.Current.IsEnabled } "Auto select enabled in floating Guiding window" -TimeoutMs 5000
+    Invoke-UiaClick $autoLockBtn "Lock on the synthetic Moon"
     $lockStateLbl = Find-UiaElement -Root $guidingWin -IdSuffix "lockStateLabel" -TimeoutMs 5000
     $scoreMetricLbl = Find-UiaElement -Root $guidingWin -IdSuffix "guideMetricScore" -TimeoutMs 5000
     Wait-Until { ($lockStateLbl.Current.Name -like "*Locked*") -and ($scoreMetricLbl.Current.Name -ne "—") } "Floating Guiding locked with live score" -TimeoutMs 10000

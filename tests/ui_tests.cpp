@@ -615,6 +615,8 @@ void UiTest::theBadgeNamesEventClipsAndTheRecording()
 
     monitoring->click();
     QTRY_VERIFY2_WITH_TIMEOUT(shows("MONITORING", "on", "off"), qPrintable(told()), 5000);
+    // Not before the first recording is completely on the disk.
+    QTRY_VERIFY_WITH_TIMEOUT(record->isEnabled(), 10000);
     record->click();
     QTRY_VERIFY2_WITH_TIMEOUT(shows("MONITORING", "on", "on"), qPrintable(told()), 5000);
     record->click();
@@ -775,16 +777,18 @@ void UiTest::dragLocksOnAFeatureAndClickStillSelects()
         QTRY_VERIFY_WITH_TIMEOUT(state->text().contains("Off"), 3000);
         QCOMPARE(readout->text(), QString("Lock: off"));
 
-        auto* lockAtSelection = window.findChild<QPushButton*>("lockAtSelectionButton");
-        QVERIFY(!lockAtSelection->isEnabled());
+        // Feature-121: a lock without a box.
+        window.findChild<QPushButton*>("autoSelectLockButton")->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(state->text().contains("Locked"), qPrintable(message->text()), 5000);
+        QVERIFY(window.findChild<QLabel*>("lockRegionLabel")->text().startsWith("Auto: "));
         QTest::mouseClick(preview, Qt::LeftButton, Qt::NoModifier, preview->imageRect().center());
         QCOMPARE(pixels.size(), 1);
         QVERIFY(preview->selectedPosition());
-        QVERIFY(lockAtSelection->isEnabled());
-        lockAtSelection->click();
-        QTRY_VERIFY2_WITH_TIMEOUT(state->text().contains("Locked"), qPrintable(message->text()), 5000);
+        QVERIFY(state->text().contains("Locked"));
+        window.findChild<QPushButton*>("unlockButton")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(state->text().contains("Off"), 3000);
 
-        // Part B controls: the simulated mount connects, calibration starts, and a disconnect ends it.
+        // Part B controls: the simulated mount connects, calibration takes the automatic lock and starts, and a disconnect ends it.
         auto* mountState = window.findChild<QLabel*>("mountStateLabel");
         auto* calibrate = window.findChild<QPushButton*>("calibrateButton");
         auto* guide = window.findChild<QPushButton*>("guideButton");
@@ -798,6 +802,8 @@ void UiTest::dragLocksOnAFeatureAndClickStillSelects()
         calibrate->click();
         auto* calibration = window.findChild<QLabel*>("calibrationLabel");
         QTRY_VERIFY_WITH_TIMEOUT(calibration->text().contains("Calibrating"), 3000);
+        QVERIFY(state->text().contains("Locked"));
+        QVERIFY(window.findChild<QLabel*>("lockRegionLabel")->text().startsWith("Auto: "));
         QDir().mkpath(SELENEWATCH_CAMERA_QA_DIR);
         QVERIFY(window.grab().save(QString(SELENEWATCH_CAMERA_QA_DIR) + "/preview-feature-lock.png"));
         window.findChild<QPushButton*>("disconnectMountButton")->click();
@@ -3389,7 +3395,7 @@ void UiTest::readoutsKeepTheControlsBelowInPlace()
         GuidingPanel guiding;
         guiding.resize(width, 1600);
         guiding.show();
-        const QList<QWidget*> belowLock{guiding.findChild<QPushButton*>("lockAtSelectionButton"),
+        const QList<QWidget*> belowLock{guiding.findChild<QPushButton*>("autoSelectLockButton"),
             guiding.findChild<QPushButton*>("connectMountButton"), guiding.findChild<QPushButton*>("calibrateButton"),
             guiding.findChild<QDoubleSpinBox*>("toleranceSpinBox"), guiding.findChild<QPushButton*>("guideButton")};
         const QList<int> idle = positions(&guiding, belowLock);
@@ -5198,7 +5204,7 @@ void UiTest::lostGuidingEndsTheSession()
     QTRY_VERIFY_WITH_TIMEOUT(stop->isEnabled() && !preview->imageRect().isEmpty(), 5000);
     window.findChild<QPushButton*>("connectMountButton")->click();
     QTest::mouseClick(preview, Qt::LeftButton, Qt::NoModifier, preview->imageRect().center());
-    window.findChild<QPushButton*>("lockAtSelectionButton")->click();
+    window.findChild<QPushButton*>("autoSelectLockButton")->click();
     QTRY_VERIFY_WITH_TIMEOUT(state->text().contains("Locked"), 5000);
     auto* calibrate = window.findChild<QPushButton*>("calibrateButton");
     QTRY_VERIFY_WITH_TIMEOUT(calibrate->isEnabled(), 3000);
@@ -6146,7 +6152,7 @@ void UiTest::guidingInstrumentHeaderBullseyePlotAndAdvancedSection()
     auto* metricMount = window.findChild<QLabel*>("guideMetricMount");
     auto* driftPlot = window.findChild<QWidget*>("driftTargetPlot");
     auto* lockState = window.findChild<QLabel*>("lockStateLabel");
-    auto* lockAtSel = window.findChild<QPushButton*>("lockAtSelectionButton");
+    auto* lockAtSel = window.findChild<QPushButton*>("autoSelectLockButton");
     auto* unlockBtn = window.findChild<QPushButton*>("unlockButton");
     auto* preview = window.findChild<PreviewWidget*>();
     QVERIFY(toolGuiding && guidingDock && advToggle && metricScore && metricSpeed
@@ -6886,7 +6892,7 @@ void UiTest::excludedMaskAvailabilityNoiseLegendAndLockControls()
     window.findChild<QPushButton*>("startButton")->click();
     QTRY_VERIFY_WITH_TIMEOUT(!preview->imageRect().isEmpty(), 5000);
     QTest::mouseClick(preview, Qt::LeftButton, Qt::NoModifier, preview->imageRect().center());
-    window.findChild<QPushButton*>("lockAtSelectionButton")->click();
+    window.findChild<QPushButton*>("autoSelectLockButton")->click();
     QTRY_VERIFY_WITH_TIMEOUT(clearLock->isVisible() && clearLock->isEnabled(), 5000);
 
     // Check tight laptop/125%-DPI logical width (1280x760) with Clear lock + Anchor both visible.

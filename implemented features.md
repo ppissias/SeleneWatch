@@ -91,6 +91,8 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-118 — A simulated camera with a real-looking Moon](#feature-118--a-simulated-camera-with-a-real-looking-moon)
 - [Feature-119 — Your agent sets up the watch](#feature-119--your-agent-sets-up-the-watch)
 - [Feature-120 — The processing previews without the alignment points](#feature-120--the-processing-previews-without-the-alignment-points)
+- [Feature-121 — The automatic box also for guiding](#feature-121--the-automatic-box-also-for-guiding)
+- [Feature-122 — More cameras in the simulator, and lost frames that are real](#feature-122--more-cameras-in-the-simulator-and-lost-frames-that-are-real)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -8148,3 +8150,65 @@ The flashes that were missed had 7 or 10 times the noise at their brightest pixe
 
 - **`resharpenTilePointsZonesAndSavedChoices`:** points and zones leave both previews, the pictures themselves stay the same, the points stay off on another stack and are still used there, and both tools bring them back. The first version failed this test: with another stack shown, **Edit points** went off again at once.
 - **The desktop test** hides the points on a real lunar time-lapse, takes a picture, and processes it with tile alignment.
+
+## Feature-121 — The automatic box also for guiding
+
+**Status: built, 27 December 2026.** Asked for by the maintainer: the automatic box of the stabilization would also be a good guiding box. The text for an agent changes with it, because agents spent much time on small boxes and small regions of the camera.
+
+### How Feature-121 fits
+
+1. **What the observer gets.** **Auto select** in the **Guiding** panel chooses the box, and **Draw lock box** remains for a box of the observer's. **Lock at selection** is gone. An agent uses `lock auto`.
+2. **Where it joins.** The rule for the area moves from `FrameStabilizer` to `FeatureLock::takeWide`, so that stabilization and guiding use the same code. `LockTracker` follows it, and calibration, guiding, tolerance and all safety stops stay as they are. When the Moon has drifted by half of the rim that is left out, the template is taken anew in the middle of the picture, as the stabilization already does.
+3. **Rows of the list that matter.** *Evidence:* no pixel changes; `guiding.txt` records the lock as before. *Place:* the lock follows the Moon. A solved Moon stays valid when nothing changes for the stabilization, and is lost only when a box of the observer's is released. *Modes:* the button works wherever a lock box does. *Colour:* like every lock. *Window:* the work is done on the guide thread. *Test flashes, partners, disk, clips and settings* do not apply.
+4. **Decided by the maintainer on 27 December 2026.** **Calibrate** takes the automatic box by itself when guiding has no lock, so that no button is needed before it. The request waits for the next frame, and is taken back when the stream ends or the observer stops. If the picture has too little detail, no pulse is sent and the reason is shown.
+5. **Left out.** **Start guiding** does not take a lock by itself. No choice of the rim.
+
+### Accuracy of the automatic box
+
+Measured on 27 December 2026 with the simulated ASI120MM at 1280 mm, 640 × 480 pixels, at the drift and the pulses of a calibration. The automatic box is compared by averages of 6 × 6 pixels there, and between them a match is a little wrong. One look was not enough while the picture moved: each new template on the way kept an error of 1 to 2 pixels. `LockTracker` now looks again, up to three times, with the coarse pixels laid where the last look ended.
+
+| Air (FWHM) | Automatic box, one look | Automatic box, as built | Box of 128 pixels |
+| --- | --- | --- | --- |
+| None | mean 0.84, at most 3.9 px | mean 0.42, at most 1.8 px | mean 0.09, at most 0.2 px |
+| 0.7″ | mean 0.85, at most 3.4 px | mean 0.72, at most 2.9 px | mean 0.36, at most 0.9 px |
+| 3″ | mean 2.11, at most 5.8 px | mean 1.88, at most 5.3 px | mean 2.06, at most 4.7 px |
+
+In air of 0.7″, seven calibrations with the automatic box were 0.967 to 1.061 of the true speed and up to 2.7° off; two with a small box 0.995 to 1.004 and up to 0.5°. Guiding held the Moon in the same way with both. One measurement of a whole frame of 26 megapixels takes about 0.1 s while the picture moves, on the guide thread.
+
+### The text for an agent
+
+- Try not to take more than 5 to 10 minutes, with one trial or two. Every minute of setting up is a minute without a watch.
+- Keep the whole field of the camera. A smaller region needs a good reason, and the agent tells it.
+- Set a lock only if it is necessary, and then `lock auto` first. A box of its own must be large and include the Moon's edge.
+- `detect faintSearch=on` belongs to the steps for **Flashes**.
+
+### What was checked for Feature-121
+
+- **`theAutomaticBoxIsFollowedAcrossTheField`** and **`automaticBoxIsRightWhileTheMoonMoves`:** the box follows the Moon over several new templates without adding up an error. The second test failed by its numbers with a single look.
+- **`calibrationTakesTheAutomaticBox`:** without a lock the calibration waits for a frame, locks and starts. With too little detail it sends no pulse and gives the reason.
+- **The simulated mount and camera together,** with a box of the observer's and with the automatic one: lock, calibration and 12 seconds of guiding.
+- **The window and an agent:** **Auto select**, **Draw lock box**, **Unlock** and **Calibrate** without a lock; `guide calibrate` without a lock, and `lock auto`.
+- All 52 test suites passed.
+
+**Not checked:** a guiding run of ten minutes, the desktop test, and a real mount.
+
+## Feature-122 — More cameras in the simulator, and lost frames that are real
+
+**Status: built, 27 December 2026.** The maintainer asked for more ASI models such as the ASI2600MM, and whether the many **SDK drops** of the simulated camera are intended. They were not simulated, but they were too many: the camera drew its pictures on the same thread that then searched them, so that drawing and searching together had to fit into one exposure. With an ASI178MM up to two thirds of the frames were lost.
+
+### How Feature-122 fits
+
+1. **What the observer gets.** ASI174MM, ASI533MM and ASI2600MM beside the two cameras of [Feature-118](#feature-118--a-simulated-camera-with-a-real-looking-moon), and lost frames only when SeleneWatch itself is too slow, as with a real camera.
+2. **Where it joins.** `SimulatedSensor` gets the maker's curve of the read noise and the speed at which rows are read. `SimulatedCameraApi` draws on a thread of its own. `ZwoSource` and everything behind it stay the same.
+3. **Rows of the list that matter.** *Time:* a frame still ends at the end of its exposure. *Frame path:* the source thread only copies a finished frame. *Memory:* at most four finished frames, and at most about 128 MB of them, or two if they are larger. The picture is drawn in strips, because the maps of a whole frame of 26 megapixels would need a gigabyte. *Ending:* the thread ends with the stream. *Evidence, test flashes:* every frame stays marked as a test source. *The other rows* do not apply.
+4. **Left out.** ASI290MM and ASI585MM: the maker's curves were not found. The newer ASI2600MM of 2025, which is read faster.
+
+**Sources.** The manuals of ZWO for the ASI174, ASI533 and ASI2600: size, pixels, full well, read noise at each gain, and frame rates. The black level and the patterns of the pixels are not in them and are assumed.
+
+### What was checked for Feature-122
+
+- **`onlyALateProgramLosesFrames`:** a program that needs most of the exposure for its own work loses nothing. One that stops for 12 exposures loses all but the four that the camera keeps, and they are counted.
+- **`sensorsFollowTheirData`:** the read noise at the gains of the maker's curve, and a picture from each of the five cameras. The first one of the ASI2600MM came after 1.1 s, the others within 0.4 s.
+- **`deliversFramesThroughTheRealSource`** found a mistake of the new thread: a picture that was drawn a few milliseconds late moved all later ones, so that 33 ms became 37 ms, and guiding refused the slower frame rate. The rhythm is now kept, as with a real camera.
+
+**Not checked:** a long watch with the largest camera.

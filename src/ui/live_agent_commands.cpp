@@ -337,7 +337,7 @@ QJsonObject suggestLocks(const Frame& frame)
 
 LiveAgent::Poll LiveAgent::lock(QStringList args)
 {
-    if (args.size() != 1) throw Refusal{"Use lock X,Y,W,H, lock suggest or lock release."};
+    if (args.size() != 1) throw Refusal{"Use lock auto, lock X,Y,W,H, lock suggest or lock release."};
     const QString what = args.first();
     if (what == "suggest")
     {
@@ -352,20 +352,27 @@ LiveAgent::Poll LiveAgent::lock(QStringList args)
         record("Lock box", "set", "none");
         return liveAnswer({{"note", "Released. Guiding needs a lock."}});
     }
-    const QRect box = liveBox(what, {window_.latestFrame_->width, window_.latestFrame_->height});
     const LockStatus before = guider.status().lock;
-    window_.invalidateFlashesLunarSolve(QStringLiteral("new lock box selected"), window_.flashesLockedSolve_.has_value());
-    guider.requestLock({box.x(), box.y(), box.width(), box.height()});
+    const QString was = before.state == LockState::Off ? "none" : before.automatic ? "automatic"
+        : boxText({before.region.x, before.region.y, before.region.width, before.region.height});
+    QString chosen = "automatic";
+    if (what == "auto") window_.autoSelectLock();
+    else
+    {
+        const QRect box = liveBox(what, {window_.latestFrame_->width, window_.latestFrame_->height});
+        chosen = boxText(box);
+        window_.invalidateFlashesLunarSolve(QStringLiteral("new lock box selected"), window_.flashesLockedSolve_.has_value());
+        guider.requestLock({box.x(), box.y(), box.width(), box.height()});
+    }
     auto clock = std::make_shared<QElapsedTimer>();
     clock->start();
-    return [this, clock, box, before]() -> std::optional<QJsonObject> {
+    return [this, clock, before, was, chosen]() -> std::optional<QJsonObject> {
         const LockStatus now = window_.session_->guider().status().lock;
         const auto old = [&] { return before.state != LockState::Off && now.region.x == before.region.x && now.region.y == before.region.y
             && now.region.width == before.region.width && now.templateRefreshes == before.templateRefreshes; };
         if (clock->elapsed() > 800 && now.state == LockState::Locked && now.lastMatch && now.lastMatch->valid && (!old() || clock->elapsed() > 2500))
         {
-            record("Lock box", before.state == LockState::Off ? "none" : boxText({before.region.x, before.region.y, before.region.width, before.region.height}),
-                boxText(box));
+            record("Lock box", was, chosen);
             return guidingStatus();
         }
         if (clock->elapsed() > 1500 && now.state == LockState::Off && !now.message.empty())
@@ -461,9 +468,9 @@ LiveAgent::Poll LiveAgent::guide(QStringList args)
 
     const GuiderStatus before = guider.status();
     if (!before.guide.mountConnected) throw Refusal{"No mount is connected. Use \"guide connect\" first, or go on without guiding."};
-    if (before.lock.state != LockState::Locked) throw Refusal{"Guiding and its calibration need a lock that holds. Use \"lock\" first."};
+    const bool calibrate = what == "calibrate", takesLock = calibrate && before.lock.state == LockState::Off;
+    if (before.lock.state != LockState::Locked && !takesLock) throw Refusal{"This needs a lock that holds. Use \"lock auto\" first."};
     if (what == "on" && !before.guide.calibration) throw Refusal{"The mount is not calibrated yet. Use \"guide calibrate\" first."};
-    const bool calibrate = what == "calibrate";
     guidesSince_.reset();
     if (calibrate) guider.requestCalibration();
     else
@@ -472,7 +479,7 @@ LiveAgent::Poll LiveAgent::guide(QStringList args)
         guidesSince_ = before.guide.unplannedStops;
     }
     auto began = std::make_shared<bool>(false);
-    return [this, clock, calibrate, began]() -> std::optional<QJsonObject> {
+    return [this, clock, calibrate, takesLock, began]() -> std::optional<QJsonObject> {
         const GuideStatus now = window_.session_->guider().status().guide;
         const GuideMode wanted = calibrate ? GuideMode::Calibrating : GuideMode::Guiding;
         *began = *began || now.mode == wanted;
@@ -492,6 +499,7 @@ LiveAgent::Poll LiveAgent::guide(QStringList args)
         if (now.mode == GuideMode::Calibrating) return std::nullopt;
         if (!now.calibration) throw Refusal{"The calibration did not succeed: " + QString::fromStdString(now.message)};
         const GuideCalibration& found = *now.calibration;
+        if (takesLock) record("Lock box", "none", "automatic");
         record("Calibration", "", "done");
         QJsonObject out{{"calibrated", true}, {"message", QString::fromStdString(now.message)},
             {"westPixelsPerSecond", QJsonArray{liveRound(1000 * found.west.x, 2), liveRound(1000 * found.west.y, 2)}},

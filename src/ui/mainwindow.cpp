@@ -2111,13 +2111,14 @@ void MainWindow::setupGuidingPanel()
     Guider& guider = session_->guider();
     guider.setLostAfter(guidingPanel_->lostAfterSeconds());
     guider.setCorrectionTuning(guidingPanel_->aggressivenessPercent() / 100.0, guidingPanel_->maxPulseMs());
-    connect(guidingPanel_, &GuidingPanel::lockAtSelectionRequested, this, &MainWindow::onLockAtSelection);
+    connect(guidingPanel_, &GuidingPanel::autoSelectRequested, this, &MainWindow::autoSelectLock);
     connect(guidingPanel_, &GuidingPanel::drawLockToggled, this, [this](bool on) {
         chooseDrawing(on ? Drawing::LockBox : Drawing::None);
         if (on) showMessage("Drag a box on the preview around a crater or other detail to lock guiding on it.", 6000);
     });
     connect(guidingPanel_, &GuidingPanel::unlockRequested, this, [this, &guider] {
-        invalidateFlashesLunarSolve(QStringLiteral("lock cleared"), flashesLockedSolve_.has_value());
+        if (!guider.status().lock.automatic)
+            invalidateFlashesLunarSolve(QStringLiteral("lock cleared"), flashesLockedSolve_.has_value());
         guider.requestUnlock();
     });
     connect(guidingPanel_, &GuidingPanel::chooseDriverRequested, this, &MainWindow::onChooseMountDriver);
@@ -3740,14 +3741,17 @@ void MainWindow::onConnectMount()
     showMessage(QString("Connecting to %1…").arg(ascomDriver_), 5000);
 }
 
-void MainWindow::onLockAtSelection()
+// The stabilization follows the whole picture by itself. Solved coordinates are
+// lost only when it leaves a box of the observer's for that.
+void MainWindow::autoSelectLock()
 {
-    const auto position = ui_->previewWidget->selectedPosition();
-    if (!position || !session_->isRunning()) return;
-    invalidateFlashesLunarSolve(QStringLiteral("new lock box selected"), flashesLockedSolve_.has_value());
-    constexpr int side = GuidingPanel::kDefaultLockSide;
-    session_->guider().requestLock({position->x() - side / 2, position->y() - side / 2, side, side});
-    showMessage("Locking on the selected pixel…", 3000);
+    if (!session_->isRunning()) return;
+    if (guidingPanel_->drawingLock()) chooseDrawing(Drawing::None);
+    Guider& guider = session_->guider();
+    if (const LockStatus lock = guider.status().lock; lock.state != LockState::Off && !lock.automatic)
+        invalidateFlashesLunarSolve(QStringLiteral("lock box released"), flashesLockedSolve_.has_value());
+    guider.requestAutomaticLock();
+    showMessage("Locking on the automatic box…", 3000);
 }
 
 // The guider's status reaches the panel, the preview boxes, and the status bar.
@@ -4187,9 +4191,10 @@ void MainWindow::setupPreviewZoomBar()
     });
     connect(previewClearLockButton_, &QToolButton::clicked, this, [this] {
         if (guidingPanel_ && guidingPanel_->drawingLock()) chooseDrawing(Drawing::None);
+        const bool ownBox = !session_->guider().status().lock.automatic;
         session_->guider().requestUnlock();
         hasGuidingLock_ = false;
-        invalidateFlashesLunarSolve(QStringLiteral("lock cleared"), flashesLockedSolve_.has_value());
+        if (ownBox) invalidateFlashesLunarSolve(QStringLiteral("lock cleared"), flashesLockedSolve_.has_value());
         ui_->previewWidget->setLockBoxes({}, {}, false);
         updateViewportDrawButtons();
         showMessage("Guiding lock cleared.", 3000);
@@ -4536,7 +4541,7 @@ void MainWindow::updateControls()
     syncToolButtons();
     if (guidingPanel_)
     {
-        guidingPanel_->setAvailable(running, ui_->previewWidget->selectedPosition().has_value());
+        guidingPanel_->setAvailable(running);
         guidingPanel_->setMountStartBlocked(mountStartBlocked() || finishingSession);
     }
     if (timelapsePanel_)

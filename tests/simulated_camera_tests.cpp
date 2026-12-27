@@ -76,6 +76,9 @@ private slots:
     void moonMovesWithTheMount();
     void phaseChangesTheLitPart();
     void deliversFramesThroughTheRealSource();
+    void onlyALateProgramLosesFrames();
+    void sensorsFollowTheirData();
+    void automaticBoxIsRightWhileTheMoonMoves();
     void refusesRealMounts();
     void guidingFindsTheCameraAndHoldsTheMoon_data();
     void guidingFindsTheCameraAndHoldsTheMoon();
@@ -298,6 +301,135 @@ void SimulatedCameraTest::deliversFramesThroughTheRealSource()
     QVERIFY2(std::abs(mean - 33) < 1.5, qPrintable(QString::number(mean)));
 }
 
+// The camera draws beside the program. Work that fits into the exposure loses nothing; before,
+// drawing and work had to fit into it together. Longer work loses frames, and they are counted.
+void SimulatedCameraTest::onlyALateProgramLosesFrames()
+{
+    auto shared = std::make_shared<SimulatedSky>(maps_);
+    shared->setSettings(evening_);
+    SimulatedCameraApi camera(shared);
+    constexpr int id = 1; // The ASI178MM, which takes a while to draw.
+    ZwoSettings settings = camera.roi(id);
+    QCOMPARE(settings.width, 3096);
+    settings.format = PixelFormat::Mono8;
+    camera.setRoi(id, settings);
+    camera.setControl(id, ZwoControl::Exposure, 120000);
+    camera.startVideo(id);
+    std::vector<uint8_t> frame(frameBytes(settings.width, settings.height, settings.format));
+    const auto next = [&] {
+        for (int i = 0; i < 300; ++i)
+            if (camera.read(id, frame, 100)) return true;
+        return false;
+    };
+    QVERIFY(next());
+    for (int i = 0; i < 20; ++i)
+    {
+        QThread::msleep(100);
+        QVERIFY(next());
+    }
+    QCOMPARE(camera.dropped(id), 0);
+    QThread::msleep(1500); // 12 exposures; the camera keeps 4 frames.
+    const int lost = camera.dropped(id);
+    QVERIFY2(lost >= 6 && lost <= 9, qPrintable(QString::number(lost)));
+    QVERIFY(next());
+    camera.stopVideo(id);
+    QVERIFY(!camera.read(id, frame, 10));
+}
+
+void SimulatedCameraTest::sensorsFollowTheirData()
+{
+    const SimulatedSensor sensor = simulatedAsi2600();
+    QCOMPARE(sensor.readNoise(0), 3.38);
+    QCOMPARE(sensor.readNoise(100), 1.45); // The step of the high conversion gain.
+    QVERIFY(std::abs(sensor.readNoise(75) - 3.26) < 0.001);
+    QCOMPARE(sensor.readNoise(450), 1.16);
+    QVERIFY(std::abs(simulatedAsi174().electronsPerAdc(189) - 0.9) < 0.05); // About 1, says the manual.
+
+    auto shared = std::make_shared<SimulatedSky>(maps_);
+    shared->setSettings(evening_);
+    SimulatedCameraApi camera(shared);
+    const auto cameras = camera.cameras();
+    QCOMPARE(cameras.size(), simulatedSensors().size());
+    for (const ZwoCameraInfo& info : cameras)
+    {
+        ZwoSettings settings = camera.roi(info.id);
+        settings.format = PixelFormat::Mono16;
+        camera.setRoi(info.id, settings);
+        camera.startVideo(info.id);
+        std::vector<uint8_t> frame(frameBytes(settings.width, settings.height, settings.format));
+        bool got = false;
+        QElapsedTimer took;
+        took.start();
+        while (!got && took.elapsed() < 60000) got = camera.read(info.id, frame, 100);
+        QVERIFY2(got, info.name.c_str());
+        qInfo("%s: the first picture after %.1f s", info.name.c_str(), took.elapsed() / 1000.0);
+        // Black, noise and light, and not everything burnt out.
+        size_t dark = 0, burnt = 0;
+        for (size_t i = 0; i + 1 < frame.size(); i += 2)
+        {
+            const int value = frame[i] | frame[i + 1] << 8;
+            dark += value == 0;
+            burnt += value >= 65472;
+        }
+        QVERIFY2(dark < frame.size() / 20 && burnt < frame.size() / 4, qPrintable(QString("%1: %2 dark, %3 burnt").arg(info.name.c_str()).arg(dark).arg(burnt)));
+        camera.stopVideo(info.id);
+    }
+}
+
+// The automatic box works with coarse pixels. What it loses between them must not add up
+// when the picture moves fast and the box is taken anew on the way. Still air, so that
+// only the box itself can be wrong.
+void SimulatedCameraTest::automaticBoxIsRightWhileTheMoonMoves()
+{
+    const SimulatedSensor sensor = simulatedAsi120();
+    SimulatedSkySettings settings = evening_;
+    settings.apertureMm = 200;
+    settings.focalLengthMm = 1280;
+    settings.cameraAngleDeg = 25;
+    settings.seeingArcsec = 0;
+    settings.moonAgeDays = 8;
+    const double scale = SimulatedSky::arcsecPerPixel(settings, sensor), angle = settings.cameraAngleDeg * std::numbers::pi / 180;
+    SimulatedSky made(maps_);
+    made.setSettings(settings);
+    made.setCamera(sensor, {320, 240, 640, 480});
+    MoonOffset moon;
+    made.setPointing([&] { return moon; });
+    QTRY_VERIFY_WITH_TIMEOUT(made.ready(), 10000);
+
+    LockTracker tracker;
+    const auto start = Clock::now();
+    double moving = 0, resting = 0;
+    for (int i = 0; i <= 200; ++i)
+    {
+        const double t = i * 0.21;
+        // The Moon's own drift, and pulses out and back on both axes, as in a calibration.
+        const auto out = [t](double from) { return 10 * (std::clamp(t - from, 0.0, 1.6) - std::clamp(t - from - 6, 0.0, 1.6)); };
+        moon = {out(12) - 0.5 * t, out(26)};
+        auto frame = std::make_shared<Frame>();
+        frame->width = 640;
+        frame->height = 480;
+        frame->format = PixelFormat::Mono16;
+        frame->significantBits = 16;
+        frame->steadyTimestamp = start + std::chrono::milliseconds(210 * i);
+        frame->data.resize(frameBytes(640, 480, PixelFormat::Mono16));
+        made.draw(frame->data, {0.005, 16, 8, 1, PixelFormat::Mono16}, frame->steadyTimestamp);
+        if (i == 0)
+        {
+            QVERIFY2(tracker.lockAutomatically(*frame), tracker.status().message.c_str());
+            continue;
+        }
+        QVERIFY(tracker.step(*frame));
+        const double x = (-std::cos(angle) * moon.east - std::sin(angle) * moon.north) / scale;
+        const double y = (std::sin(angle) * moon.east - std::cos(angle) * moon.north) / scale;
+        const double wrong = std::hypot(tracker.status().foundDx - x, tracker.status().foundDy - y);
+        moving = std::max(moving, wrong);
+        if (t > 37) resting = std::max(resting, wrong);
+    }
+    qInfo("%d new templates; at most %.2f px wrong, and %.2f px after the last movement", tracker.status().templateRefreshes, moving, resting);
+    QVERIFY(tracker.status().templateRefreshes >= 1);
+    QVERIFY(moving < 2.5 && resting < 1);
+}
+
 void SimulatedCameraTest::refusesRealMounts()
 {
     QVERIFY(isAscomSimulator("ASCOM.Simulator.Telescope"));
@@ -309,16 +441,20 @@ void SimulatedCameraTest::refusesRealMounts()
 void SimulatedCameraTest::guidingFindsTheCameraAndHoldsTheMoon_data()
 {
     QTest::addColumn<QString>("simulator");
-    QTest::newRow("simulated mount") << QString();
+    QTest::addColumn<bool>("automatic");
+    QTest::newRow("simulated mount") << QString() << false;
+    QTest::newRow("simulated mount, automatic box") << QString() << true;
     // For example ASCOM.Simulator.Telescope, on a computer that has it. Its tracking must be on,
     // and its guide rates at 10 arcseconds per second at most.
-    QTest::newRow("ASCOM simulator") << qEnvironmentVariable("SELENEWATCH_TEST_ASCOM_SIM", "none");
+    QTest::newRow("ASCOM simulator") << qEnvironmentVariable("SELENEWATCH_TEST_ASCOM_SIM", "none") << false;
+    QTest::newRow("ASCOM simulator, automatic box") << qEnvironmentVariable("SELENEWATCH_TEST_ASCOM_SIM", "none") << true;
 }
 
 // The whole way: camera, lock, calibration and guide pulses, and back to the picture.
 void SimulatedCameraTest::guidingFindsTheCameraAndHoldsTheMoon()
 {
     QFETCH(QString, simulator);
+    QFETCH(bool, automatic);
     if (simulator == "none") QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM to the ProgID of an installed telescope simulator to run this");
     auto shared = std::make_shared<SimulatedSky>(maps_);
     SimulatedSkySettings settings = evening_;
@@ -404,7 +540,8 @@ void SimulatedCameraTest::guidingFindsTheCameraAndHoldsTheMoon()
             best = LockRegion{x, y, 128, 128};
         }
     QVERIFY(best);
-    guider.requestLock(*best);
+    if (automatic) guider.requestAutomaticLock();
+    else guider.requestLock(*best);
     QTRY_VERIFY_WITH_TIMEOUT(guider.status().lock.state == LockState::Locked, 10000);
     guider.requestCalibration();
     QTRY_VERIFY2_WITH_TIMEOUT(guider.status().guide.mode == GuideMode::Calibrating, guider.status().guide.message.c_str(), 5000);
@@ -415,7 +552,8 @@ void SimulatedCameraTest::guidingFindsTheCameraAndHoldsTheMoon()
     const auto found = guider.status().guide.calibration;
     QVERIFY2(found, guider.status().guide.message.c_str());
 
-    const double scale = SimulatedSky::arcsecPerPixel(settings, profile.camera.name == simulatedAsi120().name ? simulatedAsi120() : simulatedAsi178());
+    QCOMPARE(guider.status().lock.automatic, automatic);
+    const double scale = SimulatedSky::arcsecPerPixel(settings, simulatedAsi120());
     const double angle = settings.cameraAngleDeg * std::numbers::pi / 180, speed = guideRate / scale / 1000;
     // A telescope that moves west leaves the Moon to the east, which is left when north is up.
     const ImageVector west{-std::cos(angle) * speed, std::sin(angle) * speed}, north{std::sin(angle) * speed, std::cos(angle) * speed};
@@ -426,9 +564,12 @@ void SimulatedCameraTest::guidingFindsTheCameraAndHoldsTheMoon()
     };
     const auto [westSpeed, westTurn] = say("West", found->west, west);
     const auto [northSpeed, northTurn] = say("North", found->north, north);
-    QVERIFY(std::abs(northSpeed - 1) < 0.05 && std::abs(northTurn) < 3 && std::abs(westTurn) < 3);
+    // A calibration moves the picture by 25 pixels. The coarse pixels of the automatic box
+    // cost up to 2 of them, a small box far less than one.
+    const double speedLimit = automatic ? 0.08 : 0.05, turnLimit = automatic ? 5 : 3;
+    QVERIFY(std::abs(northSpeed - 1) < speedLimit && std::abs(northTurn) < turnLimit && std::abs(westTurn) < turnLimit);
     // An ASCOM simulator away from the equator moves less in right ascension.
-    if (simulator.isEmpty()) QVERIFY(std::abs(westSpeed - 1) < 0.05);
+    if (simulator.isEmpty()) QVERIFY(std::abs(westSpeed - 1) < speedLimit);
 
     guider.setTolerance(8);
     guider.setGiveUpTolerance(100);
@@ -448,7 +589,7 @@ void SimulatedCameraTest::guidingFindsTheCameraAndHoldsTheMoon()
     }
     qInfo("%d pulses, then at most %.1f pixels away in right ascension and %.1f in declination", guider.status().guide.pulses, ra, dec);
     // The tolerance is 8. A pulse that reverses in declination waits until twice of that.
-    QVERIFY(ra < 12 && dec < 20);
+    QVERIFY(ra < 12 && dec < (automatic ? 23 : 20));
     source.stop();
     guider.shutdown();
 }
