@@ -8,6 +8,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | --- | --- | --- |
 | Active development | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Validate the polar alignment assistant on hardware. Until then it is switched off in releases ([Feature-116](implemented%20features.md#feature-116--stabilization-on-from-the-start-polar-alignment-switched-off-and-missing-credits)). Moon pointing remains open. |
 | Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1 to 7, 9 and 10 are done, with all small ones except `H2` and `H8c`, which are left out. Fix 8 is not implemented; the limitation is accepted. Fix 11 is done. Measure `M1` and `M3` before changing them. |
+| Known issues | [Feature-123 — Code review (27 December 2026)](#feature-123--code-review-27-december-2026) | Eighteen real-use findings from reviewing Features 96–122 and surrounding capture, detection, Watch together, AI agent and time-lapse code. Awaiting the maintainer's decisions before implementation. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Keep the Moon in the picture on alt-azimuth mounts with small, checked GoTos of at most 2 arc-minutes. Waiting for a tester; the first step measures how precisely such a mount moves. |
 | Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Built: a live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. Reports made while the connection is lost are sent when it returns. |
 | Future enhancements | [Feature-100 — A search for faint flashes](#feature-100--a-search-for-faint-flashes) | Built, and on by default since [Feature-112](implemented%20features.md#feature-112--three-checks-side-by-side-and-one-recording-for-each-flash): Monitoring also searches the whole picture for flashes too faint for the detection and lists them in the nightly report. Open: a whole night at the telescope, and candidates in Watch together. |
@@ -1306,6 +1307,319 @@ An AI inside SeleneWatch, a chat window, commands that start or steer a watch, d
 - **Board.** Panels appear while it is open. Marks survive a restart, a changed panel and a removed panel. A damaged file, a missing picture and a path outside the folder give a clear message.
 - **Use these settings** fills in every value, and starts and saves nothing.
 - **With a real agent.** Given only the copied prompt, an agent answers these questions on the two sessions of 16 December: suggest a sharpening in at most three rounds, pick the three best candidates of the night with reasons, and explain the hour with the most triggers. The maintainer judges whether it was more useful than the agent alone. Any place where the agent had to write its own program is a gap in the commands and is listed.
+
+---
+
+## Feature-123 — Code review (27 December 2026)
+
+*Review of the code up to commit `029e182`, focusing on Features 96–122 and the surrounding capture, detection, Watch together, AI agent, simulator and time-lapse code. Only real observer use cases that can fail, crash, freeze the window or silently produce wrong results are included; cosmetic issues, unrealistic edge cases and items already settled under [Not now](#not-now) or [Decisions that stand](AGENTS.md#decisions-that-stand) are left out. Nothing is changed until the maintainer decides which fixes to take.*
+
+**Limits of this review.** Every finding below was **found by reading the code**. No build, automated test suite, live camera, mount or multi-site session was run during this review.
+
+### Overview
+
+| Fix | Area | Practical impact on the observer |
+| --- | --- | --- |
+| [Fix 1](#fix-1--switching-watches-in-live-preview-silently-runs-the-previous-watchs-settings) | Detection & Preview | Switching from a stabilized Moon watch to Sky (or from Sky with meteors-only) silently runs the old watch's settings and mask while the window shows the new ones. |
+| [Fix 2](#fix-2--noise-measurement-fails-on-large-cameras-and-breaks-in-stabilized-shadows) | Noise level & auto-tune | **Measure noise level** and `--auto-tune-k` refuse on common 6.4 MP 16-bit and 4K cameras at the default 2 GiB RAM ceiling; stabilized Shadows feeds un-warmed sunlit strips into noise measurement. |
+| [Fix 3](#fix-3--batch-scan---k-from-drops-the-tuned-patch-size-and---tune-once-caches-a-failed-clip) | Batch scan & CLI | Reusing saved K drops `tuned_min_pixels` unless auto-tune stays on (impossible cleanly from the GUI); one short clip at the start of a folder poisons `--tune-once` for the whole batch. |
+| [Fix 4](#fix-4--earthlit-limb-measurement-freezes-the-window-ignores-the-ram-ceiling-and-rejects-valid-boxes) | Limb width (Feature-110) | Starting Monitoring or switching source during an earthlit limb fit blocks the GUI thread; frames and averages bypass the RAM ceiling; valid observer-drawn boxes fail with a misleading message. |
+| [Fix 5](#fix-5--planetary-and-whole-disk-guiding-and-stabilization-flip-bayer-channels-stick-in-lostfallback-and-retry-every-frame) | Guiding & stabilization | Raw colour (Bayer) planetary guiding jumps on every 1-pixel drift; planetary stabilization cannot recover after apparent disk area changes; a drawn whole-Moon lock box retries full-frame lock work on the source thread every frame. |
+| [Fix 6](#fix-6--faint-search-raw-crops-are-never-saved-when-clip-video-is-left-in-the-recording) | Faint search & clips | With `--no-clip-video` (or clip video off in GUI replay), `faint/NNN.ser` raw crops are discarded and never written. |
+| [Fix 7](#fix-7--out-of-bounds-read-crash-in-the-faint-search-when-a-tracked-spot-moves-outside-its-crop) | Faint search | A shifting bright or overexposed spot can index before/beyond its 96 × 96 crop in `FaintFlashSearch::stays()`, crashing SeleneWatch during an unattended watch. |
+| [Fix 8](#fix-8--two-faint-finds-in-one-clip-break-watch-together-recovery-and-watch-end) | Faint search & Watch together | When two faint finds share one clip, only the first entry is updated on clip finish; a partner check matching the second hangs **My Station** and watch-end finishing for 60 s. |
+| [Fix 9](#fix-9--mid-watch-mask-and-brightness-edits-skip-the-faint-search-and-masked-areas-contaminate-its-background) | Faint search & masks | Changing the mask or **Ignore brighter than** during Monitoring never updates `FaintFlashWatch`; masked camera areas are learned into the drifting Moon's background map. |
+| [Fix 10](#fix-10--batch-scan-report-writes-broken-faint-links-and-overwrites-recording-event-pages) | Batch scan reports | `batch_report.html` emits broken `#faint-NNN` anchors and overwrites each recording's `events/event-NNNN.html` with broken links back to `batch_report.html`. |
+| [Fix 11](#fix-11--watch-together-reconnect-drops-messages-during-brief-outages-and-lets-trials-run-mid-watch) | Watch together | Outages of 15–30 s drop reports and checks before the 35 s long-poll enters `Reconnecting`; `CollabDialog` treats `Reconnecting` as inactive, popping up the warning and allowing agent trials while detections still queue. |
+| [Fix 12](#fix-12--revoking-a-co-located-station-turns-its-past-checks-into-fake-multi-site-confirmations) | Watch together server | Snapshots omit revoked members, blanking their nicknames and turning co-located checks into false multi-site confirmations on reconnect. |
+| [Fix 13](#fix-13--python-client-crashes-scripts-on-group-close-and-misses-in-flight-reports-in-own_flash_open) | Watch together Python client | Async group close or station revoke raises uncaught `RuntimeError` inside `send_*` calls, crashing observer loops and shipped examples; `own_flash_open()` misses queued reports without an earlier notice. |
+| [Fix 14](#fix-14--agent-trial---test-flashes-deadlocks-on-raw16-when-noise-exceeds-3) | Observer's AI agent | On RAW16 cameras with > 3% frame noise, flash #3 requests amplitude > 65535 ADU, `BlipInjector` refuses silently, and the trial stops injecting flashes forever. |
+| [Fix 15](#fix-15--disconnecting-during-a-long-agent-command-breaks-live-wait-and-loses-the-answer) | Observer's AI agent | If the agent's shell times out (often 60 s vs the 90 s server wait) during `trial`, `guide calibrate`, or `noise`, every later `live wait` is refused and the completed result is discarded. |
+| [Fix 16](#fix-16--agent-commands-hang-or-misbehave-on-real-cameras-and-mounts-and-trial-exposes-private-files) | Observer's AI agent | Quantized/unchanged camera controls hang `camera`/`aim` for 45 s; refused `--format` still mutates the camera; > 400 ms exposures exit `whenSteady` on stale frames; `guide connect`, `noise`, `trial` and `look --show excluded` have real-hardware failure modes; `trial` hands out raw paths to files with observer name/site/serial. |
+| [Fix 17](#fix-17--switching-away-from-the-simulated-camera-leaks-the-ascom-telescope-follower-thread) | Simulated camera | Leaving **Simulated camera** after following an ASCOM simulator leaves the 50 Hz COM polling thread running forever during a real camera watch. |
+| [Fix 18](#fix-18--processing-time-lapse-stacks-without-video-export-measures-dropped-cloudy-stacks-in-the-report) | Time-lapse & reports | Running **Process time-lapse** with MP4, GIF and SER unchecked passes empty `keptFiles` to `writeTimelapseReport()`, measuring and comparing dropped cloudy stacks. |
+
+---
+
+### 1. Detection, stabilization and noise measurement
+
+#### Fix 1 — Switching watches in live Preview silently runs the previous watch's settings
+
+- **When it happens.** Preview is running and the observer switches from **Moon Flashes** or **Moon Shadows** (where **Stabilize detection** is on by default since Feature-116) to **Sky** or **Slow sky**, or switches from **Sky** (with **Only keep meteors** checked) to any other watch — and then previews or starts Monitoring.
+- **What happens.** `DetectionPanel::setWatch()` restores `updating_ = false` *before* calling `meteorOnly_->setChecked(false)` and `stabilize_->setChecked(false)`. Because `stabilize_` (or `meteorOnly_`) changes state, `settingsChanged()` fires immediately while the widgets still hold the *previous* watch's values. `MainWindow` forwards those stale settings to `Session::setDetectionSettings()`, overwriting the queued `previewWatchRequest_->detection` and `detectionSettings_`. The next line calls `detectionPanel_->setSettings(detection)` silently (`updating_ = true`), and because `running` is true, `MainWindow` never pushes the new watch's settings again. The panel displays Sky's settings and horizon mask, while `Session` runs Moon's K, Moon's mask, `maxPatchBoxRatio = 5` (dropping diagonal meteors), `brighteningShare = 0`, `releaseSeconds = 0`, and `compensateStarDrift = false` — and clicking **Start Monitoring** carries those wrong settings through the whole night until the observer edits a control.
+- **How to reproduce it.** Found by reading the code. Start Preview in **Moon Flashes** (with **Stabilize detection** on), switch to **Sky**, and inspect the active detector settings or start Monitoring on a meteor recording without touching any Detection control.
+- **Fix.** Keep `updating_ = true` (or use `QSignalBlocker`) across the entire body of `DetectionPanel::setWatch()` so switching the watch presentation never emits `settingsChanged()`. As an extra guard in `MainWindow::onWatchRequested()`, push `detectionPanel_->settings()` only after `setSettings(detection)` completes (or rely solely on `requestPreviewWatch` when running).
+- **After the fix.** Switching watches in live Preview always runs the settings, mask and stabilization shown in the Detection panel.
+- **Test.** Window test: start Preview in **Moon Flashes** with stabilization on and a custom K/mask, switch to **Sky**, verify `Session`'s active `DetectionSettings` match **Sky**'s saved settings (including mask, `maxPatchBoxRatio`, `brighteningShare` and `compensateStarDrift`), and repeat from **Sky** (**Only keep meteors** on) to **Moon Flashes**.
+- **Code.** `src/ui/detection_panel.cpp:1303–1339`, `src/ui/mainwindow.cpp:1180–1182, 1280–1306`, `src/session/session.cpp:1331–1338`.
+
+#### Fix 2 — Noise measurement fails on large cameras and breaks in stabilized Shadows
+
+- **When it happens.**
+  1. Running **Measure noise level** or CLI `--auto-tune-k` with a 6.4 MP 16-bit camera (`3096 × 2080`), a 4K camera (`3840 × 2160`), or a 20 MP camera at the default 2048 MiB **RAM ceiling**.
+  2. Running **Measure noise level** or `--auto-tune-k` in **Moon Shadows** with stabilization on (the default since Feature-116) and no manual mask.
+- **What happens.**
+  1. `Session::prepareCaptureBudget()` sets `tuneSpareBytes_ = working > sized ? working - sized : 0`, where `working` is only `max(memoryBytes / 5, sized)` (429 MB at 2 GiB) — even though Preview and CLI calibration use zero clip-writer RAM. On 6.4 MP Mono16 (`3096 × 2080`), `tuneSpareBytes_` is ~148 MB against ~179 MB needed by `NoiseLevelMeter`; on 4K Mono8 (`3840 × 2160`), ~110 MB against ~229 MB needed; on 20 MP Mono16 (`5496 × 3672`), `tuneSpareBytes_` is 0 even at 4 GiB. Live **Measure noise level** refuses immediately, and CLI `--auto-tune-k` silently falls back to the base K (6) instead of tuning. Meanwhile `NoiseLevelMeter` itself allocates its maps outside `MemoryBudget`.
+  2. `FlashDetector::pixelNoise()` checks `if (trackSamples_ && ...)` (`!mask.empty() || compensateStarDrift`), omitting the `countsViews(lastShift_)` condition that `analyzeFrame()` uses for stabilized **Moon Shadows**. Un-warmed sunlit border strips brought in by drift or shake therefore enter `NoiseLevelMeter` at 15–25 σ on many frames, inflating the recommended K enough to blind a Shadows watch.
+- **How to reproduce it.** Found by reading the code. Compute `prepareCaptureBudget` on `3096 × 2080` Mono16 or `3840 × 2160` Mono8 at `memoryBytes = 2048 MiB` and start **Measure noise level** or `SeleneWatchCli scan --auto-tune-k`. For Shadows, run **Measure noise level** on a drifting sunlit Moon recording with stabilization on and no manual mask.
+- **Fix.**
+  - **Simpler budget.** Charge `NoiseLevelMeter`'s buffers to `Session::memory_` (via a `MemoryBudget` reservation or budgeted vector) while Preview or CLI calibration is idle, instead of restricting noise measurement to the narrow `working - sized` leftover. Check headroom against the actual unused RAM ceiling (leaving a fixed margin for incoming camera frames), and refuse cleanly if the real ceiling is too tight.
+  - Extract one shared pixel-freshness check (`countsViews` + `trackSamples_`) used by both `FlashDetector::analyzeFrame()` and `FlashDetector::pixelNoise()`.
+- **After the fix.** **Measure noise level** and `--auto-tune-k` work at the default 2 GiB ceiling on 6.4 MP and 4K cameras while staying accounted under the RAM ceiling, and stabilized Shadows noise measurements ignore un-warmed border strips just as detection does.
+- **Test.** Core tests: `AutoTuneWatch` noise measurement on `3096 × 2080` Mono16 and `3840 × 2160` Mono8 at 2048 MiB ceiling (passes and charges `MemoryBudget`), and a drifting sunlit synthetic frame in stabilized **Moon Shadows** with no mask verifying `pixelNoise()` returns 0 on un-warmed newly exposed border pixels.
+- **Code.** `src/session/session.cpp:1686–1718`, `src/autotune/auto_tune_watch.cpp`, `src/autotune/auto_tune.cpp`, `src/detection/flash_detector.cpp:1344–1356`.
+
+#### Fix 3 — Batch scan `--k-from` drops the tuned patch size, and `--tune-once` caches a failed clip
+
+- **When it happens.**
+  1. Re-scanning recordings in **Batch scan** with **Reuse each recording's K** (or CLI `--k-from`) after a previous batch that tuned both K and minimum patch size (`--auto-tune-patch`), with **Auto-tune K** now unchecked.
+  2. Running CLI `--tune-once` on a folder whose first recording is a short test or focus clip too brief for noise calibration.
+- **What happens.**
+  1. `cli_runner.cpp:385` only applies `reused->tunedMinPixels` when `opts.autoTunePatch` is true. In `BatchScanDialog`, `--auto-tune-patch` is only emitted when **Auto-tune K** is checked, and `cli_options.cpp:770–774` forces `autoTuneK = true` whenever `--auto-tune-patch` is passed. Reusing K therefore silently pairs a low K tuned for a larger patch (e.g., K = 5.4 at `min_pixels = 12`) with the default `min_pixels = 8`, flooding the scan with false triggers. Also, if a reused `tuned_min_pixels` exceeds the current `maxPixels`, `session.setDetectionSettings()` throws an uncaught `std::invalid_argument`.
+  2. `cli_runner.cpp:401` caches `batch.sharedCalibration` whenever `localMeasurement.error.isEmpty()`, even when `!localMeasurement.suggestion`. One short clip at the front of the batch stops every remaining recording from calibrating and forces all of them onto fallback K.
+- **How to reproduce it.** Found by reading the code. Run a batch scan with `--auto-tune-k --auto-tune-patch` so `batch_k.csv` writes `tuned_min_pixels = 12`, then re-scan with `--k-from` (or in the GUI with **Reuse each recording's K** and **Auto-tune K** unchecked) and check `min_pixels` in `candidates.txt`. For `--tune-once`, place a 2-second clip alphabetically before longer recordings and run `SeleneWatchCli scan --tune-once`.
+- **Fix.**
+  - **Simpler rule for `--k-from`.** Whenever a matched row has `tuned_min_pixels > 0`, reuse it automatically unless the observer explicitly passed `--min-pixels` on the command line (or changed it from the default), and clamp or fail cleanly if it exceeds `maxPixels`.
+  - For `--tune-once`, store `batch.sharedCalibration` only when `localMeasurement.error.isEmpty() && localMeasurement.suggestion.has_value()`, so the batch keeps trying the next recording until one yields a valid calibration.
+- **After the fix.** Reusing a previous batch's tuning reproduces both K and its paired patch size without needing **Auto-tune K** enabled, and a brief focus clip at the start of a folder does not disable `--tune-once` for the night.
+- **Test.** CLI tests: `--k-from` without `--auto-tune-patch` reuses `tuned_min_pixels`; `--k-from` with `tuned_min_pixels > max_pixels` reports a clear error instead of crashing; `--tune-once` with an uncalibratable 1-second first clip still calibrates on the second recording.
+- **Code.** `src/cli/cli_runner.cpp:381–415`, `src/ui/batch_scan_dialog.cpp:808–812`, `src/cli/cli_options.cpp:770–774`.
+
+#### Fix 4 — Earthlit limb measurement freezes the window, ignores the RAM ceiling, and rejects valid boxes
+
+- **When it happens.** The observer clicks **Measure limb width** (Feature-110) on the earthlit Moon (or an AI agent runs `measure --limb`) and then clicks **Start Monitoring**, switches camera/recording, or closes the window while an earthlit group is fitting — or draws a limb box that the window accepts (between `72 × 24 px` and `119 × 44 px`).
+- **What happens.**
+  1. `stepLimbMeasurement()` launches `measureEarthlitLimbWidth()` via `std::async` with no cancellation flag. On a large frame or full-frame box, a group fit takes roughly 0.5–5+ s. Calling `limbRun_.reset()` (on **Start Monitoring**, source change, or close) runs `std::future::~future()`, synchronously freezing the Qt GUI thread until the background fit finishes.
+  2. `stepLimbMeasurement()` retains up to 256 MiB of pooled `FramePtr`s regardless of `captureSettings_.memoryBytes`, and `AveragePicture` allocates an unbudgeted `double`/float grid (~100 MB at 4K, ~242 MB at 20 MP), pushing total RAM over the configured **RAM ceiling**.
+  3. `limbBoxProblem()` accepts boxes down to `72 × 24 px`, whereas `measureEarthlitLimbWidth()` requires at least `45 px` across (`2 × kAcross + 1`) and `120 px` along the limb (`2 × 60 px` stretches completely inside `area`). Observer-drawn boxes in between fail with *"The Moon's dark edge is too faint here"* even on a sharp, bright earthlit limb.
+- **How to reproduce it.** Found by reading the code. Start an earthlit limb measurement on a 4K recording and immediately click **Start Monitoring**; or draw a `100 × 36 px` box across a clear earthlit limb and run **Measure limb width**.
+- **Fix.**
+  - Pass a `std::shared_ptr<std::atomic<bool>> cancel` into `measureEarthlitLimbWidth()`, check it between stretches/RANSAC steps, and stop using blocking `std::future` destruction on the GUI thread (detach or wait only on a cancelled worker after the short check interval).
+  - Cap the earthlit frame group and `AveragePicture` against the unused share of `Session::memory_` (and restrict `AveragePicture` to `area` plus its margin instead of averaging the entire frame when a box is drawn — which is also much faster and uses a fraction of the RAM).
+  - Align the minimum box dimensions or error message between `limbBoxProblem()` and `measureEarthlitLimbWidth()` so an accepted box can always fit two stretches, or report explicitly when a box is too small for the earthlit fit.
+- **After the fix.** Starting Monitoring or stopping Preview never freezes the window, memory stays within the **RAM ceiling**, and a drawn limb box either fits the earthlit measurement or says clearly what size is needed.
+- **Test.** Core test: `measureEarthlitLimbWidth()` respects a cancel flag promptly, allocates only for `area` + margin, and succeeds on the minimum box size accepted by `limbBoxProblem()` (or reports the size mismatch clearly).
+- **Code.** `src/ui/mainwindow_measure.cpp:370–416`, `src/ui/mainwindow.cpp:5100–5103`, `src/sky/point_spread.cpp:247–274, 417–536`.
+
+#### Fix 5 — Planetary and whole-disk guiding and stabilization flip Bayer channels, stick in `LostFallback`, and retry every frame
+
+- **When it happens.**
+  1. Guiding on a planet (or small isolated disk) with a raw Bayer colour camera (`DiskCentroid` mode).
+  2. Stabilizing a planet in `DiskCentroid` mode when passing cloud or seeing shifts the apparent disk area outside `0.65–1.45×` long enough to enter `LostFallback`.
+  3. Guiding holds a manually drawn lock box around a whole isolated Moon disk (`> 600 px`, locked as `DiskCentroid` in `LockTracker`), or a manually drawn lunar lock box whose original coordinates drifted out of view, while detection stabilization is on.
+- **What happens.**
+  1. `FeatureLock::find()` computes the `DiskCentroid` search box from `baseDx = lround(expectedDx)` without rounding to an even coordinate, and `measureDiskCentroid()` steps by `stride = 2` starting at `x0, y0`. Every 1-pixel drift flips which Bayer colour plane (R, G, or B) is sampled, jumping the thresholded weight and centroid and producing oscillating guide pulses or false `disk area changed` drops.
+  2. In `FrameStabilizer::step()` (`LostFallback` recovery), only `method_ == FeatureLock` re-initializes the estimator when matches keep failing. If `DiskCentroid` enters `LostFallback` because the planet's apparent area changed (for example after thin clouds settled at a new transparency), `measureDiskCentroid()` keeps rejecting `disk_area_changed` against the stale `refWeight_` and stabilization never recovers.
+  3. `Session::stepStabilizer()` passes `gStatus.lock.region` (fixed at its original `t = 0` position) to `FrameStabilizer`. When `adoptPreferredRegion()` cannot take a `FeatureLock` there (for example a whole-Moon disk `> 600 px`, where `isPlanet()` is false and `FeatureLock::take(..., allowDiskCentroid = false)` refuses, or a drifted stale box), it returns *without* setting `preferredApplied_ = true`. `regionChanged()` therefore stays true and re-runs full-frame `isPlanet()` and `FeatureLock::take()` on **every single frame on the source thread**, burning CPU and risking dropped camera frames.
+- **How to reproduce it.** Found by reading the code. Shift a synthetic raw RGGB planet disk by 1 pixel and call `FeatureLock::find()`; dim a synthetic planet by 40% until `FrameStabilizer` enters `LostFallback` and hold the new brightness; draw a manual guiding box around a > 600 px isolated crescent Moon with stabilization on.
+- **Fix.**
+  - Snap `x0` and `y0` in `FeatureLock::measureDiskCentroid()` to even coordinates (or sample green pixels / 2 × 2 cells) on raw Bayer frames so centroid weight and position are invariant to 1-pixel shifts.
+  - Allow `FrameStabilizer` in `LostFallback` to re-initialize `DiskCentroid` on repeated invalid measurements, just as `FeatureLock` already does.
+  - When `adoptPreferredRegion()` rejects a preferred guiding box, record `appliedPreferred_ = region` and `preferredApplied_ = true` (retaining automatic stabilization) so it is tried once per new box instead of every frame, and pass the lock's current tracked position (`region` shifted by `foundDx`/`foundDy`) when adopting a drifted guiding box.
+- **After the fix.** Raw colour planetary guiding tracks smoothly without 1-pixel channel jumps, planetary stabilization recovers after passing clouds, and a manually drawn guiding box never triggers a per-frame CPU storm on the source thread.
+- **Test.** Guiding and stabilization tests covering: 1-pixel sub-stepped raw RGGB planet disk in `FeatureLock::find()`; `DiskCentroid` brightness step into `LostFallback` and recovery; and repeated frames with an un-adoptable `preferredLockRegion` verifying `adoptPreferredRegion` does not re-run every frame.
+- **Code.** `src/guiding/feature_lock.cpp:225–290, 477–505`, `src/guiding/lock_tracker.cpp:43`, `src/session/frame_stabilizer.cpp:270–315, 420–433, 520–536`, `src/session/session.cpp:1661–1665`.
+
+---
+
+### 2. Faint flash search and clips without video
+
+#### Fix 6 — Faint-search raw crops are never saved when clip video is left in the recording
+
+- **When it happens.** Batch-scanning recordings with `--faint-search --no-clip-video`, or replaying a recording in the window with **Faint search** on and **Save the video of clips from recordings** unchecked.
+- **What happens.** Inside `EventWriter::process()`, `writeClip()` clears `job.clip.frames` at line 1541 before returning. Line 1222 then computes `result.hasFrames = !videoLeftInRecording(job.clip)`. Because `videoLeftInRecording()` returns `false` whenever `clip.frames` is empty, `result.hasFrames` is unconditionally `true`. `FaintFlashWatch::forgetWritten()` therefore discards `waiting.flash.crops` and never writes `faint/NNN.ser`, leaving the observer with no raw crop video for faint finds whose `event.ser` was intentionally omitted.
+- **How to reproduce it.** Found by reading the code. Run `SeleneWatchCli scan --faint-search --no-clip-video` on a recording containing a faint flash and inspect the `faint/` folder: no `NNN.ser` crop file is created.
+- **Fix.** Compute `const bool leftInRecording = videoLeftInRecording(job.clip);` *before* calling `writeClip()` (or have `writeClip()` report whether it wrote `event.ser`), and set `result.hasFrames = !leftInRecording`.
+- **After the fix.** When clip video is left in the recording, faint finds save their small `faint/NNN.ser` raw crops as designed while clips that wrote `event.ser` still skip the duplicate crop file.
+- **Test.** Recording-replay / CLI test with `--faint-search --no-clip-video` verifying `event.ser` is omitted and `faint/001.ser` is written, alongside `--faint-search` (with clip video) verifying `faint/001.ser` is omitted when `event.ser` exists.
+- **Code.** `src/recording/event_writer.cpp:531–536, 1219–1223, 1539–1541`.
+
+#### Fix 7 — Out-of-bounds read crash in the faint search when a tracked spot moves outside its crop
+
+- **When it happens.** During a Moon Flashes watch (or batch scan with `--faint-search`), when an open faint spot stays tracked over multiple frames and its peak position shifts far enough from where the 96 × 96 crop was opened — for example an overexposed flare or bright flash whose `reach = 2 * shape.width` allows a 33–72 px jump in a single frame, or a moving reflection walking > 45 px over consecutive frames.
+- **What happens.** `flash.cropX` and `flash.cropY` are fixed once when the spot opens (`faint_flash_search.cpp:499–500`), while `see()` updates `flash.x` and `flash.y` on later frames. When the spot closes, `FaintFlashSearch::stays()` computes `x = flash.x - flash.cropX`, `y = flash.y - flash.cropY` and calls `lightAt(x, y)` with no bounds check (the loop for the eight comparison squares at line 703 checks `reach <= x < kCropSide - reach`, but the centre call at line 686 does not). If `x < 2` or `y < 2`, `static_cast<size_t>(y) * kCropSide + x` underflows to `~UINT64_MAX`; if `>= kCropSide - 2`, it reads past the crop buffer — crashing the entire SeleneWatch process during an unattended watch.
+- **How to reproduce it.** Found by reading the code. Feed `FaintFlashSearch` a sequence with a bright spot whose centre walks 50 pixels across consecutive frames (or an overexposed spot shifting by `reach` pixels) until `stays()` runs.
+- **Fix.** Check `x >= reach && y >= reach && x < kCropSide - reach && y < kCropSide - reach` before calling `lightAt(x, y)` in `stays()` (returning `false` if the peak moved outside the crop), and clamp or cap `spot.reach` / peak updates so a spot's `x, y` stays inside its crop.
+- **After the fix.** A moving or wide overexposed spot can never read out of bounds or crash the faint-search thread.
+- **Test.** Unit test on `FaintFlashSearch` feeding a wide overexposed spot and a walking bright spot that moves > 50 px while open, verifying clean completion with no out-of-bounds access.
+- **Code.** `src/detection/faint_flash_search.cpp:479–505, 669–687, 703–705`.
+
+#### Fix 8 — Two faint finds in one clip break Watch Together recovery and watch-end
+
+- **When it happens.** Two faint finds (or two spots close in time) share the same clip (`Own` + `Joined`), and a Watch Together recovery check matches the second find — or the shared clip fails to write.
+- **What happens.** `Session::applySaveRequests()` appends a `FaintClip` entry to `faintClips_` for both `Own` and `Joined` finds, giving two entries the same `clip.clip` number. `Session::clipWritten()` uses `std::find_if` and updates only the **first** entry. The second entry's `written` remains empty forever: any partner check that matches it via `claimFaintClip()` attaches to `groupEvents` and never receives `groupClipFinished`. **My Station** stays stuck on *"Found, saving the clip"*, `client_report.html` lacks the clip link, `collab_cache` stays pinned, and disconnecting or closing the watch hangs for the full 60 s timeout. If the clip failed to write (`folder.isEmpty()`), the second entry also keeps suppressing a recovered clip instead of falling back to saving one.
+- **How to reproduce it.** Found by reading the code. Trigger two faint finds within the same open clip window during a Watch Together Recover session, and match a partner's report to the second find.
+- **Fix.** Iterate over **all** entries in `faintClips_` matching `written.clipNumber` inside `Session::clipWritten()` instead of stopping at the first match with `std::find_if`.
+- **After the fix.** Every faint find that shared a clip receives its clip-written result (or write-failure notice), releasing Watch Together checks and finishing the watch cleanly.
+- **Test.** Session test: two faint finds joining one clip number, one partner check attached to the second find, verifying `groupClipFinished` fires when that clip is written (and returns `false` on `claimFaintClip` if that clip failed to write).
+- **Code.** `src/session/session.cpp:227–235, 267–276, 1280–1285`.
+
+#### Fix 9 — Mid-watch mask and brightness edits skip the faint search, and masked areas contaminate its background
+
+- **When it happens.**
+  1. During Monitoring, the observer draws a mask shape (over a tree, balcony edge, or hot cluster) or adjusts **Ignore brighter than** / **Margin around it** to silence false triggers.
+  2. During a stabilized or drifting Moon Flashes watch with a camera mask (for example over a bright crescent horn, baffle, or glare), the Moon drifts across the masked area.
+- **What happens.**
+  1. `Session::openWatch()` passes `faintSearch` (with its mask, brightness ceiling and margin) to `faintWatch_.start()` only once when Monitoring begins. Mid-watch edits update `FlashDetector` and log `detector_change`, but `FaintFlashWatch` keeps searching the old unmasked/unexcluded pixels for the rest of the night and can exhaust its 30-clip cap on the masked obstacle — contradicting the design rule that **Ignore brighter than**, its margin and the mask apply identically to all three flash checks.
+  2. `FaintFlashSearch::learn()` updates `mean_` and `variance_` without checking `masked_` at camera coordinates `(x + atX_, y + atY_)`. Bright masked glare or a dark masked baffle is therefore learned into the drifting lunar terrain map; when real lunar ground drifts out from behind the mask, the poisoned background triggers false faint finds (or hides real ones).
+- **How to reproduce it.** Found by reading the code. Start Monitoring in **Moon Flashes**, add a mask over a flashing test spot, and observe `FaintFlashWatch` still reporting it. For `learn()`, drift a synthetic Moon behind a bright masked rectangle and out the other side.
+- **Fix.**
+  - Forward mid-watch changes to `mask`, `ignoreAboveShare` and `ignoreMarginPixels` from `Session::setDetectionSettings()` (via the frame path) to `FaintFlashWatch` so it updates its `FaintFlashSearch` settings and recomputes `masked_` / `watched_`.
+  - Skip learning pixels in `FaintFlashSearch::learn()` when `masked_` is set at camera position `(x + atX_, y + atY_)`, leaving the lunar background estimate untouched while covered by a camera mask.
+- **After the fix.** Mid-watch mask and brightness-ceiling edits silence all three flash checks together, and masked camera areas never corrupt the drifting Moon's background model.
+- **Test.** Tests verifying that a mid-watch mask or higher `ignoreMarginPixels` stops faint finds at that spot, and that a bright masked camera strip does not create false faint finds as the Moon drifts across it.
+- **Code.** `src/session/session.cpp:396–403, 1331–1338`, `src/detection/faint_flash_search.cpp:260–285`.
+
+#### Fix 10 — Batch scan report writes broken faint links and overwrites recording event pages
+
+- **When it happens.** Running any batch scan with `--faint-search` enabled (the GUI default for Flashes batch scans) where at least one clip contains a faint find.
+- **What happens.** `cli_report.cpp:668–678` renders each recording's gallery into `batch_report.html` with `assets.reportPath = batch_report.html` and then calls `ReportCards::writeEventPages(assets, gallery, pageError)`. Because `batch_report.html` has no `#faint-NNN` section, faint links inside `batch_report.html` point nowhere — and `writeEventPages()` overwrites each recording's existing `events/event-NNNN.html` so its faint links now point to `../../../../batch_report.html#faint-NNN` instead of the recording's own `report.html#faint-NNN`, breaking them from the per-recording report too.
+- **How to reproduce it.** Found by reading the code. Batch-scan a recording with `--faint-search` that produces a faint clip, open `batch_report.html` and the recording's `report.html`, and click the faint-find link in the event page.
+- **Fix.** Point faint-find links in `batch_report.html` (and in per-recording event pages) to the recording's own `report.html#faint-NNN` — and do not overwrite per-recording `events/event-NNNN.html` with links pointing back to `batch_report.html` (or keep separate back-links only for the batch view).
+- **After the fix.** Clicking a faint find from either `batch_report.html` or a recording's `report.html` opens the actual faint-find entry.
+- **Test.** CLI report test with `--faint-search` checking that every `#faint-` link in `batch_report.html` and `events/event-NNNN.html` resolves to an existing file and anchor.
+- **Code.** `src/cli/cli_report.cpp:660–682`.
+
+---
+
+### 3. Watch together and the Python client
+
+#### Fix 11 — Watch together reconnect drops messages during brief outages and lets trials run mid-watch
+
+- **When it happens.**
+  1. The observer's internet connection or tunnel drops for 15–30 seconds while a report or check result is ready to send (before the 35 s long-poll times out and moves `CollabClient` into `Reconnecting`).
+  2. A connected **Watch together** client enters `Reconnecting` (or `WaitingApproval`).
+- **What happens.**
+  1. `CollabClient::postMessageWithRetry()` only moves a failed `report` or `check` into `keptMessages_` when `!isLive()`. Because only the long-poll/snapshot path transitions `connState_` out of `Live`, `POST /v1/messages` burns all 5 retries in ~15 s (`1 + 2 + 4 + 8 s`) while `isLive()` is still `true`, then permanently drops the report or check result instead of keeping it for reconnect — defeating Feature-98's reconnect queue during the most common kind of brief Wi-Fi or tunnel hiccup.
+  2. `CollabDialog::isActiveSession()` and `statusBadgeText()` check only `isLive()`, treating `Reconnecting` as inactive. The main window badge resets to `"Watch together (experimental)…"`, clicking it shows the experimental warning mid-watch, and `LiveAgent::trial()` is allowed to start a trial while `CollabDialog::acceptsNewDetections()` is still `true` — queuing trial detections into Watch together to be sent to partners once the connection returns.
+- **How to reproduce it.** Found by reading the code. Block outbound TCP while a long-poll is open and trigger a report within 5 s: all 5 POST retries fail before the 35 s poll expires, emitting `localMessageNotSent` instead of `localMessageKept`. While `observerClient_` is in `Reconnecting`, check `collabDialog_->isActiveSession()` and `statusBadgeText()`.
+- **Fix.**
+  - **Simpler retry handoff.** When a repeatable message (`report` or `check`) fails on a network error or 5xx response after its immediate retries (or as soon as the connection looks dead), move it into `keptMessages_` (and trigger reconnect if not already reconnecting) instead of discarding it; only explicit server rejections (`400`, `403`, `409`, `429`) or group close/revoke should discard it.
+  - Include `Reconnecting` (and `WaitingApproval`) in `CollabDialog::isActiveSession()` and show `"Watch together (Reconnecting…)"` in `statusBadgeText()`.
+- **After the fix.** Brief outages never drop reports or check results regardless of when the long-poll expires, the main-window badge stays accurate during reconnects, and AI agent trials cannot start while a group watch is active or reconnecting.
+- **Test.** Collab client test dropping POST responses while the long-poll stays open for 30 s, verifying the report is kept and delivered on reconnect; window test verifying `isActiveSession()` and badge text in `Reconnecting` and `WaitingApproval`.
+- **Code.** `src/collab/collab_client.cpp:15–16, 513–574`, `src/ui/collab_dialog.cpp:2096–2114`, `src/ui/live_agent_commands.cpp:871–872`.
+
+#### Fix 12 — Revoking a co-located station turns its past checks into fake multi-site confirmations
+
+- **When it happens.** Two stations share one `site_group` (co-located telescopes). One reports or supports a flash, and the host later revokes that station (for example after a camera problem or duplicate join); any participant then reconnects or refreshes from a snapshot.
+- **What happens.** `store.go:1900–1925` builds the snapshot roster with `WHERE revoked = 0`, leaving revoked stations out of `snap.Roster` and `nickByStation`. Their earlier reports lose their nickname in snapshots, and in C++ (`collab_types.cpp:135–149, 340–375`) a check from a station missing from the roster gets no `site_group` and falls back to `"station:" + id`. A single-site co-located check is therefore counted as a second distinct site and falsely promoted to multi-site `RecoveredSupport` in live views and reports.
+- **How to reproduce it.** Found by reading the code. Have two stations with `site_group = "site-a"` report and check one event, revoke the checking station, fetch `/v1/snapshot`, and parse it with `CollabEvent::distinctSupportingSites()`.
+- **Fix.** Include `site_group` and `nickname` for all stations referenced by events/reports/checks in the snapshot (either on the check payload/view itself or by looking up `nickByStation` and `siteGroupByStation` without filtering `revoked = 0`, while keeping `snap.Roster` for active members or marking revoked members cleanly).
+- **After the fix.** Revoking a co-located station preserves its nickname on past events and never turns single-site observations into fake multi-site confirmations.
+- **Test.** Go store test + C++ collab test: co-located report and supporting check, revoke the second station, load snapshot, verify `distinctSupportingSites().size() == 1` and nickname is preserved.
+- **Code.** `server/internal/store/store.go:1898–1925, 1986–2003`, `src/collab/collab_types.cpp:133–149, 340–375`.
+
+#### Fix 13 — Python client crashes scripts on group close and misses in-flight reports in `own_flash_open`
+
+- **When it happens.**
+  1. A Python observer script (including the shipped `examples/check_frames.py` and `examples/report_flashes.py`) calls `send_notice`, `send_report`, `send_check`, or `cancel_notice` right after the host closes the group or revokes the station asynchronously on the background thread.
+  2. A Recover script calls `send_report()` without an earlier `send_notice()` and immediately checks `own_flash_open(capture_utc)` when a partner's report for the same flash arrives.
+- **What happens.**
+  1. `Station._enqueue()` raises a synchronous `RuntimeError` when `self._state in ENDED`, unlike `_finish()`, which settles already-queued messages by failing their `Future` with `Unreachable`. Because callers cannot prevent a race between `station.state` and the background poll thread — and none of the shipped examples catch `RuntimeError` — closing the group crashes the user's camera/recording script.
+  2. `_enqueue()` only adds `notice` messages to `_open_flashes` and never tracks `send_report()`, so an in-flight report without a prior notice is invisible to `own_flash_open()`, causing the script to waste time checking its own flash.
+- **How to reproduce it.** Found by reading the code. Close a group from the host while `examples/check_frames.py` or `examples/report_flashes.py` is about to send a check or report; or call `send_report(capture_utc=t)` followed immediately by `own_flash_open(t)`.
+- **Fix.**
+  - When `self._state in ENDED` inside `_enqueue()`, return a `Future` failed with `Unreachable(f"not sent: the watch has ended ({self._state})")` (matching `_finish()`), keeping `RuntimeError` only for programming errors (`self._state == "new"` before `start()`).
+  - Track in-flight `report` timestamps in `_open_flashes` (keyed by `observation_id`, cleared once the report is answered or fails) so `own_flash_open()` covers queued reports too.
+- **After the fix.** Closing a group never crashes an observer's Python script with an unexpected race exception, and `own_flash_open()` accurately reflects both open notices and in-flight reports.
+- **Test.** Python unit tests in `clients/python/`: call `send_report`/`send_check` after `group_closed` arrives asynchronously and verify a rejected `Future` (`Unreachable`) instead of `RuntimeError`; verify `own_flash_open()` returns `True` while a notice-less `send_report()` is in flight and `False` after acknowledgement.
+- **Code.** `clients/python/selenewatch_collab.py:487–526, 661–673`, `clients/python/examples/check_frames.py:86–108`, `clients/python/examples/report_flashes.py:33–42`.
+
+---
+
+### 4. The observer's AI agent and the simulated camera
+
+#### Fix 14 — Agent `trial --test-flashes` deadlocks on RAW16 when noise exceeds 3%
+
+- **When it happens.** An AI agent runs `live trial --test-flashes N` on a RAW16 camera (real or simulated, including the simulated ASI120MM in RAW16 at high gain on 15% earthshine) whenever frame-to-frame noise exceeds ~3.0% of full scale (`noise > 1986` ADU).
+- **What happens.** `flashPlaces()` computes `noise` in 16-bit ADU (`* 65535`). During `Stage::Watching`, `trial` asks for flash #3 with `strength = 33`, giving `amplitude = 33 * noise > 65535.0` with no upper clamp. `BlipInjector::request()` rejects `amplitude > 65535.0` by returning `false`, so `trial->drawn.push_back(flash)` never runs, `next` stays stuck at `2`, and none of the remaining test flashes is ever injected.
+- **How to reproduce it.** Found by reading the code. Select **Simulated camera** (ASI120MM, RAW16, high gain on dim earthshine so `noiseFrameToFramePercent > 3.1`) and run `SeleneWatchCli live --code ... trial --seconds 40 --test-flashes 5`: only 2 flashes are drawn.
+- **Fix.** Clamp `blip.amplitude` to the frame's `frameMaxCode` (at most `65535.0`) — or better, cap it to `frameMaxCode` and record the actual clipped `timesNoise` in `TrialFlash` so the trial report states the true brightness injected instead of silently stalling.
+- **After the fix.** `trial --test-flashes` completes all requested flashes on noisy RAW16 streams and reports their true brightness.
+- **Test.** Unit/agent test running `trial --test-flashes 5` on a RAW16 stream with 4% noise, verifying all 5 flashes are injected and reported.
+- **Code.** `src/ui/live_agent_commands.cpp:855, 1015, 1040–1048`, `src/session/blip_injector.cpp:328–334`.
+
+#### Fix 15 — Disconnecting during a long agent command breaks `live wait` and loses the answer
+
+- **When it happens.** The AI agent's shell or tool call times out (many agent CLIs default to a 60 s command timeout, shorter than `kLongestAnswerMs = 90 s`) or is interrupted while `trial`, `guide calibrate`, or `noise` is running, and the agent then calls `live wait`.
+- **What happens.** `AgentLinkServer::onData()` wraps `QPointer(socket)` inside the `Reply` lambda. When the CLI socket disconnects, the `QPointer` becomes null, but `job->reply` inside `LiveAgent` remains a non-empty `std::function`. Every subsequent `live wait` sees `(*job)->reply` as truthy and refuses with *"Another command waits for this answer already"*. When the job finishes, `LiveAgent::finish()` invokes the dead lambda (which silently does nothing) instead of saving the answer in `finished_`, losing the entire trial or calibration result.
+- **How to reproduce it.** Found by reading the code. Start a 60-second `live trial`, kill the `SeleneWatchCli live` process after 10 s, then run `SeleneWatchCli live --code ... wait`: it fails with *"Another command waits for this answer already"*, and once the trial ends, `live wait` reports *"Nothing is running"*.
+- **Fix.** Connect `socket->disconnected` in `AgentLinkServer` to clear the waiting `job->reply` in `LiveAgent` (or pass a reply handle with an `isAlive()` check so `wait` and `finish()` treat a disconnected client as no waiter).
+- **After the fix.** If an agent CLI disconnects or times out during a long command, `live wait` cleanly re-attaches and receives the result (whether still running or already finished).
+- **Test.** Agent-link test: send a long-running command, disconnect its client socket before `kLongestAnswerMs`, immediately call `live wait` on a second connection, and verify the finished result is delivered.
+- **Code.** `src/remote/agent_link.cpp:71–73, 93–98`, `src/ui/live_agent.cpp:114–126, 201–208`.
+
+#### Fix 16 — Agent commands hang or misbehave on real cameras and mounts, and `trial` exposes private files
+
+- **When it happens.** Using the AI agent on real hardware (cameras and ASCOM mounts rather than the 30 fps simulator):
+  1. `camera` or `aim` asks for an exposure, gain or offset that quantizes or rounds on hardware to the camera's current actual value (or targets a read-only control).
+  2. `camera` combines exposure/ROI changes with an unsupported `--format`.
+  3. `camera` or `aim` runs at an exposure or frame interval longer than 400 ms (long earthshine/sky exposures, QHY restart, or large 16-bit sensors around 3 fps).
+  4. `guide connect` connects to an ASCOM mount that takes > 1 s to launch after an earlier mount connection error.
+  5. `noise` runs when `startAutoTune()` refuses (for example due to Fix 2's RAM cap), `trial` runs when `beginMonitoring()` fails, or `look --show excluded` times out during frame collection.
+  6. `trial` finishes and returns JSON to a cloud-hosted AI agent.
+- **What happens.**
+  1. Real camera sources skip emitting `onSettingsChanged()` when the read-back control value equals the previous value, so `readBacks_` never increments and `camera`/`aim` hangs for 45 s before failing with *"The camera did not confirm..."*.
+  2. `LiveAgent::camera()` writes spinboxes (arming `liveTimer_`), ROI boxes and `changes_` *before* calling `controls->requestFormat(*format)`. A refused `--format` still mutates the live camera and records changes that were supposed to be rejected.
+  3. `onCameraReadBack()` does not set `settling_ = true`; `whenSteady()` therefore exits at 401 ms if the next frame has not arrived yet, handing stale pre-change frames to `aim` and `measureArea`.
+  4. `Guider::connectMount()` does not clear the previous `mountError` before calling `connect()`, so `guide connect` trips its `elapsed() > 1000 && !now.mountError.empty()` guard at 1.0 s while a slow ASCOM driver is still starting.
+  5. `noise` reads an earlier finished measurement when `startAutoTune()` returns `0`; `trial` ignores `beginMonitoring()` failing, overwrites `window_.lastMessage_` with *"Your agent tries the settings..."* and leaves `trialFolder_` set for 30 s; `look --show excluded` leaks `excludedWanted_` on timeout, leaving the Mask overlay computation stuck on.
+  6. `readTrial()` and `LiveAgent::trial()` return direct paths to `report.html` and `clips/...` folders (which contain the observer's name, exact site coordinates, and camera serial number), while `setupPrompt()` omits the privacy instruction that `questionPrompt()` has — even though `LiveAgent::status()` deliberately coarsens Moon altitude to protect the observer's place.
+- **How to reproduce it.** Found by reading the code. Ask `live camera --gain 100.2` when gain is already 100 (or quantized to 100); pass `--exposure-ms 20 --format raw16` to a camera without RAW16; run `camera --aim` at 500 ms exposure; fail a mount connect once then connect a slow ASCOM driver taking 2 s.
+- **Fix.**
+  - Validate `--format` and all options *before* mutating any camera editor control or logging to `changes_`.
+  - Have live camera application confirm completion explicitly (even when hardware rounds back to the previous value) instead of counting only value-changed readbacks; wait in `whenSteady()` for at least one new frame acquired *after* the confirmation (not just 400 ms elapsed).
+  - Clear `mountError` when a new connect attempt starts in `Guider::connectMount()`.
+  - In `noise`, check the return value of `startAutoTune` / verify `status.id > beforeId` so a refused start never reads stale noise levels; in `trial`, have `beginMonitoring()` report failure synchronously so `trialFolder_` is cleared immediately; in `look`, decrement `excludedWanted_` via the job's `stop` cleanup on failure/timeout.
+  - **Privacy (simpler option).** Omit `report` and `clip` directory paths from `trial` JSON (return only the sanitized summary and overview PNG paths, or add the same privacy warning to `setupPrompt()` if the maintainer wants the agent able to inspect the trial report).
+- **After the fix.** Agent setup works reliably on real quantized/slow cameras and real ASCOM mounts without 45 s hangs, stale frames or leaked overlay state, and trial results respect the observer's privacy.
+- **Test.** Agent unit tests with a fake camera that quantizes controls, rejects a format, and delivers frames every 600 ms; a slow mount connect following a prior error; a refused `startAutoTune`; a timed-out `look --show excluded`; and a check that `trial` JSON contains no private paths/fields (or matches the maintainer's privacy decision).
+- **Code.** `src/ui/live_agent_commands.cpp:114–127, 169–196, 286–291, 454–460, 669–684, 939–943, 1099`, `src/ui/live_agent.cpp:449–471`, `src/ui/live_trial.cpp:74–83`, `src/ui/mainwindow_agent.cpp:169–233`.
+
+#### Fix 17 — Switching away from the simulated camera leaks the ASCOM telescope follower thread
+
+- **When it happens.** The observer tests with **Simulated camera** following an ASCOM simulator mount (such as EQMOD Simulator), then switches the camera source to a real camera for the night's watch.
+- **What happens.** `MainWindow::followMountInSimulation()` resets `telescopeFollower_` when another source is selected, but never calls `simulatedCamera_->sky().setPointing({})`. The pointing lambda stored inside `SimulatedSky` holds a `std::shared_ptr<TelescopeFollower>` forever, keeping the background COM thread alive for the rest of the session — polling the ASCOM simulator at 50 Hz and forcing `Connected = true` every 2 s throughout the real watch.
+- **How to reproduce it.** Found by reading the code. Choose **Simulated camera** with an ASCOM simulator selected under **Guiding**, wait for it to connect, then switch to any other camera or recording and inspect active threads or ASCOM simulator connection state.
+- **Fix.** Call `simulatedCamera_->sky().setPointing({});` alongside `telescopeFollower_.reset();` when switching away from the simulated camera (and in `MainWindow` shutdown).
+- **After the fix.** Switching away from the simulated camera cleanly stops and joins the `TelescopeFollower` thread.
+- **Test.** Test verifying that `TelescopeFollower`'s destructor runs (and its thread joins) immediately when the source switches away from the simulated camera.
+- **Code.** `src/ui/mainwindow_simulation.cpp:41–46, 70–71`.
+
+---
+
+### 5. Time-lapse processing and reports
+
+#### Fix 18 — Processing time-lapse stacks without video export measures dropped cloudy stacks in the report
+
+- **When it happens.** The observer opens a Moon time-lapse in **Process time-lapse**, drops cloudy stacks (using the quality filter or unticking **Keep**), unchecks MP4, GIF and SER to re-align/sharpen the stacks and inspect the report before encoding video, and clicks **Process time-lapse**.
+- **What happens.** `exportTimelapseFromFits()` returns early when `!tone.writeMp4 && !tone.writeGif && !tone.writeSer` with `res.ok = true`, `res.keptFiles` empty and `res.stacksDropped = 0`. `resharpenTimelapseSession()` then sets `res.stacksUsed = total` and passes empty `keptFiles` to `writeTimelapseReport()`. Because `writeTimelapseReport()` only filters stacks when `!request.keptFiles.isEmpty()`, it measures and compares **all** stacks — including dropped cloudy ones — reporting 0 left out and potentially using a dropped cloudy first or last stack for the Moon size measurement and comparison pictures.
+- **How to reproduce it.** Found by reading the code. Open a Moon time-lapse with at least one dropped stack, untick MP4, GIF and SER, run **Process time-lapse**, and open the generated `report.html`: the dropped stack is counted as used and included in the measurement.
+- **Fix.** Populate `res.keptFiles`, `res.stacksDropped` and `res.stacksUsed` from the quality filter and manual overrides even when all three video formats are unchecked (before the early return in `exportTimelapseFromFits()`, or directly in `resharpenTimelapseSession()`).
+- **After the fix.** The time-lapse report and completion summary respect dropped stacks whether or not a video file was written in the same run.
+- **Test.** Time-lapse test calling `resharpenTimelapseSession()` with one manually dropped stack and `writeMp4 = writeGif = writeSer = false`, verifying `res.stacksDropped == 1`, `res.keptFiles` omits the dropped stack, and `report.html` excludes it.
+- **Code.** `src/timelapse/video_exporter.cpp:307–313, 842–853`, `src/timelapse/timelapse_report.cpp:307–313`.
+
+---
+
+### Order of work
+
+1. **Silent wrong settings, crashes and lost evidence (Fixes 1, 6, 7, 8, 9):** switching watches in Preview, `faint/NNN.ser` crop loss, `FaintFlashSearch::stays()` crash, shared-clip Watch Together hang, and faint-search mask handling.
+2. **Noise measurement, batch scans and limb measurement (Fixes 2, 3, 4, 5, 10):** RAM ceiling and Shadows noise measurement, `--k-from` / `--tune-once`, non-blocking/budgeted earthlit limb measurement, Bayer `DiskCentroid` / `LostFallback` / `adoptPreferredRegion`, and batch report faint links.
+3. **Watch together and Python client (Fixes 11, 12, 13):** reconnect message retention and `Reconnecting` state, revoked co-located station snapshots, and Python client async close / `own_flash_open()`.
+4. **AI agent hardware readiness, simulator cleanup and time-lapse report (Fixes 14, 15, 16, 17, 18):** RAW16 test-flash clamp, `live wait` after disconnect, real camera/mount synchronization and privacy decision, `TelescopeFollower` leak, and video-less time-lapse report filtering.
+
+### Checked and found solid
+
+These recent areas were read closely and showed no actionable observer-facing bugs in this review:
+
+- **Faint search shift geometry and core math** (`src/detection/faint_flash_search.cpp`: `follow()`, `moveMaps()`, `halve()`, `subtractMean()`, `readBetween()`).
+- **Tile alignment, burst tiles and raw SER stack rebuilding** (`src/timelapse/tile_alignment.cpp`, `src/timelapse/burst_tiles.cpp`, `src/timelapse/raw_rebuild.cpp`, `src/timelapse/processing_record.cpp`), including crop/anchor coordinate translation and `ResharpenDialog` preview/export alignment caching.
+- **Moon distance and size measurement math** (`src/timelapse/moon_size.cpp`, `src/sky/moon_position.cpp`, `src/recording/moon_report.cpp`).
+- **Clip SER export and viewer** (`src/recording/clip_ser.cpp`, `src/ui/clip_viewer_dialog.cpp`), including Windows overwrite protection and even Bayer crop coordinates.
+- **Simulated camera rendering and realistic frame drops** (`src/simulation/simulated_sky.cpp`, `src/simulation/simulated_camera.cpp`).
+- **Camera control IDs and units** across ZWO, QHY, Player One and ToupTek (all consistently use `0, 1, 2` and µs exposure for `LiveAgent`).
 
 ## Ideas not yet proposed
 
