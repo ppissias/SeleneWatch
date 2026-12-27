@@ -10,6 +10,7 @@ constexpr auto kSectionDisplay = "16-seeing-the-image-stretch-and-histogram";
 constexpr auto kSectionMeasure = "17-measure";
 constexpr auto kSectionEnds = "18-ending-a-session-by-itself";
 constexpr auto kSectionPhone = "19-checking-on-selenewatch-from-your-phone";
+constexpr auto kSectionAgent = "110-letting-your-ai-agent-set-up-a-watch-experimental";
 constexpr auto kSectionGuides = "6-feature-lock-and-guiding";
 constexpr auto kSectionRecording = "7-recording-every-frame";
 constexpr auto kSectionLunar = "5-impact-flashes-on-the-moons-dark-side";
@@ -29,6 +30,7 @@ constexpr auto kSectionReport = "the-nightly-report";
 constexpr auto kSectionOutputs = "8-the-report-and-the-saved-files";
 constexpr auto kSectionViewer = "the-recording-viewer";
 constexpr auto kSectionTestSignals = "9-test-signals";
+constexpr auto kSectionSimulatedCamera = "the-simulated-camera";
 constexpr auto kSectionBatchScan = "batch-scanning-in-the-desktop-app";
 constexpr auto kSectionNoVideos = "evidence-without-videos";
 constexpr auto kSectionCli = "annex-b-command-line-scanner-selenewatchcli";
@@ -256,6 +258,22 @@ const std::vector<StartupTip>& allStartupTips()
             kSectionTestSignals
         },
         {
+            "Practise indoors with a simulated Moon",
+            "Turn on <b>View &rarr; Testing tools</b> and choose <b>Simulated camera (testing)</b> as <b>Source</b>. It "
+            "shows the Moon as your own telescope would, in any phase, with moving air and noise. It reacts to exposure "
+            "and gain, and the picture moves with the <b>Simulated mount</b>, so you can practise calibration and "
+            "guiding in daylight.",
+            kSectionSimulatedCamera
+        },
+        {
+            "Your AI agent can set up the watch (experimental)",
+            "<b>Ask my agent&hellip;</b> at the top of the window copies a text for your own agent, such as Claude Code, "
+            "Codex or Gemini CLI. It sets exposure, guiding, mask and detection, and tries them on the live picture. "
+            "You point the telescope, focus, and start the watch yourself. So far this has only been tried with a "
+            "simulated camera and simulated mounts.",
+            kSectionAgent
+        },
+        {
             "Disk reserve safety",
             "Set <b>Disk reserve</b> under <b>Settings &rarr; Capture &amp; storage&hellip;</b> to keep a safety margin "
             "of free space on your output drive&mdash;especially when recording long SER runs or ticking <b>Also save "
@@ -401,7 +419,8 @@ const std::vector<StartupTip>& allStartupTips()
             "The air moves each part of the Moon differently, so one shift for the whole picture leaves its parts "
             "shaking. In <b>Process time-lapse</b>, set <b>Re-align</b> to <b>Tile alignment (Moon)</b>: it matches many small "
             "squares of ground and puts each part in place by itself. <b>Edit points</b> adds or removes points, and "
-            "<b>Draw exclusion zone</b> leaves out moving shadows. Your saved stacks are not changed.",
+            "<b>Draw exclusion zone</b> leaves out moving shadows. Untick <b>Show alignment points</b> to judge the result. "
+            "Your saved stacks are not changed.",
             kSectionTimelapseImprove
         },
         {
