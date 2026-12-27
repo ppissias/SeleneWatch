@@ -30,7 +30,7 @@ For real mounts, the **polar alignment assistant** is still under test and stays
 
 ### Lunar impact flashes
 
-- **Faint search (experimental), on from the start.** It adds up the light of a whole spot, so it finds flashes too faint for the standard detection. It saves a clip of each find at a new place, at most 30 in one watch, and lists all finds under **Possible faint flashes** in the nightly report. It leaves out particle hits, satellites, light that stays, and flicker at bright edges. It needs a mono camera, gives no alarm and tells your group nothing. [Possible faint flashes](MANUAL.md#possible-faint-flashes-experimental)
+- **Faint search (experimental), on from the start.** It adds up the light of a whole spot, so it finds flashes too faint for the standard detection. It saves a clip of each find, like the standard detection, and lists all finds under **Possible faint flashes** in the nightly report. It leaves out particle hits, satellites, light that stays, and flicker at bright edges. It needs a mono camera and some more memory; a message says so when the **RAM ceiling** is too small. [Possible faint flashes](MANUAL.md#possible-faint-flashes-experimental)
 - **A stabilization that holds.** It now takes nearly the whole picture as its hold, with the edge of the Moon, not one small patch. It therefore works on faint earthshine too, and the faint search follows the Moon with it. In clips of two real nights 0.54 pixels of movement were left with an 80 mm telescope, instead of 0.80 without it, and 0.66 instead of 2.16 with an 8-inch. It is **on from the start** in **Flashes**. [Following the Moon](MANUAL.md#following-the-moon)
 - **Measure noise level** takes about 20 seconds in Preview, shows on the K bars how high the noise reaches, and offers a K just above it with a suitable **Minimum patch**. A second bar sets K in steps of 0.1. [Setting K close to the noise](MANUAL.md#setting-k-close-to-the-noise)
 - **Feature Lock no longer jumps** when the box holds a slanted edge. Guiding uses the same code.
@@ -53,6 +53,7 @@ The simulated recording was searched without stabilization. With it, the faint s
 So far this has only been validated in simulations, not in a real field test with many observers. SeleneWatch says so each time you open the window.
 
 - **Observers at different places, in one private group.** When one station reports a flash, the others see it on a map of the Moon within seconds. Their stations can search their own frames at that place and time, and so find a flash that was too faint for them to detect alone. This also helps small telescopes. One observer hosts the group with the server that comes with SeleneWatch; nothing connects by itself. Your video, your exact position and your camera's serial number stay on your computer. [Watch lunar flashes together](MANUAL.md#watch-lunar-flashes-together-experimental)
+- **Finds of the faint search count too.** The group hears of them about two seconds after the flash, and the others then look for it as for every other flash. So two stations can confirm a flash that was too faint for the standard detection of both. A flash that the standard detection has already reported is not sent again.
 - **My Station** shows what your station is doing, what it has done, and the highlights of the night. Reports made while the connection is lost are sent when it returns.
 - **A report at the end** for the host and for each observer. The **Test Lab** tab lets you try everything with simulated stations.
 - **For developers:** the [protocol](docs/collab-protocol-v1.md) with example exchanges, and a [Python client](clients/python/README.md) in one file, so that other programs can take part.
@@ -121,15 +122,15 @@ Plate solving of a star field ([test it here](MANUAL.md#plate-solve-a-star-field
 
 ### What was tested
 
-All 54 automated test suites pass (27 December 2026). The desktop end-to-end test passes too. It works through the program's windows with a drawn Moon, a drawn sky, a time-lapse that is processed and rebuilt, and a real recording of the Moon.
+All 54 automated test suites pass (28 December 2026). The desktop end-to-end test passes too. It works through the program's windows with a drawn Moon, a drawn sky, a time-lapse that is processed and rebuilt, and a real recording of the Moon.
 
-- **Watch together:** five whole group watches passed on one computer: three stations, seven stations, a night on which much goes wrong, real recordings, and the Python client. Together they make about 2,700 checks, and in the last two rounds all of them passed at the first try. In an earlier round two watches had to be repeated: once the computer paused for a third of a second near a flash, and twice a recording was played more than a second late; the one time it was measured, the disk was slow at that moment.
+- **Watch together:** five whole group watches passed on one computer: three stations, seven stations, a night on which much goes wrong, real recordings, and the Python client. Together they make about 2,700 checks, and in the last round all of them passed at the first try. In earlier rounds, a watch found an error in the time that the faint search gave to the group, which is corrected. In one round two watches had to be repeated: once the computer paused for a third of a second near a flash, and twice a recording was played more than a second late; the one time it was measured, the disk was slow at that moment.
 - **Guiding:** ten minutes with the simulated mount and with the ASCOM telescope simulator, with the automatic box. Guiding never stopped. In 31 calibrations with the simulated mount, the automatic box was up to 5.5° and 6% off; guiding held the Moon with such a calibration too.
 - **Practising a polar alignment:** six whole alignments with ASTAP and the ASCOM telescope simulator, in both hemispheres and up to 3° off. Each error was found within 1′ and corrected with the knobs. Only automated tests have done this so far, and the EQMOD simulator has not been tried with it.
 - **Flash detection:** measured with the simulated recording and with 65 real clips of two nights, as in the table above. 167 real clips without drawn flashes were searched for false finds.
 - **Stabilization:** measured on 21 real clips of the same two nights.
 
-**Still waiting for a real test:** a whole night with the faint search at the telescope, a group watch with separate telescopes, a mount that tracks for hours, a polar alignment of a real mount, Player One cameras, and a real impact flash that a second telescope confirms.
+**Still waiting for a real test:** a whole night with the faint search at the telescope, also in a group, a group watch with separate telescopes, a mount that tracks for hours, a polar alignment of a real mount, Player One cameras, and a real impact flash that a second telescope confirms.
 
 ---
 

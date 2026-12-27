@@ -67,6 +67,11 @@ public:
         // The tracks of the patches on a frame while Monitoring, for the first
         // half second after a candidate: how long a flash lasts.
         std::function<void(std::vector<uint32_t> tracks, uint64_t frameIndex)> patchesFollowed;
+        // Feature-126: the faint search found a flash that the live detection
+        // did not catch. ago is the time from the flash to the newest frame.
+        std::function<void(const ClipTrigger&, FlashMoment, std::chrono::milliseconds ago)> faintFlashFound;
+        // Something about the running watch that the observer should know now.
+        std::function<void(const QString&)> watchWarning;
         std::function<void()> modeChanged;
         std::function<void()> cameraSettingsChanged;
         std::function<void(bool)> manualSaveHandled;
@@ -219,6 +224,8 @@ public:
     // Context thread; taken when a watch folder opens.
     void setFaintSearch(bool enabled);
     [[nodiscard]] FaintFlashWatch::Status faintSearchStatus() const { return faintWatch_.status(); }
+    // How many frames after a flash the faint search may still find it. 0 when it does not run.
+    [[nodiscard]] size_t faintSearchLookBack() const { return faintWatch_.searching() ? FaintFlashWatch::kLookBack : 0; }
     // Feature-17. Context thread, while stopped only. Updates the single
     // output root used for events/<mode>/, recordings/, and timelapses/.
     void setOutputRoot(const QString& outputRoot);
@@ -341,6 +348,10 @@ private:
     void post(std::function<void()> call);
     // The observer's Save now, and the clips that the faint search asks for (Feature-104).
     void applySaveRequests();
+    // The end of a watch, or a break in its frames. The faint search decides
+    // about its last spots first, so that they get their clips too.
+    void finishClips(const std::string& reason);
+    void warnAboutFaintSearchMemory();
     // True when a clip of the faint search has this flash, and now serves the event.
     bool useFaintClip(const EventClip& recovered);
     // The other way round: Held when a clip saved for the group has this find.
@@ -523,6 +534,8 @@ private:
     SkyTimelapse skyTimelapse_;
     // Feature-100. Finished before the nightly report, which reads what it wrote.
     FaintFlashWatch faintWatch_;
+    bool faintMemoryTold_{false};
+    std::chrono::nanoseconds lastFrameTime_{}; // intervalTime() of the newest frame.
     bool recording_{false};
     std::optional<uint64_t> recordingScheduleRevision_; // Schedule that started the recording.
     std::string recordingName_;

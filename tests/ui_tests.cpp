@@ -1590,7 +1590,7 @@ void UiTest::theFaintSearchWritesItsListWhileMonitoring()
     QVERIFY(text(watch + "/session.txt").contains(" faint_search_start"));
     const QString list = watch + "/faint/faint.txt";
     QTRY_VERIFY_WITH_TIMEOUT(text(list).contains(" end searched_frames="), 10000);
-    QVERIFY(text(list).contains("most_clips: "));
+    QVERIFY(text(list).contains("Each find has a clip"));
 }
 
 // The disk reserve stops clips, recordings and time-lapses before the drive

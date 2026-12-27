@@ -72,7 +72,7 @@ QJsonObject ScenarioTelescope::toJson() const
     return {{"name", name}, {"site", site}, {"aperture_mm", apertureMm}, {"width", width}, {"height", height},
         {"moon_radius_px", moonRadiusPx}, {"rotation_deg", rotationDeg}, {"centre_x", centreX}, {"centre_y", centreY},
         {"noise", noise}, {"locks_coordinates", locksCoordinates}, {"post_seconds", postSeconds}, {"threshold", threshold},
-        {"min_pixels", minPixels}, {"enhanced_flashes", enhancedFlashes}, {"role", role}, {"testing_tools", testingTools},
+        {"min_pixels", minPixels}, {"enhanced_flashes", enhancedFlashes}, {"faint_search", faintSearch}, {"role", role}, {"testing_tools", testingTools},
         {"seed", static_cast<int>(seed)}, {"fps", fps}, {"flash_fwhm_px", flashFwhmPx}, {"recording", recording},
         {"arcsec_per_pixel", arcsecPerPixel}, {"lon0_deg", lon0Deg}, {"lat0_deg", lat0Deg}, {"known_within_km", knownWithinKm},
         {"lock_box", QJsonArray{lockBox.x(), lockBox.y(), lockBox.width(), lockBox.height()}}, {"mask", mask}};
@@ -96,6 +96,7 @@ ScenarioTelescope ScenarioTelescope::fromJson(const QJsonObject& json)
     t.threshold = json["threshold"].toDouble();
     t.minPixels = json["min_pixels"].toInt(t.minPixels);
     t.enhancedFlashes = json["enhanced_flashes"].toBool();
+    t.faintSearch = json["faint_search"].toBool(true);
     t.role = json["role"].toString("recover");
     t.testingTools = json["testing_tools"].toBool();
     t.seed = static_cast<unsigned>(json["seed"].toInt());
@@ -176,6 +177,12 @@ FlashVisibility visibility(const ScenarioFlash& flash, const ScenarioTelescope& 
     if (strength >= 2.4 * telescope.threshold) return FlashVisibility::Detected;
     if (strength >= 8.5 && strength <= 0.95 * telescope.threshold) return FlashVisibility::FoundWhenTold;
     return FlashVisibility::Uncertain;
+}
+
+std::optional<bool> faintSearchFinds(const ScenarioFlash& flash, const ScenarioTelescope& telescope)
+{
+    if (!telescope.faintSearch || visibility(flash, telescope) != FlashVisibility::FoundWhenTold) return false;
+    return flash.widthIn(telescope) > 4 ? std::optional(true) : std::nullopt;
 }
 
 ScenarioCamera::ScenarioCamera(const ScenarioTelescope& telescope, const QString& frameList)

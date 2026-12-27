@@ -2863,19 +2863,39 @@ private slots:
         QCOMPARE(outcome.captureUtc, std::optional(tp.triggerTime));
 
         // Feature-104: a find of the faint search gets the same page and place,
-        // and its aperture follows its own width. The group's outcome has none.
+        // and its aperture follows its own width. Feature-126: the group gets it
+        // like any other flash, with the score and the frames of the search.
         {
             EventClip faintClip = clip;
             ClipTrigger& find = faintClip.triggers.front();
             find.kind = TriggerKind::Faint;
-            find.faint = {.id = 1, .frameIndex = 5, .timestamp = tp.triggerTime, .x = 180, .y = 140, .score = 9.4, .widthPixels = 5.5};
+            find.faint = {.id = 1, .frameIndex = 5, .timestamp = tp.triggerTime, .x = 180, .y = 140, .score = 9.4, .widthPixels = 5.5, .framesLit = 2,
+                .litBefore = std::chrono::milliseconds{33}};
             QTemporaryDir faintDir;
             PendingFlashSolve faintPending;
             QString faintNote;
             QVERIFY(writeFlashPhotometry(QDir(faintDir.path()), faintClip, nullptr, &faintPending, nullptr, &locked, &faintNote)
                 .contains("1 candidate"));
             QCOMPARE(faintNote, lockedNote);
-            QVERIFY(faintPending.htmlPaths.isEmpty() && faintPending.outcome.flashes.empty());
+            QVERIFY(faintPending.htmlPaths.isEmpty());
+            QCOMPARE(faintPending.outcome.flashes.size(), size_t{1});
+            const SolvedFlash found = faintPending.outcome.flashes.front();
+            QVERIFY(found.solved);
+            QCOMPARE(found.captureUtc, std::optional(tp.triggerTime - std::chrono::milliseconds{33})); // Its first lit frame.
+            QCOMPARE(found.latitudeDeg, outcome.latitudeDeg);
+            QCOMPARE(found.frameCount, 2);
+            QCOMPARE(found.peakSigma, 9.4);
+
+            // When the live detection saw something in the same moment, its
+            // measure stands: the two are on different scales.
+            EventClip both = faintClip;
+            both.triggers.push_back(clip.triggers.front());
+            both.triggers.back().peakSigma = 7;
+            QTemporaryDir bothDir;
+            PendingFlashSolve bothPending;
+            (void)writeFlashPhotometry(QDir(bothDir.path()), both, nullptr, &bothPending, nullptr, &locked, &faintNote);
+            QCOMPARE(bothPending.outcome.flashes.size(), size_t{1});
+            QCOMPARE(bothPending.outcome.flashes.front().peakSigma, 7.0);
             QFile page(QDir(faintDir.path()).filePath("flash-1.html"));
             QVERIFY(page.open(QIODevice::ReadOnly));
             const QByteArray faintHtml = page.readAll();

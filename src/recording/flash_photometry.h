@@ -40,7 +40,7 @@ struct SolvedFlash
     double peakSigma{5.0};
 };
 
-// The writer gives one outcome for each clip of the live detector, also when
+// The writer gives one outcome for each clip of this station, also when
 // there is nothing to report. The flashes are in the order of their moments. A
 // test flash, and the rest of a flash that the clip before holds, are not in it.
 struct FlashSolveOutcome

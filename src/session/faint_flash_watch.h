@@ -6,6 +6,7 @@
 
 #include <QtCore/QString>
 
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -20,19 +21,14 @@
 // While Monitoring, the session offers every frame. A worker of low priority
 // searches it (FaintFlashSearch) and writes into <watch folder>/faint/:
 // - faint.txt: one line for each possible flash, and the counts at the end;
-// - 001.png, ...: the square around it on the frames around the flash, stretched;
-// - 001.ser, ...: the same square, the camera's samples unchanged, from half a
-//   second before to more than a second after, for a find that no clip has.
-// The nightly report lists them. Nothing here warns anyone or reaches a group.
+// - 001.png, ...: the square around it on the frames around the flash, stretched.
+// The nightly report lists them.
 //
-// Feature-104, Feature-112: a flash is recorded once. Each find asks which clip
-// has its moment, and one at a new place may begin a clip of the whole picture.
-// The capture has the frames, so the session takes the requests on the source
-// thread and brings the answers back. At most kMostClips clips are begun in one
-// watch. The square is kept in memory until the clip is written, and becomes the
-// find's recording if that fails. Without videos of clips from a recording
-// (Feature-106) no square is written either: the recording has the frames.
-// faint.txt says what became of each request, and why a find has no clip.
+// Feature-104, Feature-126: a find is saved like every other flash, and once.
+// Each asks for a clip of the whole picture, unless a clip has the flash
+// already. The capture has the frames, so the session takes the requests on the
+// source thread, brings the answers back and tells the group. faint.txt says
+// what became of each request.
 //
 // A camera's thread offers frames and never waits: at most kWaiting shared
 // frames wait. A frame that finds them all taken is skipped and counted. The
@@ -61,35 +57,36 @@ public:
     FaintFlashWatch(const FaintFlashWatch&) = delete;
     FaintFlashWatch& operator=(const FaintFlashWatch&) = delete;
 
-    // Any thread. Ignored while one is active. withoutVideos: frames that are in the
-    // recording that is played are not saved again.
-    void start(const QString& watchFolder, const FaintSearchSettings& settings, uint64_t diskReserveBytes, bool withoutVideos = false);
+    // Any thread. Ignored while one is active.
+    void start(const QString& watchFolder, const FaintSearchSettings& settings, uint64_t diskReserveBytes);
     // Source thread, before a frame: the detector's mask, Ignore brighter than and
     // its margin, which count from this frame on.
     void leaveOut(const DetectionSettings& settings);
     // Source thread. Never waits for a camera's frame. shift is what the
     // stabilization measured on this frame, so that the search follows the Moon.
     void offer(const FramePtr& frame, const FrameShift& shift);
-    // Source thread: the next frame does not follow the last one.
+    // Source thread: the next frame does not follow the last one, so the worker
+    // decides about the last spots.
     void interrupted();
     // Source thread. The finds that ask for a clip, each once, and what became of one.
     [[nodiscard]] std::vector<FaintFind> takeClipRequests();
     void clipAnswered(int id, const FaintClipAnswer& answer);
-    // Any thread: a clip of any kind goes to the writer, and later, whether it
-    // was saved. number stands for a clip that has none of its own.
-    void clipClosed(const EventClip& clip, uint64_t number = 0);
-    void clipWritten(uint64_t clip, bool saved);
     // Any thread. No more frames; the worker decides about the last spots and writes the counts.
     void finish(const QString& reason);
-    // Waits until everything offered so far is searched and written. Never on the source thread.
-    void waitIdle();
+    // Waits until everything offered so far is searched and written. Only while
+    // no camera frame can wait for it, or with a limit. False when that has passed.
+    bool waitIdle(std::optional<std::chrono::milliseconds> limit = std::nullopt);
     [[nodiscard]] Status status() const;
+    // Whether frames are searched now: not after a problem, for example a colour camera.
+    [[nodiscard]] bool searching() const;
+    // Something the observer should change, although the search goes on.
+    void advise(const QString& advice);
 
     static constexpr size_t kWaiting = 4;
-    // More than this in one watch, and only the lines are written.
-    static constexpr int kMostPictures = 200;
-    // Feature-104: more than this in one watch, and only the small recordings are written.
-    static constexpr int kMostClips = 30;
+    // So many frames after a flash its request has certainly come, unless
+    // frames were skipped: the search decides after kDecisionFrames, some
+    // frames may wait, and one is being searched.
+    static constexpr size_t kLookBack = FaintFlashSearch::kDecisionFrames + kWaiting + 2;
 
 private:
     struct Begin
@@ -97,7 +94,6 @@ private:
         QString folder;
         FaintSearchSettings settings;
         uint64_t diskReserveBytes;
-        bool withoutVideos;
     };
     // A frame, and how far the Moon has moved in it since the watch began, in sensor pixels.
     struct Offered
@@ -108,29 +104,8 @@ private:
     struct Interrupted {};
     struct LeftOut { FaintSearchSettings settings; };
     struct Answered { int id; FaintClipAnswer answer; };
-    // A clip that ended, the watch it is of, and the moments of its first and last frame.
-    struct Closed
-    {
-        QString folder;
-        FaintClipAnswer clip;
-        uint64_t firstFrame, lastFrame;
-        std::chrono::system_clock::time_point firstTime, lastTime;
-        std::optional<bool> saved;
-    };
-    struct Written { uint64_t clip; bool saved; };
     struct Finish { QString reason; };
-    using Item = std::variant<Begin, Offered, Interrupted, LeftOut, Answered, Closed, Written, Finish>;
-    // A find whose square is not written yet.
-    struct Waiting
-    {
-        FaintFind find;
-        FaintFlash flash;
-        QString folder;
-        QString noClip; // Why it may not begin a clip.
-        bool room{true}; // On the disk, for the square.
-        bool inRecording{false}; // The square is not written: its frames are there, and no videos are wanted.
-        uint64_t clip{0}; // The clip that has it, when answered.
-    };
+    using Item = std::variant<Begin, Offered, Interrupted, LeftOut, Answered, Finish>;
 
     void run(std::stop_token stop);
     // Worker thread.
@@ -138,11 +113,7 @@ private:
     void search(const Offered& offered);
     void write(const std::vector<FaintFlash>& decided);
     void answer(const Answered& answered);
-    void closed(const Closed& clip);
-    void written(const Written& result);
-    void inClip(Waiting& waiting, const FaintClipAnswer& answer);
-    void withoutClip(const Waiting& waiting, const QString& reason);
-    void forgetWritten();
+    void withoutClip(int id, const QString& reason);
     void end(const QString& reason);
     void stopSearching(const QString& problem);
 
@@ -169,10 +140,8 @@ private:
     bool leftOutChanged_{false}; // The next frame searched is the first with it.
     QString folder_;
     uint64_t diskReserveBytes_{0};
-    bool withoutVideos_{false};
     int written_{0};
-    std::vector<Waiting> waiting_;
-    std::deque<Closed> closed_; // The last clips that ended.
+    std::vector<int> unanswered_; // The finds whose request has no answer yet.
 
     std::jthread thread_;
 };

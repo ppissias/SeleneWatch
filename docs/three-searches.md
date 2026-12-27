@@ -214,14 +214,13 @@ So all three together keep up with 30 frames a second with room to spare, and wi
 First conclusions from two nights and one simulation, not rules:
 
 1. **Use the faint search, with Stabilize detection on.** It finds the most, costs little and adds almost no false finds. Both are on from the start, the search since Feature-112 and the stabilization since Feature-116.
-2. **Keep standard detection.** It saves the clip and tells your group at once. The faint search decides a second later. It saves clips too, but tells nobody.
+2. **Keep standard detection.** It saves the clip and tells your group at once. The faint search decides a second or two later. Since [Feature-126](../features.md#feature-126--faint-finds-like-all-other-finds) it tells the group too.
 3. **Enhanced detection is for very sharp pictures,** with a point of light of 2 or 3 pixels. It costs so little that it can stay.
 
 A flash that several searches find is saved once.
 
 **Ideas for later,** none of them decided:
 
-- Let the faint search tell the group. It is now the more sensitive and the cleaner of the two.
 - Recognize a star beside the Moon: a spot outside the edge, or one that the sum of many frames shows all the time.
 - Use the measured width of a point of light during the watch, so that sensor hits are marked at once.
 - Leave out the tips of the bright crescent by themselves. They gave three quarters of all triggers in the clips of 13 December.

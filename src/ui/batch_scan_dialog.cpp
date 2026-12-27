@@ -338,7 +338,7 @@ QWidget* BatchScanDialog::detectionPage()
         "of each and lists its finds in the evidence report.");
     faintSearch_->setObjectName("batchFaintSearch");
     faintSearch_->setToolTip("Also search the whole picture for spots too faint for the detection above, and list them in the "
-        "evidence report with small pictures. A find at a new place gets a clip, as on the Output tab. Most are noise until a second telescope confirms one. Needs a mono "
+        "evidence report with small pictures. Each find gets a clip, as on the Output tab. Most are noise until a second telescope confirms one. Needs a mono "
         "recording and Save clips and evidence on the Output tab.");
     pointWidth_ = number(form, "Width of a point of light", 0, 50);
     pointWidth_->setObjectName("batchPointWidth");

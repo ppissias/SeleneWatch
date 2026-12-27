@@ -15,6 +15,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-101 — A Python client for group watches](#feature-101--a-python-client-for-group-watches) | Built: one Python file, with examples, for people who want to take part in Watch together with their own program. Open: a first user and a real watch. |
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Built with [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch): the prompt for a question. Proposal: commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
 | Future enhancements | [Feature-124 — A simulated sky for the polar alignment assistant](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant) | **Built**, and part of 2026.12-04: the whole polar alignment can be practised with drawn stars and a telescope simulator. Two small questions about the assistant are open. |
+| Future enhancements | [Feature-126 — Faint finds like all other finds](#feature-126--faint-finds-like-all-other-finds) | **Built**, and part of 2026.12-04: every find of the faint search gets a full clip, and a group hears of it. Open: a whole night at the telescope. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1062,14 +1063,14 @@ In Watch together, a station that is told about a flash finds it in its own fram
 - The search runs beside the live detection. Detection, its clips and the early notices of Watch together stay exactly as they are.
 - What it finds goes into the nightly report, in a list of its own: **Possible faint flashes**. No clip is triggered, no alarm is given and nothing is sent to a group.
 - It is off by default: **List possible faint flashes in the report (experimental)** in the Flashes watch. *Since Feature-112 it is on by default and called **Faint search (experimental)**. Since Feature-113 it always saves clips.*
-- Later, not now: when two stations of a group have a faint find at the same second and the same place on the Moon, show it as a candidate.
+- Later, not now: when two stations of a group have a faint find at the same second and the same place on the Moon, show it as a candidate. *Since [Feature-126](#feature-126--faint-finds-like-all-other-finds) the group hears of every find, and two such stations confirm the flash.*
 
 ### How it works
 
 - `FaintFlashSearch` (detection) works on pictures of half the size. It learns each place's brightness and noise, and looks for spots as wide as a point of light, on one frame and in the sum of three. A spot needs a score of 8. *Since Feature-114 a score of 7 is enough on calm ground.*
 - About a second later it decides. Too sharp (a particle), irregular (a track), moving in a line (a satellite) and lasting or flickering (a star, bright ground) are counted but not listed.
 - `FaintFlashWatch` (session) runs it on a thread of its own at low priority. A camera never waits for it: when four frames are waiting, the next is skipped and counted. A recording does wait, so all its frames are searched.
-- Each find gets a line in `faint/faint.txt`, a small SER of the raw frames around it, and a picture of seven frames. At most 200 finds of a watch get files.
+- Each find gets a line in `faint/faint.txt`, a small SER of the raw frames around it, and a picture of seven frames. At most 200 finds of a watch get files. *Since [Feature-126](#feature-126--faint-finds-like-all-other-finds) each find has a full clip instead of the small SER, and there is no limit.*
 - Mono cameras only.
 
 ### What was measured
@@ -1079,7 +1080,6 @@ On the 167 clips of two real watches (19 minutes), 2 possible finds were left, b
 ### Still open
 
 - A whole night at the telescope with the search on: false finds per hour, skipped frames, and whether the live detection's time stays the same.
-- The candidates in Watch together (see above).
 - The option to save a whole clip for each find is built: [Feature-104](implemented%20features.md#feature-104--a-clip-for-each-possible-faint-flash).
 
 ## Feature-101 — A Python client for group watches
@@ -1369,7 +1369,7 @@ Rows 1–18 summarize the original claims. See the comment below each problem fo
 
 - **Fix 1.** The panel no longer sends a change while it switches to a Sky watch.
 - **Fix 3.** A K from an earlier batch always brings its minimum patch. If the patch does not fit `--max-pixels`, the recording is reported as an error. `--tune-once` uses the first recording that can be measured, and a resumed batch goes on looking for one.
-- **Fix 6, one rule for all three checks (decision of the maintainer).** The clip of a faint find already used the same **Pre-event history** and **Quiet tail** as every other clip. Now the choice to leave out the videos of clips from a recording also holds for every faint find, with or without a clip. The report names the frame in the recording. With a camera, in a loop and for a test flash the small recording stays, because the frames are nowhere else. A small recording of an undated source no longer carries the year 1970; it is marked as undated and has the time of writing, like every other SER.
+- **Fix 6, one rule for all three checks (decision of the maintainer).** *Since [Feature-126](#feature-126--faint-finds-like-all-other-finds) there are no small recordings any more, and the length of a clip is counted from the flash.* The clip of a faint find already used the same **Pre-event history** and **Quiet tail** as every other clip. Now the choice to leave out the videos of clips from a recording also holds for every faint find, with or without a clip. The report names the frame in the recording. With a camera, in a loop and for a test flash the small recording stays, because the frames are nowhere else. A small recording of an undated source no longer carries the year 1970; it is marked as undated and has the time of writing, like every other SER.
 - **Fix 8.** Every find that shares a clip learns what became of it.
 - **Fix 9.** The mask, **Ignore brighter than** and its margin reach the faint search with the frame from which they count, and `faint.txt` says so (`left_out_changed`). The sum of three frames starts again there.
 - **Fix 9, ground beside a masked obstacle.** Not learning under the mask was not enough: the obstacle's edge also disturbed the expected brightness and flicker of the ground beside it. The maps now go on under the mask as the ground beside it does. Two-frame flashes were drawn 6, 12, 20 and 32 px beside the mask, where the Moon comes out:
@@ -1904,6 +1904,71 @@ The window shows whole arcminutes and the knobs turn by whole arcminutes, so 0�
 | When? | Now, on a branch of its own, so that 2026.12-04 can be published without it (27 December 2026) |
 | Is it part of a release, or only a tool for development? | Part of 2026.12-04: merged into `main` before the release, and all tests run again (27 December 2026, later the same day). It needs the testing tools. One constant, `kPolarSimulationEnabled`, can take it out |
 
+## Feature-126 — Faint finds like all other finds
+
+**Status: built (28 December 2026), part of 2026.12-04.** Asked for by the maintainer: the faint search was still treated differently from the other two checks. It saved at most 30 clips in a watch and none where an earlier find had been, it kept small recordings of its own, and a group did not hear of it.
+
+### How Feature-126 fits
+
+**1. What the observer gets.** A flash that only the faint search finds is worth as much as any other: it has a full clip, and the group is told, so that the other stations look for it while they still have the frames.
+
+**2. Where it joins the picture.** Nowhere new. A find takes the path of a live detection from the clip on: `EventCapture` → `EventWriter` → report, and `MainWindow` → `CollabDialog` → server. The code for the limit, for the places already seen and for the small recordings is gone.
+
+| | Before | Now |
+| --- | --- | --- |
+| Number of clips | At most 30 in a watch | No limit. The **Disk reserve** holds as for every clip |
+| A find where an earlier one was | Only a small recording | A clip. "Same place" is a remark in the list, counted on the Moon and not on the camera |
+| Length of the clip | Counted from the decision, 40 frames after the flash, so the time before the flash was shorter | **Pre-event history** and **Quiet tail**, counted from the flash |
+| Memory | The history only | 46 frames more, within the **RAM ceiling** |
+| End of Monitoring | A flash in the last 40 frames could be left without a clip | The search decides first, then the clip is saved |
+| Small recordings of 96 × 96 pixels | For finds without a clip | None. The picture of seven frames stays |
+| A clip that cannot be saved | A message, and Monitoring went on | As for every other clip |
+| Group | Never told | Told once for each flash |
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | The clip holds the camera's frames unchanged, as every clip. The report to the group has the measured time, place and score. `faint.txt` and `event.txt` also say on how many frames the flash was lit, and how long before the brightest frame it began. |
+| Test flashes | A find on a test flash gets a marked clip and is never sent. |
+| Time | The time that a group gets is that of the first lit frame, as for the live detection. In a played recording it is the PC's time, less the time that the search took. |
+| Three flash checks | One flash has one clip and one message. When the live detection caught it, the find leads to that clip and nothing is sent again. |
+| Place | "Same place" follows the drifting Moon. |
+| All clips | A find can begin a clip, join the open one, or be added in front of one that began later. |
+| Colour | Unchanged: the search needs a mono camera. |
+| Frame path | Unchanged: the source thread only takes frames from memory. The search has its own thread. |
+| Memory and disk | See the table. If the additional frames do not fit, a message says so when the watch starts, and the report and `session.txt` keep it. |
+| Ending | Monitoring and a group watch both wait for the search to see its last frames, 40 frames at most. A flash from before the end of a group watch is still sent. One from after it is not. |
+| More than one | Each find has its own moment, notice and report, also in one clip. |
+| Group watch | The messages are the same as before, so the server and older stations need no change. Their `peak_sigma` is the sender's own measure, which the protocol now says. |
+| Output | Report, MANUAL, FLASH_DETECTION, the group documents and two pictures are updated. |
+
+The rows on modes, window, settings and privacy bring nothing new.
+
+**4. What was left out to keep it simple.** The group is not told which search found a flash: it would need a new field in the protocol, and nobody would decide anything by it. The find keeps a number of its own in the window and in the report, beside the count of triggers.
+
+### Do the partners still have the frames?
+
+The search decides 40 frames after a flash, so its message leaves 1.3 to 1.6 s after it at 30 to 25 frames a second. In the group watch with three stations it was there within 3 s, which is checked. A station in the **Recover** role keeps the last **10 s** in memory, and has done so since Feature-95. The search for a partner's flash needs frames from 2.5 s before it, so about 5 s are enough.
+
+Only the memory can make this shorter. It is a quarter of the **RAM ceiling**, 512 MB at the start: calculated, that is 10 s of a 1280 × 960 camera with 8 bits at 30 frames a second, 7 s with 16 bits, and 2 s of a 1920 × 1080 camera with 16 bits at 60. When it is less than the check needs, the **Client** tab now says so.
+
+### What follows from it
+
+- **A flash can become "confirmed" that was "found when told" before.** Two small telescopes that both find it by their own faint search now both report it.
+- **Large cameras need a higher RAM ceiling.** With the 2 GiB of the start and 16 bits, about 33 frames of a 6-megapixel camera and 23 of a 9-megapixel one fit into the history (calculated). The search needs 46. Its finds then have no clip and are not sent, and the message at the start says it.
+- **A star beside the Moon that flickers for hours** can fill many clips, as it does with the live detection. A mask helps.
+
+### What was tested
+
+All on 28 December 2026, on the maintainer's PC:
+
+- **All 54 test suites pass.** New tests cover the memory for the last 46 frames, the full length of a clip, a find during and after another clip, several finds at one place, the end of Monitoring, the first lit frame, one message for each flash, test flashes that are not sent, the end of a group watch, and the two messages about too little memory.
+- **All five group watches pass,** 2,734 checks. In the one with three stations, two flashes are too faint for every live detection. One station alone found the first; the other two looked and answered "not seen". Two stations found the second and confirmed each other. The server had their messages 1.6 to 1.7 s after the flash.
+- **An error that this group watch found:** a find was timed by its brightest frame, so the group got a time up to some frames late and too small a number of frames. Now the first lit frame counts.
+
+**Not tested:** a whole night at the telescope. How many false finds a group would have to check is therefore not known. In 23 minutes of clips from two real nights the search found nothing with stabilization on, and two stars without it.
+
 ## Ideas not yet proposed
 
 Work that earlier features set aside. None is designed yet; each would become a numbered feature when the observer asks for it or the data shows the need.
@@ -1942,7 +2007,7 @@ What each implemented feature still needs outside the tests. Grouped by the kind
 | Moon, earthshine | Feature-5 | Auto-stretch shows earthshine detail on a 16-bit recording. |
 | Moon, earthshine | Feature-8, Feature-50 | Check guiding drift against `guiding.txt` and the mount's actual movement. If the lock score decays, check whether the template refresh preserves the measured drift. |
 | Moon, any phase | Feature-10 | An hour on the Moon with each camera: frame rate, drops, detector cost, candidates and write rate. |
-| Moon, dark side lit by the Earth | Feature-100, Feature-104, Feature-112, Feature-113, Feature-114, Feature-115 | A whole Flashes watch with **Faint search (experimental)** and **Stabilize detection against drift/shake** on: how many false finds in an hour, how many frames were skipped, how many clips were saved, and whether the camera lost frames (all are in the report). Also how much disk the clips took. |
+| Moon, dark side lit by the Earth | Feature-100, Feature-104, Feature-112, Feature-113, Feature-114, Feature-115, Feature-126 | A whole Flashes watch with **Faint search (experimental)** and **Stabilize detection against drift/shake** on: how many false finds in an hour, how many frames were skipped, how many clips were saved, and whether the camera lost frames (all are in the report). Also how much disk the clips took, now that their number has no limit, and in a group how many false finds the partners had to check. |
 | Moon, sunlit | Feature-99 | The report of a Moon time-lapse from another night and telescope, best with the whole disk in the picture and the Moon low at one end: does the measured change fit the calculated one, and does the scale fit the optics? |
 | Moon, sunlit | Feature-85 | A whole **Shadows / crossings** watch with **Enhanced shadow detection** and **Filter out lunar edge artifacts** on: how many false triggers in an hour, and whether a predicted ISS or satellite crossing is found. |
 | Moon, sunlit | Feature-96 | A Moon time-lapse with **Align tiles in each burst** on and, if the disk allows, **Also save raw SER bursts**: rebuild it with one shift per frame and compare. Then decide whether tiles are on by default for the Moon. Try exclusion zones and points placed by hand on a creeping shadow. |

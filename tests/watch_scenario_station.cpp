@@ -299,7 +299,7 @@ int runScenarioStation(int argc, char* argv[], const QString& folder)
     detection.enhancedFlashes = telescope.enhancedFlashes;
     detection.mask = DetectionMask::fromText(telescope.mask.toStdString());
     saveDetectionSettings(Watch::MoonFlashes, detection);
-    saveFaintSearch(true);
+    saveFaintSearch(telescope.faintSearch);
     auto capture = savedCaptureSettings(Watch::MoonFlashes);
     capture.postSeconds = telescope.postSeconds;
     capture.maxPostSeconds = std::max(10.0, telescope.postSeconds + 3);

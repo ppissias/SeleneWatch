@@ -13,8 +13,10 @@
 struct RingUsage
 {
     size_t frames{0}, bytes{0};
-    double seconds{0};
+    double seconds{0}; // Before the newest frame, and not more than was asked for.
     bool memoryClamped{false};
+    // Before the last frames that setLookBack() counts, the memory holds less than was asked for.
+    bool lookBackClamped{false};
 };
 
 // Thread-safe time and byte bounded history of published frames.
@@ -41,6 +43,8 @@ public:
     [[nodiscard]] size_t size() const;
 
     void configure(size_t maxBytes, double seconds);
+    // Keeps the duration before each of the last frames, not only before the newest.
+    void setLookBack(size_t frames);
     [[nodiscard]] RingUsage usage() const;
 
     // The stored frames, oldest first. Copies pointers under the lock, not pixels.
@@ -53,5 +57,6 @@ private:
     std::deque<FramePtr> frames_;
     size_t maxBytes_, bytes_{0};
     double seconds_;
-    bool clamped_{false};
+    size_t lookBack_{0};
+    bool clamped_{false}, lookBackClamped_{false};
 };

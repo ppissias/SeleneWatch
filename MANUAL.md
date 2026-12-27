@@ -814,9 +814,9 @@ Two more checks look at the same frames. Both are experimental. The faint search
 | --- | --- | --- |
 | Standard detection | Flashes with several bright pixels, also bright and long ones | A clip at once |
 | [Enhanced flash detection](#enhanced-flash-detection-experimental) | Small, sharp flashes with at least one bright pixel | A clip at once |
-| [Faint search](#possible-faint-flashes-experimental) | The faintest flashes, also those too faint for both. It does not use K | A clip about a second later, and a list in the nightly report |
+| [Faint search](#possible-faint-flashes-experimental) | The faintest flashes, also those too faint for both. It does not use K | A clip one or two seconds later, and a list in the nightly report |
 
-**One flash is recorded once,** also when all three find it.
+**One flash is recorded once,** also when all three find it, and [your group](#watch-lunar-flashes-together-experimental) hears of it once.
 
 [How SeleneWatch finds lunar impact flashes](FLASH_DETECTION.md) explains all three with pictures, what was measured, and what is not known yet.
 
@@ -952,7 +952,7 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 | **Stabilize detection against drift/shake** | Aligns each frame to sub-pixel precision inside the detector before checking for flashes (raw saved SER frames stay untouched). Uses your active Feature Lock box if set, otherwise follows the Moon in nearly the whole picture. Falls back cleanly to unstabilized detection if lock is lost. It serves all three checks: the faint search follows the Moon too. See [Following the Moon](#following-the-moon) | On |
 | **Enhanced flash detection (experimental)** | Also check small spots that fall short of the minimum patch size | Off |
 | **Minimum flash score** | Appears when enhanced detection is on. Lower values accept more spots and may add false triggers | 20 |
-| **Faint search (experimental)** | While Monitoring, also searches the whole picture for flashes too faint for the detection. It saves a clip of each find at a new place, at most 30 in one watch, and lists all finds in the nightly report. See [Possible faint flashes](#possible-faint-flashes-experimental) | On |
+| **Faint search (experimental)** | While Monitoring, also searches the whole picture for flashes too faint for the detection. It saves a clip of each find, tells your group, and lists all finds in the nightly report. See [Possible faint flashes](#possible-faint-flashes-experimental) | On |
 | **Ignore brighter than** | For all three checks: leaves out the sunlit side and its glare. **Off** watches every brightness | 30% |
 | **Margin around it** | For all three checks: also leaves out this many pixels all round that area, up to 30. **No margin** leaves out only the area itself. | 8 px |
 | **Determine Lunar Coordinates**, **Overlay**, **Solver** | Finds out which part of the Moon the camera sees, so that each flash gets its place. **Overlay** shows the names and the edge of the Moon to check it. **Solver** chooses the maps in the program or the website skysolver.app. See [Lunar coordinates](#lunar-coordinates) | Waiting for lock, Overlay on, Local only |
@@ -1015,9 +1015,9 @@ The mask, the brightness limit, the largest size, the shape limit and the one- o
 
 A faint flash may have no bright pixel at all: its light is spread over many pixels, and each of them stands out only a little. This search adds up the light of the whole spot, so it can find fainter flashes. It finds bright and long ones as well. It does not use **Sensitivity K**. [How it works and what was measured](FLASH_DETECTION.md#possible-faint-flashes)
 
-**It is on from the start.** Watch as usual: the live detection, its clips and Watch together stay exactly as they are. The search gives no alarm and sends nothing to your group. To switch it off, clear **Faint search (experimental)** in the **Flashes** panel before you start Monitoring.
+**It is on from the start,** beside the live detection, which goes on exactly as before. To switch it off, clear **Faint search (experimental)** in the **Flashes** panel before you start Monitoring.
 
-Each find at a new place gets [a clip](#a-clip-of-each-find). After the watch, look for **Possible faint flashes** in the nightly report.
+Each find gets [a clip](#a-clip-of-each-find), and [your group](#watch-lunar-flashes-together-experimental) hears of it like of every other flash. After the watch, look for **Possible faint flashes** in the nightly report.
 
 ![The list of possible faint flashes with three test flashes](docs/images/manual-flash-faint-list.png)
 
@@ -1025,7 +1025,7 @@ Each find at a new place gets [a clip](#a-clip-of-each-find). After the watch, l
 
 Each entry has its time, its place in the picture and its score. The **score** says how far the whole spot stands out from the noise.
 
-**One flash is recorded once.** A flash that the live detection caught is listed as well, and the entry leads to its clip under **Events**. When no clip has the flash, the entry has a small SER file with the raw frames around it. If you leave out the [videos of clips from recordings](#evidence-without-videos), there is no small file either, and the entry names the frame in the recording.
+**One flash is recorded once.** A flash that the live detection caught is listed as well, and the entry leads to its clip under **Events**.
 
 The search leaves out what cannot be a flash:
 
@@ -1054,13 +1054,18 @@ Each find gets a normal clip of the whole picture, with the place on the Moon, t
 
 - **In the report** it is an event with the badge **Faint search**, and a button of the same name shows only these. They are not counted as triggers. The list of possible faint flashes leads to the event, and the event back to the list.
 - **When the live detection caught the same flash**, there is no second clip. The list leads to the one that is there.
-- **When a spot comes back at the same place**, only the first one gets a clip.
-- **Your group** hears nothing of these clips. When a partner reports a flash that your faint search has found as well, your station answers as usual, and the flash still has one clip.
-- **Disk:** a clip has the size of any other. With a camera of 1280 × 960 pixels at 30 frames a second that is about 300 MB. One watch saves at most 30 of them, and none once the **Disk reserve** is reached.
+- **When a spot comes back at the same place on the Moon**, each find still has a clip. The list says how many came before it.
+- **Your group** gets your find as it gets [every other flash](#watch-lunar-flashes-together-experimental), about two seconds after it. When the live detection has already reported the flash, it is not sent again.
+- **Disk:** a clip has the size of any other. With a camera of 1280 × 960 pixels at 30 frames a second and 8 bits that is about 300 MB. There is no limit on their number, only the **Disk reserve**. As for every other clip, Monitoring ends when it is reached.
 
-A find without a clip still gets its entry, its picture and a small file with a square of 96 × 96 pixels around the spot. The report gives the reason when a find has no clip.
+**The search decides 40 frames after the flash.** At 25 frames a second that is 1.6 seconds, at 8 frames a second 5 seconds. When you stop Monitoring, the program first looks at the last frames.
 
-The search decides 40 frames after the flash, so the flash must still be in memory then. If the report says that it was not, set a longer **Pre-event history**. At 8 frames a second, 40 frames take 5 seconds.
+**It needs more memory.** SeleneWatch keeps about 46 frames more than your **Pre-event history**, within the **RAM ceiling** (**Settings → Capture & storage…**). If they do not fit, a message says so when the watch starts:
+
+- **The RAM ceiling is small for the faint search:** the clips begin less than the **Pre-event history** before the flash.
+- **The RAM ceiling is too small for the faint search:** the flash has left memory before the search decides. Its finds get no clips and your group does not hear of them. The list in the report still has them, with a picture.
+
+With the 2 GiB of the start this happens with large sensors in 16 bits, such as 6 megapixels and more. Give the program more memory, choose RAW8, or read only a part of the sensor.
 
 ### Watch lunar flashes together (experimental)
 
@@ -1084,8 +1089,8 @@ One observer is the **host**. SeleneWatch on the host's PC runs a small server, 
 
 **What happens when a flash appears:**
 
-1. **Station A detects a flash.** If its [lunar coordinates](#lunar-coordinates) are locked, it reports the time and the place on the Moon at once, usually within half a second. If not, it first sends an **early notice** with the time only. The place follows when the clip is saved and solved. If no place can be found, the notice is cancelled.
-2. **The other stations keep their frames.** A station in the **Recover** role saves its raw frames around that moment, about 3 s before and after, as a temporary copy.
+1. **Station A detects a flash.** If its [lunar coordinates](#lunar-coordinates) are locked, it reports the time and the place on the Moon at once, usually within half a second. If not, it first sends an **early notice** with the time only. The place follows when the clip is saved and solved. If no place can be found, the notice is cancelled. A flash that only the [faint search](#possible-faint-flashes-experimental) finds is sent in the same way, but about two seconds after it.
+2. **The other stations keep their frames.** A station in the **Recover** role saves its raw frames around that moment, about 3 s before and after, as a temporary copy. It keeps the last 10 seconds in memory, so a message that comes two seconds late is still in time. A fast camera with 16 bits can fill that memory sooner. The **Client** tab then says that the memory is too short, and a higher **RAM ceiling** helps.
 3. **They look for it.** Each station searches its own frames at the reported place. It also searches quiet frames in the same way, to know how strong a chance find would be. [How the search works](FLASH_DETECTION.md#the-check-for-a-partners-flash)
 4. **Everyone sees the result** on the map and in the list, within seconds.
 5. **What was found is kept.** A station that finds the flash saves its frames as a normal clip. If it finds nothing, the temporary copy is deleted.
@@ -1619,7 +1624,7 @@ Light from the Moon passes through moving air and the telescope, so a point of l
             clips/<UTC>/             one clip: see below
             recordings/<UTC>/        recordings made while monitoring
             timelapse/               the slow sky watch's time-lapse
-            faint/                   possible faint flashes: faint.txt with all values and what became of each clip asked for, and a small raw SER and a picture for each (when used)
+            faint/                   possible faint flashes: faint.txt with all values and the clip of each, and a picture for each (when used)
     collab/                          collaborative watching logs & offline reports (no videos copied)
         host/host-<UTC>/             Host runs (server.sqlite, server_audit.jsonl, host_session.jsonl, group_report.html, CSV/JSON)
         test-runs/host-<UTC>/        Test Lab demo fleet host runs (marked simulated; no videos)

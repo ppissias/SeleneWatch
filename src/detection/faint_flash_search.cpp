@@ -16,7 +16,7 @@ constexpr int kSamePlacePixels = 12;
 constexpr int kSameSpotPixels = 8;
 constexpr int kGapFrames = 4;
 constexpr int kLeastEarlier = 4; // Frames that give the background of a spot.
-constexpr float kStillLit = 6.0F; // The score from which a place counts as still lit after the brightest frame.
+constexpr float kStillLit = 6.0F; // The score from which a place counts as lit beside the brightest frame.
 constexpr int kBorder = 8; // Half-size pixels left out at the picture's edge.
 constexpr int kRoam = 6;   // Half-size pixels the scene may move before the maps are moved.
 // How far moving air shifts a detail from frame to frame, in half-size
@@ -200,6 +200,8 @@ bool FaintFlashSearch::maskedOnMap(int column, int row) const
 
 bool FaintFlashSearch::follow(double sceneX, double sceneY)
 {
+    sceneX_ = sceneX;
+    sceneY_ = sceneY;
     if (now_ == 0)
     {
         originX_ = 0.5 * sceneX;
@@ -552,6 +554,8 @@ void FaintFlashSearch::see(const FramePtr& frame, int column, int row, double sc
     flash.timestampKnown = frame->timestampKnown;
     flash.x = x;
     flash.y = y;
+    flash.groundX = static_cast<int>(std::lround(x - sceneX_));
+    flash.groundY = static_cast<int>(std::lround(y - sceneY_));
     flash.score = score;
     flash.framesSummed = summed;
     flash.heightAdu = shape.height;
@@ -561,6 +565,12 @@ void FaintFlashSearch::see(const FramePtr& frame, int column, int row, double sc
     flash.light.clear();
     for (const Map& map : matched_) flash.light.push_back(map[place] * scale_[place]);
     spot.peakLight = flash.light.size() - 1;
+    // The brightest frame need not be the first one.
+    int before = std::max(lit, summed - 1), inARow = 0;
+    while (static_cast<size_t>(inARow) < spot.peakLight && flash.light[spot.peakLight - 1 - static_cast<size_t>(inARow)] >= kStillLit) ++inARow;
+    before = std::min(std::max(before, inARow), static_cast<int>(recent_.size()) - 1);
+    spot.framesBefore = before;
+    flash.litBefore = frame->intervalTime() - recent_[recent_.size() - 1 - static_cast<size_t>(before)]->intervalTime();
     // Also for a spot that looked too sharp before: recent_ still has its frames.
     if (flash.crops.empty() && flash.verdict != FaintVerdict::TooSharp)
     {
@@ -680,6 +690,14 @@ FaintFlashSearch::Shape FaintFlashSearch::shapeAt(int x, int y, int summed, int 
     return shape;
 }
 
+int FaintFlashSearch::stillLit(const Open& open)
+{
+    const std::vector<float>& light = open.flash.light;
+    int lit = 0;
+    for (size_t i = open.peakLight + 1; i < light.size() && light[i] >= kStillLit; ++i) ++lit;
+    return lit;
+}
+
 // Three spots on different frames that one steady motion explains. It must have
 // carried the light away from its place: a flash that shakes with the picture
 // makes a short row too, and one that fades is still lit where it was.
@@ -689,8 +707,7 @@ bool FaintFlashSearch::moves(const Open& open) const
     const Seen spot{open.peak, flash.x, flash.y, flash.score};
     const double least = std::min(kClearTrace, kTraceShare * spot.score);
     const double away = 2 * std::max(settings_.pointWidthPixels, flash.widthPixels);
-    int lit = 0;
-    for (size_t i = open.peakLight + 1; i < flash.light.size() && flash.light[i] >= kStillLit; ++i) ++lit;
+    const int lit = stillLit(open);
     for (const Seen& other : seen_)
     {
         const double frames = static_cast<double>(other.frame) - static_cast<double>(spot.frame);
@@ -863,10 +880,11 @@ std::vector<FaintFlash> FaintFlashSearch::decide(bool all)
             break;
         case FaintVerdict::Possible:
             ++counts_.possible;
-            flash.samePlace = static_cast<int>(std::count_if(places_.begin(), places_.end(), [&](const Seen& p) {
-                return std::abs(p.x - flash.x) <= kSamePlacePixels && std::abs(p.y - flash.y) <= kSamePlacePixels;
+            flash.framesLit = spot.framesBefore + 1 + stillLit(spot);
+            flash.samePlace = static_cast<int>(std::count_if(places_.begin(), places_.end(), [&](const auto& earlier) {
+                return std::abs(earlier.first - flash.groundX) <= kSamePlacePixels && std::abs(earlier.second - flash.groundY) <= kSamePlacePixels;
             }));
-            places_.push_back({spot.peak, flash.x, flash.y});
+            places_.emplace_back(flash.groundX, flash.groundY);
             break;
         }
         decided.push_back(std::move(flash));

@@ -169,8 +169,9 @@ QString triggerFields(const ClipTrigger& trigger)
         // Feature-104: the values of the find's line in faint/faint.txt.
         const FaintFind& f = trigger.faint;
         text += QString(" kind=faint faint_id=%1 faint_score=%2 faint_frames_summed=%3 faint_height_adu=%4 faint_background_adu=%5"
-                " faint_width_px=%6").arg(f.id, 3, 10, QChar('0')).arg(f.score, 0, 'f', 1).arg(f.framesSummed)
-            .arg(f.heightAdu, 0, 'f', 1).arg(f.backgroundAdu, 0, 'f', 1).arg(f.widthPixels, 0, 'f', 1);
+                " faint_width_px=%6 faint_frames_lit=%7 faint_lit_before_ms=%8").arg(f.id, 3, 10, QChar('0')).arg(f.score, 0, 'f', 1).arg(f.framesSummed)
+            .arg(f.heightAdu, 0, 'f', 1).arg(f.backgroundAdu, 0, 'f', 1).arg(f.widthPixels, 0, 'f', 1).arg(f.framesLit)
+            .arg(std::chrono::duration_cast<std::chrono::milliseconds>(f.litBefore).count());
         text += QString(" peak=(%1,%2) box=(%3,%4,%5,%6)").arg(trigger.peakX).arg(trigger.peakY)
             .arg(trigger.boxX).arg(trigger.boxY).arg(trigger.boxWidth).arg(trigger.boxHeight);
         text += stabilizationFields(trigger) + sensorOffsetField(trigger);
@@ -1186,7 +1187,6 @@ ClipWriteResult EventWriter::process(Job& job)
     result.clipNumber = job.clip.number;
     result.collabEventId = QString::fromStdString(job.clip.collabEventId);
     result.memoryLimited = job.clip.endReason == "clip memory allowance";
-    result.faintOnly = fromFaintSearchOnly(job.clip);
 
     if (job.sessionStart)
     {

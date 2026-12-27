@@ -454,11 +454,13 @@ private:
     bool testPassed_ = false;
     void onCandidateStarted();
     void onFlashCandidatesDetected(const std::vector<DetectionSummary>& detected, FlashMoment moment);
+    void onFaintFlashFound(const ClipTrigger& found, FlashMoment moment, std::chrono::milliseconds ago);
     void onPatchesFollowed(const std::vector<uint32_t>& tracks, uint64_t frameIndex);
     void onFlashSolveFinished(const FlashSolveOutcome& outcome);
     // The time a flash has for the group: its own, or now for a replay and
     // for a frame without a known time.
-    [[nodiscard]] QString collabCaptureUtc(std::optional<std::chrono::system_clock::time_point> capture) const;
+    // ago: how long ago the flash was, for a recording that is played.
+    [[nodiscard]] QString collabCaptureUtc(std::optional<std::chrono::system_clock::time_point> capture, std::chrono::milliseconds ago = {}) const;
     // Tells the group watch what decides whether Recover can work.
     void updateCollabRecoveryReadiness();
     void onClipWritten(const ClipWriteResult& result);
@@ -886,6 +888,8 @@ private:
         double exposureMs{33.0};
     };
     PendingCollabFlashEpisode flashesEpisode_;
+    // Needs locked lunar coordinates.
+    void reportFlashAtOnce(const PendingCollabFlashEpisode& flash, int frameCount);
     QTimer* flashesEpisodeTimer_{nullptr};
     struct RemoteCounts
     {

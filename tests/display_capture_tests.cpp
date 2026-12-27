@@ -307,6 +307,23 @@ void DisplayCaptureTest::historyUsesSourceSecondsAndClampsByBytes()
         QCOMPARE(ring.usage().seconds, 2.0);
         QCOMPARE(ring.size(), static_cast<size_t>(2 * fps + 1));
     }
+    // Feature-126: the same history before each of the last frames, for the faint search.
+    FrameRingBuffer longer(1024 * 1024, 2);
+    longer.setLookBack(7);
+    for (int i = 0; i <= 60; ++i) longer.push(std::make_shared<const Frame>(flat(static_cast<uint64_t>(i), 10)));
+    QCOMPARE(longer.size(), size_t{28});
+    QCOMPARE(longer.usage().seconds, 2.0);
+    QVERIFY(!longer.usage().memoryClamped && !longer.usage().lookBackClamped);
+    longer.setLookBack(0);
+    longer.push(std::make_shared<const Frame>(flat(61, 10)));
+    QCOMPARE(longer.size(), size_t{21});
+    // Room for the history before the newest frame, but not before the earlier ones.
+    FrameRingBuffer tight(25 * 64 * 48, 2);
+    tight.setLookBack(7);
+    for (int i = 0; i <= 60; ++i) tight.push(std::make_shared<const Frame>(flat(static_cast<uint64_t>(i), 10)));
+    QCOMPARE(tight.size(), size_t{25});
+    QVERIFY(!tight.usage().memoryClamped && tight.usage().lookBackClamped);
+
     FrameRingBuffer small(3 * 64 * 48, 10);
     for (int i = 0; i < 20; ++i) small.push(std::make_shared<const Frame>(flat(static_cast<uint64_t>(i))));
     QCOMPARE(small.size(), size_t{3});

@@ -22,11 +22,18 @@ bool fromFaintSearchOnly(const EventClip& clip)
 
 namespace {
 
+// Whether light that began this much later than a find's brightest frame belongs
+// to its moment. The find may have been lit before that frame.
+bool sameMoment(std::chrono::nanoseconds later, const FaintFind& find)
+{
+    return later >= -find.litBefore - kFlashMomentGap && later <= kFlashMomentGap;
+}
+
 // The live detection caught this flash too: at the same moment, in or beside its box.
-bool caughtAsWell(const ClipTrigger& trigger, const FaintFind& find, std::chrono::nanoseconds when)
+bool caughtAsWell(const ClipTrigger& trigger, const FaintFind& find)
 {
     constexpr int beside = 12;
-    return trigger.kind == TriggerKind::Automatic && std::chrono::abs(trigger.intervalTime - when) <= kFlashMomentGap
+    return trigger.kind == TriggerKind::Automatic && sameMoment(trigger.triggerTime - find.timestamp, find)
         && find.x >= trigger.boxX - beside && find.x < trigger.boxX + trigger.boxWidth + beside
         && find.y >= trigger.boxY - beside && find.y < trigger.boxY + trigger.boxHeight + beside;
 }
@@ -130,6 +137,21 @@ void EventCapture::addClipPatches(uint64_t frameIndex)
     if (!patchHistory_.empty() && patchHistory_.back().frameIndex == frameIndex) clip_.patches.push_back(patchHistory_.back());
 }
 
+std::optional<size_t> EventCapture::endOfClip() const
+{
+    const auto quiet = [this](const FramePtr& frame) {
+        return std::chrono::duration<double>(frame->intervalTime() - lastFiringTime_).count() >= captureSettings_.postSeconds;
+    };
+    size_t kept = clip_.frames.size();
+    while (kept > 0 && quiet(clip_.frames[kept - 1])) --kept;
+    return kept < clip_.frames.size() ? std::optional(kept + 1) : std::nullopt;
+}
+
+void EventCapture::endQuietClip()
+{
+    if (collecting_ && endOfClip()) handOff("post-event interval complete");
+}
+
 void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest display, FrameShift shift)
 {
     ring_.push(frame);
@@ -143,6 +165,7 @@ void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest displa
     const bool firing = detector_.firing();
     if (!detector_.candidates().empty())
     {
+        endQuietClip();
         // Feature-92: on the Moon, a flash first seen on the frame that fills
         // the open clip starts the next clip, whose history holds this frame
         // and which goes on to the frames after it. Left in the full clip it
@@ -185,11 +208,16 @@ void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest displa
     }
     if (collecting_)
     {
-        rememberPeak(*frame);
+        // A flash without a new candidate does not bring back a clip that has ended.
+        if (firing && endOfClip().value_or(clip_.frames.size()) == clip_.frames.size()) lastFiringTime_ = frame->intervalTime();
+        const std::optional<size_t> end = endOfClip();
+        const size_t waited = end ? clip_.frames.size() - *end : 0;
+        if (!waited) rememberPeak(*frame);
         if (detector_.summary().newlyReleased) clip_.releases.push_back({frame->frameIndex, frame->timestamp, frame->timestampKnown});
-        if (firing) lastFiringTime_ = frame->intervalTime();
-        const double quiet = std::chrono::duration<double>(frame->intervalTime() - lastFiringTime_).count();
-        if (quiet >= captureSettings_.postSeconds) handOff("post-event interval complete");
+        if (end)
+        {
+            if (waited >= lookBack_ || clip_.payloadBytes >= maxClipBytes_) handOff("post-event interval complete");
+        }
         else if (const std::string full = fullReason(*frame, 0); !full.empty())
         {
             const bool manualTail = manualTailOpen(*frame);
@@ -230,6 +258,12 @@ size_t EventCapture::bufferSize() const { return ring_.size(); }
 RingUsage EventCapture::historyUsage() const { return ring_.usage(); }
 void EventCapture::setDetectionSettings(const DetectionSettings& settings) { detector_.setSettings(settings); }
 void EventCapture::setDetectorWarmupEnabled(bool enabled) { detector_.setWarmupEnabled(enabled); }
+void EventCapture::setLookBack(size_t frames)
+{
+    if (frames == lookBack_) return;
+    lookBack_ = frames;
+    ring_.setLookBack(frames);
+}
 const DetectionSummary& EventCapture::detectionSummary() const { return detector_.summary(); }
 const std::vector<DetectionSummary>& EventCapture::detectionCandidates() const { return detector_.candidates(); }
 DetectionView EventCapture::detectionView() const { return detector_.view(); }
@@ -240,6 +274,7 @@ bool EventCapture::saveNow(std::chrono::system_clock::time_point requestedAt)
     if (!monitoring_) return false;
     const auto frames=ring_.stored();
     if (frames.empty()) return false;
+    endQuietClip();
     const auto& frame=*frames.back();
     ClipTrigger trigger;
     trigger.kind=TriggerKind::Manual; trigger.requestedAt=requestedAt;
@@ -260,35 +295,85 @@ bool EventCapture::saveNow(std::chrono::system_clock::time_point requestedAt)
 FaintClipAnswer EventCapture::saveFaint(const FaintFind& find)
 {
     if (!monitoring_) return {};
+    const auto caught = [&find](const ClipTrigger& trigger) { return caughtAsWell(trigger, find); };
+    if (collecting_ && std::any_of(clip_.triggers.begin(), clip_.triggers.end(), caught))
+        return faintClipAnswer(FaintClipAnswer::Result::Held, clip_.triggers.front(), clip_.number);
+    for (const EndedClip& ended : endedClips_)
+        if (std::any_of(ended.triggers.begin(), ended.triggers.end(), caught))
+            return faintClipAnswer(FaintClipAnswer::Result::Held, ended.triggers.front(), ended.number);
+
     const auto itsFrame = [&find](const FramePtr& frame) {
         return frame->frameIndex == find.frameIndex && frame->timestamp == find.timestamp;
     };
-    const std::vector<FramePtr> history = collecting_ ? std::vector<FramePtr>{} : ring_.stored();
-    const std::vector<FramePtr>& frames = collecting_ ? clip_.frames : history;
-    const auto at = std::find_if(frames.begin(), frames.end(), itsFrame);
-    if (collecting_ && at != frames.end())
-        for (const ClipTrigger& trigger : clip_.triggers)
-            if (caughtAsWell(trigger, find, (*at)->intervalTime()))
-                return faintClipAnswer(FaintClipAnswer::Result::Held, clip_.triggers.front(), clip_.number);
-    if (!collecting_ || at == frames.end())
-        for (const EndedClip& ended : endedClips_)
-            if (find.frameIndex >= ended.firstFrame && find.frameIndex <= ended.lastFrame)
-                return faintClipAnswer(FaintClipAnswer::Result::Held, ended.trigger, ended.number);
-    if (at == frames.end()) return {};
-    if (!find.mayBegin)
-        return collecting_ ? faintClipAnswer(FaintClipAnswer::Result::Held, clip_.triggers.front(), clip_.number) : FaintClipAnswer{};
+    const auto inClip = std::find_if(clip_.frames.begin(), clip_.frames.end(), itsFrame);
+    if (collecting_ && inClip != clip_.frames.end())
+    {
+        // After the end of the clip a new one begins, as with a candidate.
+        if (static_cast<size_t>(inClip - clip_.frames.begin()) >= endOfClip().value_or(clip_.frames.size())) endQuietClip();
+        else
+        {
+            clip_.triggers.push_back(faintTrigger(find, **inClip));
+            lastFiringTime_ = std::max(lastFiringTime_, clip_.triggers.back().intervalTime);
+            return joined();
+        }
+    }
+    const std::vector<FramePtr> history = ring_.stored();
+    const auto inRing = std::find_if(history.begin(), history.end(), itsFrame);
+    if (inRing == history.end()) return {};
+    const ClipTrigger trigger = faintTrigger(find, **inRing);
+    if (collecting_)
+    {
+        // With a very short history the open clip began after the flash.
+        size_t bytes = 0;
+        std::vector<FramePtr> older;
+        for (const FramePtr& frame : history)
+            if (frame->frameIndex < clip_.frames.front()->frameIndex && inHistory(*frame, trigger))
+            {
+                older.push_back(frame);
+                bytes += frame->data.capacity();
+            }
+        if (clip_.payloadBytes + bytes >= maxClipBytes_) return {};
+        std::vector<FramePatches> patches;
+        for (const FramePatches& entry : patchHistory_)
+            if (entry.frameIndex >= older.front()->frameIndex && entry.frameIndex <= older.back()->frameIndex) patches.push_back(entry);
+        clip_.patches.insert(clip_.patches.begin(), patches.begin(), patches.end());
+        clip_.frames.insert(clip_.frames.begin(), older.begin(), older.end());
+        clip_.payloadBytes += bytes;
+        clip_.triggers.push_back(trigger);
+        countFrames();
+        return joined();
+    }
+    beginClip(trigger);
+    FaintClipAnswer own = faintClipAnswer(FaintClipAnswer::Result::Own, trigger, clip_.number);
+    own.trigger = trigger;
+    return own;
+}
 
-    const Frame& frame = **at;
+FaintClipAnswer EventCapture::joined() const
+{
+    FaintClipAnswer answer = faintClipAnswer(FaintClipAnswer::Result::Joined, clip_.triggers.front(), clip_.number);
+    answer.trigger = clip_.triggers.back();
+    return answer;
+}
+
+ClipTrigger EventCapture::faintTrigger(const FaintFind& find, const Frame& frame) const
+{
     ClipTrigger trigger;
     trigger.kind = TriggerKind::Faint;
     trigger.faint = find;
     trigger.settings = detector_.summary().settings;
-    trigger.onsetFrameIndex = trigger.triggerFrameIndex = frame.frameIndex;
+    trigger.onsetFrameIndex = trigger.triggerFrameIndex = trigger.momentFrame = frame.frameIndex;
     trigger.triggerTime = frame.timestamp;
     trigger.timestampKnown = frame.timestampKnown;
     trigger.intervalTime = frame.intervalTime();
     trigger.fallbackTiming = frame.fallbackTiming;
     trigger.testFlash = hasTestFlash(frame);
+    // A group is told about each moment once, whichever search saw it.
+    if (collecting_)
+        for (const ClipTrigger& other : clip_.triggers)
+            if (other.momentFrame && other.kind != TriggerKind::Manual && other.testFlash == trigger.testFlash
+                && sameMoment(other.intervalTime - trigger.intervalTime, find))
+                trigger.momentFrame = other.momentFrame;
     trigger.peakX = find.x;
     trigger.peakY = find.y;
     const int half = std::max(1, static_cast<int>(std::lround(find.widthPixels / 2)));
@@ -309,14 +394,21 @@ FaintClipAnswer EventCapture::saveFaint(const FaintFind& find)
         trigger.sensorDx = place->sensorDx;
         trigger.sensorDy = place->sensorDy;
     }
-    const FaintClipAnswer::Result result = collecting_ ? FaintClipAnswer::Result::Joined : FaintClipAnswer::Result::Own;
-    if (collecting_) clip_.triggers.push_back(trigger);
-    else
-    {
-        beginClip(trigger);
-        lastFiringTime_ = clip_.frames.back()->intervalTime();
-    }
-    return faintClipAnswer(result, clip_.triggers.front(), clip_.number);
+    return trigger;
+}
+
+bool EventCapture::inHistory(const Frame& frame, const ClipTrigger& trigger) const
+{
+    return std::chrono::duration<double>(trigger.intervalTime - frame.intervalTime()).count() <= captureSettings_.historySeconds;
+}
+
+// Counts the clip's frames before and after its first trigger.
+void EventCapture::countFrames()
+{
+    const uint64_t first = clip_.triggers.front().triggerFrameIndex;
+    clip_.framesAfter = static_cast<int>(std::count_if(clip_.frames.begin(), clip_.frames.end(),
+        [first](const FramePtr& frame) { return frame->frameIndex > first; }));
+    clip_.framesBefore = clip_.frames.empty() ? 0 : static_cast<int>(clip_.frames.size()) - 1 - clip_.framesAfter;
 }
 
 void EventCapture::beginClip(const ClipTrigger& trigger, bool withHistory)
@@ -327,8 +419,13 @@ void EventCapture::beginClip(const ClipTrigger& trigger, bool withHistory)
     openClip_ = clip_.number;
     clip_.captureSettings = captureSettings_;
     clip_.historyByteLimit = maxHistoryBytes_; clip_.collectionByteLimit = maxClipBytes_;
-    clip_.availableHistorySeconds = withHistory ? ring_.usage().seconds : 0;
-    if (withHistory) clip_.frames = ring_.stored();
+    // The ring can go back further than the history that the observer wants.
+    if (withHistory)
+        for (FramePtr& frame : ring_.stored())
+            if (inHistory(*frame, trigger)) clip_.frames.push_back(std::move(frame));
+    if (!clip_.frames.empty())
+        clip_.availableHistorySeconds = std::max(0.0,
+            std::chrono::duration<double>(trigger.intervalTime - clip_.frames.front()->intervalTime()).count());
     for (const auto& frame : clip_.frames) clip_.payloadBytes += frame->data.capacity();
     // Feature-75: the detector ran on every frame of the clip, so its
     // patches go with them.
@@ -338,9 +435,7 @@ void EventCapture::beginClip(const ClipTrigger& trigger, bool withHistory)
             if (entry.frameIndex >= clip_.frames.front()->frameIndex && entry.frameIndex <= clip_.frames.back()->frameIndex)
                 clip_.patches.push_back(entry);
     clip_.triggers.push_back(trigger);
-    clip_.framesAfter = static_cast<int>(std::count_if(clip_.frames.begin(), clip_.frames.end(),
-        [&trigger](const FramePtr& frame) { return frame->frameIndex > trigger.triggerFrameIndex; }));
-    clip_.framesBefore = clip_.frames.empty() ? 0 : static_cast<int>(clip_.frames.size()) - 1 - clip_.framesAfter;
+    countFrames();
     lastFiringTime_ = trigger.intervalTime;
 }
 
@@ -411,10 +506,22 @@ ClipTrigger EventCapture::manualContinuation(const Frame& frame) const
 void EventCapture::handOff(std::string reason)
 {
     if (!collecting_) return;
+    if (const std::optional<size_t> end = endOfClip())
+    {
+        reason = "post-event interval complete";
+        while (clip_.frames.size() > *end)
+        {
+            clip_.payloadBytes -= clip_.frames.back()->data.capacity();
+            clip_.frames.pop_back();
+        }
+        const uint64_t last = clip_.frames.back()->frameIndex;
+        std::erase_if(clip_.patches, [last](const FramePatches& entry) { return entry.frameIndex > last; });
+        std::erase_if(clip_.releases, [last](const ReleaseRecord& release) { return release.frameIndex > last; });
+        countFrames();
+    }
     collecting_ = false; lastFiringTime_ = {}; momentFrame_.reset();
     clip_.endReason = std::move(reason);
-    if (!clip_.frames.empty())
-        endedClips_.push_back({clip_.frames.front()->frameIndex, clip_.frames.back()->frameIndex, clip_.triggers.front(), clip_.number});
+    if (!clip_.frames.empty()) endedClips_.push_back({clip_.frames.back()->frameIndex, clip_.triggers, clip_.number});
     EventClip finished = std::move(clip_); clip_ = {};
     if (onClip_) onClip_(std::move(finished));
     openClip_ = 0;

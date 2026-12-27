@@ -453,10 +453,19 @@ void CollabDialog::sendOwnReport(const CollabReport& report, const QString& mode
     observerClient_->postReport(report);
 }
 
+bool CollabDialog::acceptsFlash(qint64 captureMs, FlashMoment moment)
+{
+    if (acceptsNewDetections()) return true;
+    if (clientWatch_.phase != WatchPhase::Finishing || captureMs > clientWatch_.endedMs) return false;
+    lastWatchClip_ = std::max(lastWatchClip_, moment.clip);
+    return true;
+}
+
 void CollabDialog::notifyLocalFlashCandidate(const QString& captureUtcIso, double exposureMs, FlashMoment moment)
 {
-    if (!sharesOwnFlashes() || !acceptsNewDetections() || !observerClient_->isLive() || ownNotices_.contains(moment)) return;
-    const OwnNotice notice{newObservationId(QStringLiteral("sw")), captureUtcIso, utcMs(captureUtcIso).value_or(nowMs())};
+    const qint64 captureMs = utcMs(captureUtcIso).value_or(nowMs());
+    if (!sharesOwnFlashes() || !acceptsFlash(captureMs, moment) || !observerClient_->isLive() || ownNotices_.contains(moment)) return;
+    const OwnNotice notice{newObservationId(QStringLiteral("sw")), captureUtcIso, captureMs};
     ownNotices_.emplace(moment, notice);
     activity_.ownFlashAnnounced(notice.observationId, notice.captureMs, moment.clip);
     observerClient_->postNotice(notice.observationId, captureUtcIso, std::max(1.0, exposureMs), 50.0, 120);
@@ -476,7 +485,7 @@ void CollabDialog::notifyImmediateFlashReport(const QString& captureUtcIso, doub
     double durationMs, int frameCount, double latDeg, double lonDeg,
     double positionErrorKm, double peakSigma, FlashMoment moment)
 {
-    if (!sharesOwnFlashes() || !acceptsNewDetections()) return;
+    if (!sharesOwnFlashes() || !acceptsFlash(utcMs(captureUtcIso).value_or(nowMs()), moment)) return;
     reportedMoments_.insert(moment);
     sendOwnReport(ownReport(newObservationId(QStringLiteral("sw-imm")), captureUtcIso, exposureMs, durationMs, frameCount,
         latDeg, lonDeg, positionErrorKm, peakSigma), QStringLiteral("immediate_locked"), moment.clip);

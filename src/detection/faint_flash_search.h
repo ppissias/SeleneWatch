@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
+#include <utility>
 #include <vector>
 
 // Feature-100: what the faint search made of a spot of light.
@@ -36,7 +37,12 @@ struct FaintFlash
     // the brightest one, each in multiples of its noise.
     double widthPixels{0};
     std::vector<float> light;
-    // Earlier possible flashes of this run at the same place.
+    // About how many frames it was lit, and how long before the brightest one it began.
+    int framesLit{1};
+    std::chrono::nanoseconds litBefore{};
+    // The place less the movement of the scene: the same number for the same
+    // place on the Moon. samePlace counts the earlier possible flashes there.
+    int groundX{0}, groundY{0};
     int samePlace{0};
     // The square around the place, unchanged samples, from before the flash until after it.
     std::vector<Frame> crops;
@@ -131,6 +137,7 @@ private:
         uint64_t peak;
         int column{0}, row{0}; // On the maps.
         size_t peakLight{0};  // The brightest frame's place in flash.light.
+        int framesBefore{0};  // Lit frames before the brightest one.
         int reach{0};         // Light this near belongs to the same flash.
     };
     // How the light around a place is spread on the last frames.
@@ -175,6 +182,8 @@ private:
     // summed frames, lit for some frames before them.
     [[nodiscard]] Shape shapeAt(int x, int y, int summed, int lit) const;
     [[nodiscard]] bool moves(const Open& spot) const;
+    // The frames after the brightest one that still show its light.
+    [[nodiscard]] static int stillLit(const Open& spot);
     void addCrop(FaintFlash& flash, const Frame& frame) const;
     // The raw frames still show most of the light about a second later, or the
     // place flickers more than its surroundings before and after the flash.
@@ -189,6 +198,7 @@ private:
     uint64_t now_{0};          // Frames since the last restart.
     int disturbedInARow_{0};
     std::optional<std::chrono::nanoseconds> previousTime_;
+    double sceneX_{0}, sceneY_{0};   // Where the scene is on this frame, in sensor pixels.
     double originX_{0}, originY_{0}; // Where the scene was when the maps lay evenly on the frame, in half-size pixels.
     int atX_{0}, atY_{0};            // The maps' first place on this frame, in half-size pixels,
     double restX_{0}, restY_{0};     // and what whole pixels leave over.
@@ -204,7 +214,7 @@ private:
     std::deque<FramePtr> recent_; // The last frames, shared, never copied.
     std::deque<Seen> seen_;       // Spots of the last seconds that are no particles.
     std::vector<Open> open_;
-    std::vector<Seen> places_;    // Of every possible flash so far.
+    std::vector<std::pair<int, int>> places_; // On the ground, of every possible flash so far.
     std::optional<uint64_t> lastMoving_;
 };
 

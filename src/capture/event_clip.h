@@ -27,25 +27,8 @@ struct FaintFind
     double score{0};
     int framesSummed{1};
     double heightAdu{0}, backgroundAdu{0}, widthPixels{0};
-    // Feature-112: false when the find may not begin a clip. It still asks
-    // whether one has its moment, so that a flash is recorded once.
-    bool mayBegin{true};
-};
-
-// Feature-104: what became of that request.
-struct FaintClipAnswer
-{
-    // Own: a clip was begun for it. Joined: it was added to the clip open then.
-    // Held: another clip has the moment, because the live detection caught the
-    // same flash, or the clip had just ended. Gone: no clip has it, and its
-    // frame is no longer in memory or it may not begin one.
-    enum class Result { Own, Joined, Held, Gone };
-    Result result{Result::Gone};
-    // The first trigger of the clip that holds it, which names that clip.
-    uint64_t clipFrame{0};
-    std::chrono::system_clock::time_point clipTime{};
-    bool clipTimeKnown{true};
-    uint64_t clip{0}; // EventClip::number of that clip.
+    int framesLit{1};
+    std::chrono::nanoseconds litBefore{}; // From its first lit frame to the brightest one, which is the trigger's.
 };
 
 // One candidate inside a clip.
@@ -102,9 +85,25 @@ struct ClipTrigger
     bool motionSkipped{};
     bool testFlash{false}; // hasTestFlash() of the trigger frame.
     uint32_t track{0}; // Links a continuation to its patches even without the preceding frame.
-    uint64_t momentFrame{0}; // FlashMoment::frame, for a real flash.
+    uint64_t momentFrame{0}; // FlashMoment::frame, for a real flash and for a find of the faint search.
     int sensorDx{0}, sensorDy{0};
     FaintFind faint; // Of a trigger of kind Faint. Its peak and box are the spot's place and width.
+};
+
+// Feature-104: what became of a find's request for a clip.
+struct FaintClipAnswer
+{
+    // Own: a clip was begun for it. Joined: it was added to the clip open then.
+    // Held: another clip has the flash, because the live detection or a check
+    // for the group caught it too. Gone: its frame is no longer in memory.
+    enum class Result { Own, Joined, Held, Gone };
+    Result result{Result::Gone};
+    // The first trigger of the clip that holds it, which names that clip.
+    uint64_t clipFrame{0};
+    std::chrono::system_clock::time_point clipTime{};
+    bool clipTimeKnown{true};
+    uint64_t clip{0}; // EventClip::number of that clip.
+    std::optional<ClipTrigger> trigger; // Of an own or joined clip: the find as the clip has it.
 };
 
 // A patch or large change in the clip that reached the release limit and
@@ -199,7 +198,7 @@ struct EventClip
 };
 
 // Feature-104: only the faint search asked for this clip, neither the live
-// detection nor the observer. Such a clip says nothing to a group.
+// detection nor the observer.
 [[nodiscard]] bool fromFaintSearchOnly(const EventClip& clip);
 // The answer that names a clip by its first trigger.
 [[nodiscard]] FaintClipAnswer faintClipAnswer(FaintClipAnswer::Result result, const ClipTrigger& first, uint64_t clip);

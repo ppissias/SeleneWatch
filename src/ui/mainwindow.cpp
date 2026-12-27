@@ -229,6 +229,10 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     notifications.patchesFollowed = [this](const std::vector<uint32_t>& tracks, uint64_t frameIndex) {
         onPatchesFollowed(tracks, frameIndex);
     };
+    notifications.faintFlashFound = [this](const ClipTrigger& found, FlashMoment moment, std::chrono::milliseconds ago) {
+        onFaintFlashFound(found, moment, ago);
+    };
+    notifications.watchWarning = [this](const QString& text) { showMessage(text); };
     notifications.flashSolveFinished = [this](const FlashSolveOutcome& outcome) {
         onFlashSolveFinished(outcome);
     };
@@ -1341,7 +1345,8 @@ QString MainWindow::faintSearchReadout() const
     QString text = QString("Faint search: %1 possible").arg(status.possible);
     if (status.clips) text += QString(", %1 with a clip").arg(status.clips);
     if (status.skipped) text += QString(", %1 frames skipped").arg(status.skipped);
-    if (!status.problem.isEmpty()) text += ". " + status.problem;
+    for (const QString& note : {status.problem, status.advice})
+        if (!note.isEmpty()) text += ". " + note;
     return text;
 }
 
@@ -3289,6 +3294,10 @@ void MainWindow::showCollabDialog()
         };
         bridge.clipsBegun = [this] { return session_->clipsBegun(); };
         bridge.pendingClip = [this](uint64_t lastClip) { return session_->pendingClip(lastClip); };
+        bridge.faintSearchDelay = [this] {
+            const double frames = static_cast<double>(session_->faintSearchLookBack());
+            return std::chrono::milliseconds(static_cast<qint64>(1000 * frames / std::max(1.0, measuredFps_)));
+        };
         collabDialog_->setRecoveryBridge(std::move(bridge));
         updateCollabRecoveryReadiness();
         connect(collabDialog_, &CollabDialog::statusBadgeChanged, this, [this](const QString& text, bool active) {
@@ -5674,10 +5683,10 @@ void MainWindow::onCandidateStarted()
     showMessage(QString("Candidate %1 detected").arg(candidates_));
 }
 
-QString MainWindow::collabCaptureUtc(std::optional<std::chrono::system_clock::time_point> capture) const
+QString MainWindow::collabCaptureUtc(std::optional<std::chrono::system_clock::time_point> capture, std::chrono::milliseconds ago) const
 {
     const bool playback = !activeCamera() || (latestFrame_ && (latestFrame_->replayed || !latestFrame_->timestampKnown));
-    const QDateTime utc = playback || !capture ? QDateTime::currentDateTimeUtc() : utcDateTime(*capture);
+    const QDateTime utc = playback || !capture ? QDateTime::currentDateTimeUtc().addMSecs(-ago.count()) : utcDateTime(*capture);
     return utc.toUTC().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
 }
 
@@ -5734,6 +5743,33 @@ void MainWindow::onFlashCandidatesDetected(const std::vector<DetectionSummary>& 
     waitForEndOfCollabEpisode();
 }
 
+// The faint search decides a good second after the flash. The group hears of a
+// find like of any other flash, and of each moment once.
+void MainWindow::onFaintFlashFound(const ClipTrigger& found, FlashMoment moment, std::chrono::milliseconds ago)
+{
+    if (found.testFlash || watch_ != Watch::MoonFlashes || !collabDialog_) return;
+    if ((flashesEpisode_.active && flashesEpisode_.moment == moment) || collabDialog_->reportedAtOnce(moment)) return;
+    PendingCollabFlashEpisode flash;
+    flash.moment = moment;
+    // The find is on the brightest frame. The group gets the first lit one.
+    flash.onsetUtc = found.triggerTime - std::chrono::duration_cast<std::chrono::system_clock::duration>(found.faint.litBefore);
+    flash.onsetUtcKnown = found.timestampKnown;
+    flash.captureUtc = collabCaptureUtc(found.timestampKnown ? std::optional(flash.onsetUtc) : std::nullopt,
+        ago + std::chrono::duration_cast<std::chrono::milliseconds>(found.faint.litBefore));
+    if (const double exposure = session_->streamInfo().liveExposureSeconds; exposure > 0) flash.exposureMs = 1000 * exposure;
+    if (!flashesLockedSolve_)
+    {
+        collabDialog_->notifyLocalFlashCandidate(flash.captureUtc, flash.exposureMs, moment);
+        return;
+    }
+    flash.peakX = found.peakX;
+    flash.peakY = found.peakY;
+    flash.peakSigma = found.faint.score;
+    flash.cumDx = (found.sensorDx - std::lround(found.stabilizationDx)) + found.stabilizationDx;
+    flash.cumDy = (found.sensorDy - std::lround(found.stabilizationDy)) + found.stabilizationDy;
+    reportFlashAtOnce(flash, found.faint.framesLit);
+}
+
 // A flash is a candidate only on its first frame. The frames after it count
 // for how long it lasted.
 void MainWindow::onPatchesFollowed(const std::vector<uint32_t>& tracks, uint64_t frameIndex)
@@ -5764,6 +5800,11 @@ void MainWindow::flushImmediateCollabEpisode()
     const PendingCollabFlashEpisode ep = flashesEpisode_;
     flashesEpisode_ = {};
     if (!flashesLockedSolve_ || !collabDialog_ || !collabDialog_->acceptsNewDetections()) return;
+    reportFlashAtOnce(ep, static_cast<int>(ep.frames.size()));
+}
+
+void MainWindow::reportFlashAtOnce(const PendingCollabFlashEpisode& ep, int frameCount)
+{
     if (session_->stabilizerGeneration() != flashesSolveStabGen_)
     {
         invalidateFlashesLunarSolve(QStringLiteral("stabilization reset"), true);
@@ -5784,7 +5825,6 @@ void MainWindow::flushImmediateCollabEpisode()
     const auto coord = projView.unproject(ep.peakX, ep.peakY, deltaDx, deltaDy);
     if (!coord) return;
 
-    const int frameCount = static_cast<int>(ep.frames.size());
     const double durationMs = frameCount * ep.exposureMs;
     const double errorKm = lunarPositionErrorKm(projView);
     collabDialog_->notifyImmediateFlashReport(ep.captureUtc, ep.exposureMs, durationMs, frameCount,
@@ -6098,21 +6138,10 @@ void MainWindow::onClipWritten(const ClipWriteResult& result)
 {
     // The group watch counts clips by number: a clip of the monitoring run
     // before this one can still belong to it.
-    // A clip that only the faint search asked for stays out of it.
-    if (collabDialog_ && !result.faintOnly)
+    if (collabDialog_)
         collabDialog_->notifyLocalClipFinished(result.folder, collabCaptureUtc(result.captureUtc),
             result.clipNumber, result.collabEventId);
     if (result.runId && result.runId != session_->runId()) return;
-    if (result.faintOnly && result.folder.isEmpty())
-    {
-        // Feature-104: the find keeps its small recording and the report says
-        // why it has no clip. No evidence of the live detection is lost, so
-        // Monitoring goes on.
-        if (result.recordFailed) recordFailed_ = true;
-        showMessage("No clip for a possible faint flash: " + result.notSaved);
-        updateStatusLabel();
-        return;
-    }
     if (result.memoryLimited) { ++clipsLimited_; updateCandidateReadout(); }
     // Feature-47: what the status page counts. A clip folder is named by its
     // first trigger's UTC time.

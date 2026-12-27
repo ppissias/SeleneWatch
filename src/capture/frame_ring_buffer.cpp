@@ -14,6 +14,13 @@ void FrameRingBuffer::configure(size_t maxBytes, double seconds)
     seconds_ = seconds;
 }
 
+void FrameRingBuffer::setLookBack(size_t frames)
+{
+    std::lock_guard lock(mutex_);
+    lookBack_ = frames;
+    lookBackClamped_ = false;
+}
+
 void FrameRingBuffer::push(FramePtr frame)
 {
     // Drop the evicted references after releasing the ring lock.
@@ -23,10 +30,17 @@ void FrameRingBuffer::push(FramePtr frame)
     frames_.push_back(std::move(frame));
     while (frames_.size() > 1)
     {
-        const bool old = std::chrono::duration<double>(frames_.back()->intervalTime() - frames_.front()->intervalTime()).count() > seconds_;
+        const auto oldFor = [this](const FramePtr& later) {
+            return std::chrono::duration<double>(later->intervalTime() - frames_.front()->intervalTime()).count() > seconds_;
+        };
+        const bool old = frames_.size() > lookBack_ + 1 && oldFor(frames_[frames_.size() - 1 - lookBack_]);
         const bool full = bytes_ > maxBytes_;
         if (!old && !full) break;
-        if (full && !old) clamped_ = true;
+        if (full && !old)
+        {
+            lookBackClamped_ = lookBack_ > 0;
+            clamped_ = clamped_ || !oldFor(frames_.back());
+        }
         bytes_ -= frames_.front()->data.capacity();
         leaving.push_back(std::move(frames_.front()));
         frames_.pop_front();
@@ -39,7 +53,7 @@ void FrameRingBuffer::clear()
     std::deque<FramePtr> leaving;
     std::lock_guard lock(mutex_);
     leaving.swap(frames_);
-    bytes_ = 0; clamped_ = false;
+    bytes_ = 0; clamped_ = lookBackClamped_ = false;
 }
 
 size_t FrameRingBuffer::size() const
@@ -51,8 +65,9 @@ size_t FrameRingBuffer::size() const
 RingUsage FrameRingBuffer::usage() const
 {
     std::lock_guard lock(mutex_);
-    return {frames_.size(), bytes_, frames_.empty() ? 0 : std::max(0.0,
-        std::chrono::duration<double>(frames_.back()->intervalTime() - frames_.front()->intervalTime()).count()), clamped_};
+    return {frames_.size(), bytes_, frames_.empty() ? 0 : std::clamp(
+        std::chrono::duration<double>(frames_.back()->intervalTime() - frames_.front()->intervalTime()).count(), 0.0, seconds_),
+        clamped_, lookBackClamped_};
 }
 
 std::vector<FramePtr> FrameRingBuffer::stored() const

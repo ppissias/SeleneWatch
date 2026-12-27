@@ -17,7 +17,7 @@
 // know how busy the writer is: every finished clip is handed to onClip, and
 // whoever receives it decides whether it can be saved.
 //
-// A clip starts at a candidate with the frames then in the ring. It ends
+// A clip starts at a candidate with the frames before it in the ring. It ends
 // after the configured quiet interval, maximum interval after its first
 // trigger, or collection byte allowance. A candidate that fires while a clip is
 // open joins that clip. If the detector is still firing when a clip reaches
@@ -25,9 +25,11 @@
 // history and overlaps the one just ended; in Sky mode it starts with the
 // next frame (Feature-11).
 //
-// The faint search decides about a flash a good second after it. Its clip
-// (Feature-104) starts with the ring's history like the others, and its
-// trigger lies on the flash's frame, some frames back.
+// The faint search decides about a flash a good second after it (Feature-104).
+// Its finds begin and lengthen clips like candidates do, counted from the
+// flash's own frame (Feature-126). For that the ring goes back further by the
+// frames the search needs, and a clip that has ended waits as long before it is
+// handed over: a flash found in its last frames lets it go on.
 //
 // The Session calls onFrame, reset, and finishPartial: on the source thread
 // while the source runs, and on the window thread only while the source
@@ -61,6 +63,9 @@ public:
     void onFrame(const FramePtr& frame, DetectionDisplayRequest display = {}, FrameShift shift = {});
     void setDetectionSettings(const DetectionSettings& settings);
     void setDetectorWarmupEnabled(bool enabled);
+    // Source thread. How many frames after a flash the faint search may still
+    // ask for it. 0 when it does not run.
+    void setLookBack(size_t frames);
     [[nodiscard]] const DetectionSummary& detectionSummary() const;
     [[nodiscard]] const std::vector<DetectionSummary>& detectionCandidates() const;
     // The passing patches of the last frame.
@@ -69,9 +74,8 @@ public:
     // and extends collection by the configured tail; no pixels are copied.
     bool saveNow(std::chrono::system_clock::time_point requestedAt);
     // Feature-104, source thread. A clip with the flash that the faint search
-    // found: the one that has it already, or a new one if the find may begin
-    // one, which goes on for the configured tail from now. No pixels are
-    // copied and no candidate is announced.
+    // found: the one that has it already, the open one, or a new one. No pixels
+    // are copied and no candidate is announced.
     [[nodiscard]] FaintClipAnswer saveFaint(const FaintFind& find);
     [[nodiscard]] DetectionView detectionView() const;
     // Feature-26: the live detector, copied by auto-tune's K rows so they all
@@ -95,6 +99,14 @@ public:
 private:
     // Without history the clip starts empty and takes the next frames.
     void beginClip(const ClipTrigger& trigger, bool withHistory = true);
+    // How many frames the open clip keeps, once it has been quiet for long
+    // enough. The frames after them only wait for the faint search.
+    [[nodiscard]] std::optional<size_t> endOfClip() const;
+    // Hands the open clip over if it has ended: what comes now belongs to the next one.
+    void endQuietClip();
+    // Not older than the history that a clip with this first trigger wants.
+    [[nodiscard]] bool inHistory(const Frame& frame, const ClipTrigger& trigger) const;
+    void countFrames();
     void handOff(std::string reason);
     void rememberPeak(const Frame& frame);
     void followMoment(const Frame& frame);
@@ -105,8 +117,12 @@ private:
     [[nodiscard]] bool manualTailOpen(const Frame& frame) const;
     // That save, carried into the next clip at this frame.
     [[nodiscard]] ClipTrigger manualContinuation(const Frame& frame) const;
+    [[nodiscard]] ClipTrigger faintTrigger(const FaintFind& find, const Frame& frame) const;
+    // The answer for a find that is the open clip's last trigger now.
+    [[nodiscard]] FaintClipAnswer joined() const;
 
     FrameRingBuffer ring_;
+    size_t lookBack_{0};
     MemoryBudget budget_;
     CaptureSettings captureSettings_;
     size_t maxClipBytes_;
@@ -136,12 +152,11 @@ private:
         int sensorDx, sensorDy;
     };
     std::deque<FramePlace> placeHistory_;
-    // Feature-104: the clips handed over whose last frame is still in the
-    // ring, each with its first trigger.
+    // Feature-104: the clips handed over whose last frame is still in the ring.
     struct EndedClip
     {
-        uint64_t firstFrame, lastFrame;
-        ClipTrigger trigger;
+        uint64_t lastFrame;
+        std::vector<ClipTrigger> triggers;
         uint64_t number;
     };
     std::deque<EndedClip> endedClips_;

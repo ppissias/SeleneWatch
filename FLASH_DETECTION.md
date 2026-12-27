@@ -40,21 +40,21 @@ A detector must find the first kind of light and leave out the others. No detect
 
 ![Three checks look at every frame: standard detection, enhanced flash detection and possible faint flashes](docs/images/flash-three-checks.png)
 
-*The first two save a clip at once. The third saves one about a second later, and writes a list for you to read after the watch. A flash that several checks find is saved once.*
+*The first two save a clip and tell your group at once. The third does the same one or two seconds later, and writes a list for you to read after the watch. A flash that several checks find is saved once.*
 
 | | [Standard detection](#standard-detection) | [Enhanced flash detection](#enhanced-flash-detection) | [Possible faint flashes](#possible-faint-flashes) |
 | --- | --- | --- | --- |
 | **It finds** | Flashes with several bright pixels, also bright and long ones | Small, sharp flashes with at least one bright pixel | The faintest flashes, also without any bright pixel |
 | **It asks** | Do enough neighbouring pixels stand out? | Does the light around a bright pixel look like a small round spot? | Does the light of a whole spot, added up, stand out? |
-| **Result** | A candidate with a clip, at once | A candidate with a clip, at once | A clip about a second later, and an entry in the nightly report |
-| **Watch together** | Reported to your group | Reported to your group | Never sent |
+| **Result** | A candidate with a clip, at once | A candidate with a clip, at once | A clip one or two seconds later, and an entry in the nightly report |
+| **Watch together** | Reported to your group at once | Reported to your group at once | Reported to your group, one or two seconds later |
 | **Uses Sensitivity K** | Yes | Yes | No. It has a limit of its own |
 | **At the start** | Always on | Off (experimental) | On (experimental) |
 | **Cameras** | All | Mono and RGB, not raw colour (Bayer) | Mono only |
 
-**Which should you use?** Keep standard detection and the faint search, as they are at the start. The faint search found the most in our tests and listed almost nothing false. Standard detection saves the clip and tells your group at once. Add **Enhanced flash detection** if your pictures are very sharp: it costs almost no computing time. See [Which search finds what](#which-search-finds-what).
+**Which should you use?** Keep standard detection and the faint search, as they are at the start. The faint search found the most in our tests and listed almost nothing false. Standard detection is the faster one: it saves the clip and tells your group at once. Add **Enhanced flash detection** if your pictures are very sharp: it costs almost no computing time. See [Which search finds what](#which-search-finds-what).
 
-**One flash, one recording.** Standard and enhanced detection are one trigger with one clip. When the faint search finds the same flash about a second later, SeleneWatch sees that a clip already has it, and the list in the report leads to that clip. Only a find that no clip has gets a recording of its own.
+**One flash, one recording.** Standard and enhanced detection are one trigger with one clip. When the faint search finds the same flash a little later, SeleneWatch sees that the live detection already caught it: the list in the report leads to that clip, and your group is not told twice. Every other find gets a clip of its own, or becomes part of the clip that is just being recorded.
 
 All three leave out the same parts of the picture: your mask, and the ground above **Ignore brighter than** with the margin around it.
 
@@ -136,7 +136,9 @@ What cannot be a flash is left out and only counted:
 
 A frame with more than 25 spots at once is not judged at all: that is a cloud or a knock on the telescope.
 
-**Expect false finds.** The search goes so deep that noise sometimes looks like a flash. This is why it gives no alarm and sends nothing to your group. It saves a clip of each find at a new place, at most 30 in one watch. A find becomes interesting when a second telescope has light at the same moment and place.
+**Expect false finds.** The search goes so deep that noise sometimes looks like a flash. This is why the report lists its finds separately and does not count them as triggers. It saves a clip of each find, however many there are, and tells your group. A find becomes interesting when a second telescope has light at the same moment and place, and in a group the other stations look for it at once.
+
+**What your group gets.** The time is that of the first frame with the flash, and the place is that of the brightest one. The strength is the score of this search. It is not comparable with the σ of standard detection, because it counts the light of the whole spot.
 
 It runs with low priority. If the computer is busy, it skips frames rather than disturb the camera, and the report says how many. With a recording it never skips frames. The mask, **Ignore brighter than** and **Margin around it** apply to it as to the other checks, also when you change them during the watch.
 
@@ -210,10 +212,10 @@ All three searches got the same frames: a simulated recording with 1200 flashes,
 **First conclusions,** from two nights and one simulation:
 
 - **The faint search is the most sensitive of the three, and the cleanest.** It adds up the light of the whole spot, and it knows what a sensor hit and a satellite look like.
-- **Standard detection stays necessary.** Only it tells your group, and it saves the clip at once.
+- **Standard detection stays necessary.** It saves the clip and tells your group at once, and it works with colour cameras.
 - **Enhanced detection helps with small, sharp flashes,** 2 or 3 pixels wide, and costs almost nothing. On these nights a point of light was 6 to 7 pixels wide. It also does not go together with a low K, because then the noise alone fills the 128 pixels it can look at.
 
-**Where to go from here.** These are ideas, not plans: let the faint search tell the group; use the measured width of a point of light to mark sensor hits at once; leave out the tips of the crescent by themselves; give enhanced detection a K of its own. [All numbers](docs/three-searches.md)
+**Where to go from here.** These are ideas, not plans: use the measured width of a point of light to mark sensor hits at once; leave out the tips of the crescent by themselves; give enhanced detection a K of its own. [All numbers](docs/three-searches.md)
 
 ### What the searches cost
 

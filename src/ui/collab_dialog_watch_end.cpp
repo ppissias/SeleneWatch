@@ -92,7 +92,10 @@ void CollabDialog::endClientWatch(bool disconnectAfter)
     if (recoveryBridge_.sendPendingFlash) recoveryBridge_.sendPendingFlash();
     lastWatchClip_ = recoveryBridge_.clipsBegun ? recoveryBridge_.clipsBegun() : 0;
     clientWatch_.phase = WatchPhase::Finishing;
-    clientWatch_.finishByMs = nowMs() + finishLimit_.count();
+    clientWatch_.endedMs = nowMs();
+    clientWatch_.finishByMs = clientWatch_.endedMs + finishLimit_.count();
+    faintSearchUntilMs_ = clientWatch_.endedMs
+        + (recoveryBridge_.faintSearchDelay && sharesOwnFlashes() ? recoveryBridge_.faintSearchDelay().count() : 0);
     quietChecks_ = 0;
     clientSnapshotAsked_ = false;
     clientSnapshotReady_ = false;
@@ -121,6 +124,7 @@ void CollabDialog::endHostWatch(bool stopServerAfter)
 QStringList CollabDialog::clientPendingWork() const
 {
     QStringList pending;
+    if (nowMs() < faintSearchUntilMs_) pending.append(QStringLiteral("searching the last frames for faint flashes"));
     if (recoveryBridge_.pendingClip)
         if (const QString work = recoveryBridge_.pendingClip(lastWatchClip_); !work.isEmpty()) pending.append(work);
     if (!checks_.isEmpty()) pending.append(QStringLiteral("checking a partner's flash"));

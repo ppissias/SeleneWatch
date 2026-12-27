@@ -68,7 +68,6 @@ struct ClipWriteResult
     // EventClip::number and EventClip::collabEventId, also for a clip that was not saved.
     uint64_t clipNumber{0};
     QString collabEventId;
-    bool faintOnly{false}; // fromFaintSearchOnly() of the clip.
 };
 
 // A guide pulse, kept by the writer to mark candidates that fall inside a

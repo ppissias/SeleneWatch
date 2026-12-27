@@ -69,6 +69,8 @@ struct CollabRecoveryBridge
     std::function<void()> sendPendingFlash;
     std::function<uint64_t()> clipsBegun;
     std::function<QString(uint64_t lastClip)> pendingClip;
+    // How long after a flash the faint search may still find it; zero when it does not run.
+    std::function<std::chrono::milliseconds()> faintSearchDelay;
 };
 
 // Live collaborative flash-watching workspace housing the Server (Host),
@@ -122,6 +124,8 @@ public:
     void notifyLocalFlashClip(const QString& captureUtcIso, double exposureMs,
         double durationMs, int frameCount, double latDeg, double lonDeg,
         double positionErrorKm, double peakSigma, FlashMoment moment, qint64 delayMs = 0);
+    // The flash of this moment was reported at once, so it is not reported again.
+    [[nodiscard]] bool reportedAtOnce(FlashMoment moment) const { return reportedMoments_.contains(moment); }
     // Every report of this clip was made. Its other notices are cancelled.
     void notifyLocalClipSolved(uint64_t clipNumber);
     // Links a finished clip to its report, or to the event its recovery check
@@ -196,6 +200,7 @@ private:
     {
         WatchPhase phase{WatchPhase::None};
         qint64 finishByMs{0};
+        qint64 endedMs{0};
         std::optional<CollabWatchRecord> unsaved;
     };
 
@@ -287,6 +292,9 @@ private:
     [[nodiscard]] bool answeredByThisStation(const QString& eventId) const;
     [[nodiscard]] bool ownReportOnItsWay(qint64 captureMs) const;
     [[nodiscard]] bool sharesOwnFlashes() const;
+    // A flash belongs to the watch in which it was seen, also when the faint
+    // search finds it a moment after the end. Its clip then belongs to it too.
+    [[nodiscard]] bool acceptsFlash(qint64 captureMs, FlashMoment moment);
     void tellNotSent(const QString& kind, const QString& id, const QString& reason);
     void tellKept(const QString& kind, const QString& id);
     [[nodiscard]] QString newObservationId(const QString& prefix);
@@ -349,6 +357,7 @@ private:
     QString clientGroupId_;
     uint64_t clipsBeforeWatch_{0};
     uint64_t lastWatchClip_{0};
+    qint64 faintSearchUntilMs_{0}; // Until then it may find a flash from before the end.
     QMap<QString, PartnerCheck> checks_;    // By event ID, until the result is sent or dropped.
     QSet<QString> checkedEvents_;           // Every event that had a check in this watch.
     QHash<QString, qint64> partnerNotices_; // Frames kept for a flash without a position yet, until this time.

@@ -292,7 +292,7 @@ QString cliUsageText()
         "                             measurements) without a .ser copy of its frames. Keep the recording.\n"
         "  --clip-video               Save the .ser of each clip (default; overrides --use-saved).\n"
         "  --faint-search             Flashes, full mode: also list flashes too faint for the detector, and\n"
-        "                             save a clip of each at a new place (experimental).\n"
+        "                             save a clip of each (experimental).\n"
         "  --point-width <px>         Flashes, full mode: how wide a point of light is in the recording (full\n"
         "                             width at half height, 1-50). Used by --faint-search and the check for\n"
         "                             sensor hits, and by --auto-tune-patch in every mode. Without it, both\n"

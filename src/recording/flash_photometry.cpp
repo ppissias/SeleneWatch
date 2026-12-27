@@ -256,14 +256,18 @@ try
     // A group is not told about a test flash, nor about the rest of a flash
     // that the clip before already holds.
     const auto isReportable = [](const ClipTrigger& t) { return !t.testFlash && !t.continuesPreviousClip; };
-    // The strongest flash of each moment, with the first one of that moment.
+    const auto sigma = [](const ClipTrigger& t) { return t.kind == TriggerKind::Faint ? t.faint.score : t.peakSigma; };
+    // The strongest flash of each moment, with the one that the group heard of
+    // first. A find of the faint search stands for a moment only when the live
+    // detection saw nothing in it: the two measure on different scales.
     struct Reported { const ClipTrigger* first; const ClipTrigger* strongest; };
     std::vector<Reported> reported;
     for (const auto& t : clip.triggers)
     {
-        if (!isFlash(t) || !isReportable(t)) continue;
-        if (reported.empty() || reported.back().first->momentFrame != t.momentFrame) reported.push_back({&t, &t});
-        else if (t.peakSigma > reported.back().strongest->peakSigma) reported.back().strongest = &t;
+        if (!hasSheet(t) || !isReportable(t)) continue;
+        const auto same = std::find_if(reported.begin(), reported.end(), [&](const Reported& r) { return r.first->momentFrame == t.momentFrame; });
+        if (same == reported.end()) reported.push_back({&t, &t});
+        else if (isFlash(t) != isFlash(*same->strongest) ? isFlash(t) : sigma(t) > sigma(*same->strongest)) same->strongest = &t;
     }
     // The stack is aligned on the frame of the first flash that a group is
     // told about. Any other is used only when there is none, and the clip's
@@ -575,12 +579,15 @@ try
         {
             SolvedFlash flash;
             flash.momentFrame = t->momentFrame;
-            flash.delay = t->intervalTime - earliest->intervalTime;
+            // A group gets the first lit frame, as from the live detection.
+            // The faint search's trigger is on the brightest one.
+            flash.delay = (t->intervalTime - t->faint.litBefore) - (earliest->intervalTime - earliest->faint.litBefore);
             if (clip.stream.liveExposureSeconds > 0) flash.exposureMs = clip.stream.liveExposureSeconds * 1000.0;
-            if (t->timestampKnown) flash.captureUtc = t->triggerTime;
-            flash.frameCount = framesFollowed(clip.patches, *t);
+            if (t->timestampKnown)
+                flash.captureUtc = t->triggerTime - std::chrono::duration_cast<std::chrono::system_clock::duration>(t->faint.litBefore);
+            flash.frameCount = t->kind == TriggerKind::Faint ? t->faint.framesLit : framesFollowed(clip.patches, *t);
             flash.durationMs = flash.frameCount * flash.exposureMs;
-            flash.peakSigma = std::max(3.0, t->peakSigma);
+            flash.peakSigma = std::max(3.0, sigma(*t));
             if (t == reference) flash.stackPixel = QPointF(t->peakX, t->peakY);
             else if (const auto shift = stackShifts.find(t); shift != stackShifts.end())
                 flash.stackPixel = QPointF(t->peakX, t->peakY) - shift->second;

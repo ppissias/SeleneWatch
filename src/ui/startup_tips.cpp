@@ -146,7 +146,7 @@ const std::vector<StartupTip>& allStartupTips()
             "Flashes too faint for the standard detection",
             "<b>Faint search (experimental)</b> adds up the light of a whole spot, so it finds flashes in which no "
             "single pixel stands out. It is on from the start in <b>Flashes</b> and needs a mono camera. It saves a "
-            "clip of each find at a new place, and the nightly report lists them under <b>Possible faint flashes</b>. "
+            "clip of each find, tells your group, and the nightly report lists them under <b>Possible faint flashes</b>. "
             "Expect false finds: only a second telescope can confirm a flash.",
             kSectionFaintSearch
         },

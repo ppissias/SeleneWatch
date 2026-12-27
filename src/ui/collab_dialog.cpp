@@ -1715,9 +1715,15 @@ void CollabDialog::refreshClientControls()
         {
             const CollabHoldStoreStatus hs = recoveryBridge_.holdStatus ? recoveryBridge_.holdStatus() : CollabHoldStoreStatus{};
             const double mib = static_cast<double>(hs.cachedBytes) / (1024.0 * 1024.0);
-            const QString memory = hs.memorySeconds > 0.0
+            QString memory = hs.memorySeconds > 0.0
                 ? QStringLiteral("memory holds the last %1 s").arg(hs.memorySeconds, 0, 'f', 1)
                 : QStringLiteral("waiting for frames");
+            // A partner's faint search tells of a flash up to 2 s after it
+            // (Feature-126). The check wants 2 s of frames before its window.
+            const double wanted = clientRecoveryHalfWinSpin_->value() + 4.0;
+            if (hs.memorySeconds > 0.0 && hs.memorySeconds < wanted)
+                memory += QStringLiteral(", too short for some flashes of partners (%1 s are needed): increase the RAM ceiling under Capture & storage")
+                    .arg(wanted, 0, 'f', 0);
             clientRecoveryStatusLabel_->setText(QStringLiteral(
                 "Recovery holds: Active — %1 · %2 temporary copies (%3 MiB / %4 GiB cap)")
                 .arg(memory).arg(hs.activeHolds)

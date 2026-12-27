@@ -44,6 +44,9 @@ struct ScenarioTelescope
     // The fewest pixels over K, and whether the experimental flash fit is on.
     int minPixels{8};
     bool enhancedFlashes{false};
+    // The faint search is on from the start. A scenario switches it off where a
+    // flash must be found only when a partner tells of it.
+    bool faintSearch{true};
     // How long a clip goes on after a flash. A long one delays the solve of a
     // station without locked coordinates.
     double postSeconds{3};
@@ -110,7 +113,8 @@ struct ScenarioFlash
 
 // What a telescope can do with a flash. Between the ranges the outcome would
 // depend on chance, so a scenario must not contain such a flash. The ranges
-// were measured with "SeleneWatchScenario camera". One run of it cannot show
+// were measured with "SeleneWatchScenario camera", with the faint search off.
+// One run of it cannot show
 // what happens once in a hundred checks: at 1.8 times the noise a told station
 // finds 9 flashes of 1,000, at 1 it finds 4 of 10,000.
 enum class FlashVisibility
@@ -122,6 +126,11 @@ enum class FlashVisibility
     Uncertain,
 };
 [[nodiscard]] FlashVisibility visibility(const ScenarioFlash& flash, const ScenarioTelescope& telescope);
+// Whether the faint search finds a flash that is too faint for the detection.
+// Empty when that depends on the noise: the search takes a spot much narrower
+// than its 5.5 px for a sensor hit, so of the flashes drawn 3 px wide it finds
+// only some.
+[[nodiscard]] std::optional<bool> faintSearchFinds(const ScenarioFlash& flash, const ScenarioTelescope& telescope);
 
 // The camera of one station: the drawn Moon with this telescope's scale,
 // rotation, slow drift and noise, at 25 frames a second, with the flashes that

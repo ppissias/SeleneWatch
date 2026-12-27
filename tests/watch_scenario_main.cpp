@@ -375,9 +375,9 @@ struct Run
 int measureCamera(const QString& folder)
 {
     const QList<ScenarioTelescope> telescopes{
-        {.name = "A", .site = "a", .moonRadiusPx = 420, .rotationDeg = 8, .centreX = 360, .centreY = 230, .seed = 11},
-        {.name = "B", .site = "b", .moonRadiusPx = 370, .rotationDeg = -20, .centreX = 330, .centreY = 260, .seed = 12},
-        {.name = "C", .site = "c", .moonRadiusPx = 300, .rotationDeg = 0, .centreX = 310, .centreY = 240, .seed = 13},
+        {.name = "A", .site = "a", .moonRadiusPx = 420, .rotationDeg = 8, .centreX = 360, .centreY = 230, .faintSearch = false, .seed = 11},
+        {.name = "B", .site = "b", .moonRadiusPx = 370, .rotationDeg = -20, .centreX = 330, .centreY = 260, .faintSearch = false, .seed = 12},
+        {.name = "C", .site = "c", .moonRadiusPx = 300, .rotationDeg = 0, .centreX = 310, .centreY = 240, .faintSearch = false, .seed = 13},
     };
     Run run(folder);
     if (!run.prepare(telescopes)) { print("NOT VALID: the stations were not ready."); return 2; }
@@ -487,21 +487,23 @@ int play(const std::function<ScenarioPlan(qint64 first)>& night, bool withVisito
 }
 
 // Step 2. A bright flash that all three stations detect, and a faint one that
-// only Volos detects, whose position comes more than ten seconds later. Every
-// station saves a clip for what its faint search finds. At Volos one is open when
-// the bright flash comes, and one stands alone. The group hears of neither.
+// Crete finds only when told; the position from Volos comes more than ten
+// seconds later. Two more are too faint for every detection, and only the faint
+// search finds them (Feature-126). The first is at Volos alone, and its clip is
+// open when the bright flash comes. The second is at Volos and Patras, which
+// confirm each other.
 int watchWithThreeStations(const QString& folder)
 {
     const QList<ScenarioTelescope> telescopes{
         // Wider than the 1280 px to which frames are reduced for the lunar solve.
         // An ASI120 needs width x height to be a multiple of 1024.
         {.name = "Patras-250", .site = "patras", .apertureMm = 250, .width = 1920, .height = 1088, .moonRadiusPx = 960,
-            .rotationDeg = 8, .centreX = 1400, .centreY = 525, .noise = 1.3, .seed = 21},
+            .rotationDeg = 8, .centreX = 1400, .centreY = 525, .noise = 1.3, .threshold = 22, .seed = 21},
         {.name = "Volos-200", .site = "volos", .apertureMm = 200, .moonRadiusPx = 380, .rotationDeg = -20,
             .centreX = 300, .centreY = 250, .noise = 1.5, .locksCoordinates = false, .threshold = 14, .postSeconds = 12,
             .seed = 22},
         {.name = "Crete-100", .site = "crete", .apertureMm = 100, .moonRadiusPx = 300, .rotationDeg = 0,
-            .centreX = 310, .centreY = 240, .noise = 1.5, .threshold = 10, .seed = 23},
+            .centreX = 310, .centreY = 240, .noise = 1.5, .threshold = 10, .faintSearch = false, .seed = 23},
     };
     return play([&](qint64 first) -> ScenarioPlan {
         // Places are counted from the middle of the visible side, so that the
@@ -510,17 +512,17 @@ int watchWithThreeStations(const QString& folder)
         const auto at = [&](double lon, double lat) { return std::pair(middle.lon0Deg + lon, middle.lat0Deg + lat); };
         const auto [lonA, latA] = at(-18, 15);
         const auto [lonB, latB] = at(42, -3);
-        const auto onlyAtVolos = [&](const char* id, qint64 utcMs, double lon, double lat) {
-            ScenarioFlash flash{QLatin1String(id), utcMs, middle.lon0Deg + lon, middle.lat0Deg + lat, 0, 3, {telescopes[0].name, telescopes[2].name}};
+        const auto faint = [&](const char* id, qint64 utcMs, double lon, double lat, const QStringList& hiddenAt, const char* tier) {
+            ScenarioFlash flash{QLatin1String(id), utcMs, middle.lon0Deg + lon, middle.lat0Deg + lat, 0, 3, hiddenAt};
             flash.fwhmPx = 5.5;
-            // Nine times the noise in this telescope. A spot this wide passes K
-            // on many pixels at once, so Volos's K is well above that.
+            // Nine times the noise at Volos, 14 times at Patras. A spot this wide
+            // passes K on many pixels at once, so their K is well above that.
             flash.strength = 9 * 5.5 * 5.5 / 9;
-            return PlannedFlash{flash, {}};
+            return PlannedFlash{flash, QLatin1String(tier)};
         };
-        return {telescopes, {onlyAtVolos("1 faint", first - 2500, 10, -20),
+        return {telescopes, {faint("1 faint", first - 2500, 10, -20, {"Patras-250", "Crete-100"}, "checked_negative"),
             {{"2", first, lonA, latA, 100, 3}, "confirmed_multi_site"},
-            onlyAtVolos("3 faint", first + 15000, 20, 10),
+            faint("3 faint", first + 15000, 20, 10, {"Crete-100"}, "confirmed_multi_site"),
             {{"4", first + 36000, lonB, latB, 36, 3}, "faint_recovery"}}};
     }, false, folder);
 }
@@ -537,7 +539,7 @@ int watchWithSevenStations(const QString& folder)
         {.name = "Volos-200", .site = "volos", .apertureMm = 200, .moonRadiusPx = 320, .rotationDeg = -20,
             .centreX = 300, .centreY = 250, .noise = 1.5, .locksCoordinates = false, .postSeconds = 12, .seed = 33},
         {.name = "Crete-100", .site = "crete", .apertureMm = 100, .moonRadiusPx = 300, .rotationDeg = 0,
-            .centreX = 310, .centreY = 240, .noise = 1.5, .threshold = 10, .seed = 34},
+            .centreX = 310, .centreY = 240, .noise = 1.5, .threshold = 10, .faintSearch = false, .seed = 34},
         // Even with a partner's notice it must not find the faint flashes.
         {.name = "Corfu-30", .site = "corfu", .apertureMm = 30, .moonRadiusPx = 260, .rotationDeg = 3,
             .centreX = 320, .centreY = 240, .noise = 1.5, .seed = 35},
@@ -592,7 +594,7 @@ int watchWhereMuchGoesWrong(const QString& folder)
         {.name = "Crete-100", .site = "crete", .apertureMm = 100, .moonRadiusPx = 300, .rotationDeg = 0,
             .centreX = 310, .centreY = 240, .noise = 1.5, .threshold = 10, .seed = 44},
         {.name = "Corfu-45", .site = "corfu", .apertureMm = 45, .moonRadiusPx = 260, .rotationDeg = 3,
-            .centreX = 320, .centreY = 240, .noise = 1.5, .threshold = 18, .seed = 45},
+            .centreX = 320, .centreY = 240, .noise = 1.5, .threshold = 18, .faintSearch = false, .seed = 45},
         {.name = "Athens-B", .site = "Athens ", .apertureMm = 200, .moonRadiusPx = 370, .rotationDeg = 12,
             .centreX = 480, .centreY = 250, .noise = 1.5, .role = "compare", .seed = 46},
     };
@@ -638,7 +640,7 @@ int watchRealRecordings(const QString& folder)
     // place is reported, and they are nearly equal.
     QList<ScenarioTelescope> telescopes{
         {.name = "Real-80mm", .site = "athens", .apertureMm = 80, .width = 1280, .height = 960, .moonRadiusPx = 695.7, .rotationDeg = -129.92,
-            .centreX = 620.4, .centreY = 433, .noise = 2.4, .threshold = 12.9, .minPixels = 2, .enhancedFlashes = true, .fps = 29.914, .flashFwhmPx = 3,
+            .centreX = 620.4, .centreY = 433, .noise = 2.4, .threshold = 12.9, .minPixels = 2, .enhancedFlashes = true, .faintSearch = false, .fps = 29.914, .flashFwhmPx = 3,
             .arcsecPerPixel = 1.26, .lon0Deg = -4.03, .lat0Deg = 1.21,
             .mask = "60,0,80,12;1264,690,16,60"},
         {.name = "Real-8inch", .site = "patras", .apertureMm = 200, .width = 1280, .height = 960, .moonRadiusPx = 1692.1, .rotationDeg = 78.41,

@@ -5,6 +5,7 @@
 #include "recording/nightly_report.h"
 #include "recording/ser_writer.h"
 #include "session/session.h"
+#include "settings/watch_settings.h"
 #include "tests/bad_line.h"
 #include "tests/watch_together_opening.h"
 #include "ui/collab_dialog.h"
@@ -211,6 +212,8 @@ struct Station
     QString watchFolder;
     uint64_t clips{0};    // How many clips have begun.
     QString pendingClip;  // What the session is still doing for one of them.
+    double memorySeconds{10}; // How far back the kept frames reach.
+    std::chrono::milliseconds faintSearchDelay{0}; // How long after a flash the faint search finds it.
     std::function<void()> lastFlash;
     QList<CollabRecoveryRequest> checks;
     QSet<QString> held; // Whose frames are kept.
@@ -239,6 +242,13 @@ struct Station
         bridge.sendPendingFlash = [this] { if (lastFlash) std::exchange(lastFlash, {})(); };
         bridge.clipsBegun = [this] { return clips; };
         bridge.pendingClip = [this](uint64_t) { return pendingClip; };
+        bridge.holdStatus = [this] {
+            CollabHoldStoreStatus status;
+            status.enabled = true;
+            status.memorySeconds = memorySeconds;
+            return status;
+        };
+        bridge.faintSearchDelay = [this] { return faintSearchDelay; };
         bridge.requestRecoveryCheck = [this](CollabRecoveryRequest request) { checks.append(request); return true; };
         bridge.promoteClip = [this](EventClip clip, std::optional<LockedLunarSolve>) {
             if (monitoringEnded) return false;
@@ -352,6 +362,8 @@ private slots:
     void init() { clearSettings(); }
     void aFlashJustBeforeTheEndIsInTheReport_data();
     void aFlashJustBeforeTheEndIsInTheReport();
+    void theFaintSearchLooksAtTheLastFramesFirst_data();
+    void theFaintSearchLooksAtTheLastFramesFirst();
     void aCheckAndItsClipAreWaitedFor();
 };
 
@@ -370,6 +382,8 @@ private slots:
     void theFramesStayUntilTheClipIsSaved_data();
     void theFramesStayUntilTheClipIsSaved();
     void aRawColourCameraOnlyReports();
+    void aMemoryTooShortForLateReportsIsSaid_data();
+    void aMemoryTooShortForLateReportsIsSaid();
     void theTabShowsWhatIsDone();
     void whatIsReadyWithoutAConnectionIsSentLater();
     void aFlashMissedWithoutAConnectionIsChecked();
@@ -389,6 +403,7 @@ private slots:
     void stopWaitsForACheck_data();
     void stopWaitsForACheck();
     void onlyTheRealFlashIsAnnounced();
+    void aFlashOnlyOfTheFaintSearchIsAnnounced();
 };
 
 // Every way in which a hosted watch ends.
@@ -730,6 +745,67 @@ void ObserverWatchEndTests::theObserversWatchEndsOnce()
         QCOMPARE(readFile(station.clientFile(name)), before.value(name));
     QCOMPARE(readFile(station.watchFolder + "/collab_summary.json"), before.value("summary"));
     QCOMPARE(ready.count(), 1);
+}
+
+// Feature-126: the search decides more than a second after a flash. A flash from
+// before the end is still told to the group, one from after it is not.
+void LastWorkTests::theFaintSearchLooksAtTheLastFramesFirst_data()
+{
+    QTest::addColumn<bool>("locked"); // Its position is known at once, or only after its clip.
+    QTest::newRow("position known") << true;
+    QTest::newRow("position after the clip") << false;
+}
+
+void LastWorkTests::theFaintSearchLooksAtTheLastFramesFirst()
+{
+    QFETCH(bool, locked);
+    RemoteGroup group;
+    QVERIFY(group.open());
+    Station station;
+    CollabDialog& dialog = *station.dialog;
+    station.clips = 4;
+    station.faintSearchDelay = std::chrono::milliseconds{2000};
+    QVERIFY(station.join(group.host, group.server.localUrl()));
+    QSignalSpy ready(&dialog, &CollabDialog::watchReportReady);
+
+    const QString utc = isoUtc();
+    station.button("collabClientDisconnectBtn")->click();
+    QTest::qWait(700);
+    QCOMPARE(ready.count(), 0);
+    // The clip of this flash did not exist yet when the watch ended.
+    const FlashMoment before{5, 100}, after{6, 200};
+    station.clips = 6;
+    if (locked)
+    {
+        dialog.notifyImmediateFlashReport(utc, 33.0, 66.0, 2, 18.5, -24.0, 8.0, 9.4, before);
+        dialog.notifyImmediateFlashReport(isoUtc(), 33.0, 66.0, 2, 40.0, 30.0, 8.0, 9.4, after);
+        QVERIFY(dialog.reportedAtOnce(before));
+        QVERIFY(!dialog.reportedAtOnce(after));
+        // The clip has the same flash, and the group knows it.
+        dialog.notifyLocalFlashClip(utc, 33.0, 66.0, 2, 18.5, -24.0, 8.0, 9.4, before);
+    }
+    else
+    {
+        dialog.notifyLocalFlashCandidate(utc, 33.0, before);
+        dialog.notifyLocalFlashCandidate(isoUtc(), 33.0, after);
+        station.pendingClip = QStringLiteral("saving a flash clip");
+        QTest::qWait(1800);
+        QCOMPARE(ready.count(), 0);
+        QCOMPARE(dialog.observerClient()->localNoticesSent(), 1);
+        const QString folder = makeClip(station.watchFolder, QStringLiteral("clip-5"));
+        dialog.notifyLocalClipFinished(folder, utc, 5);
+        dialog.notifyLocalFlashClip(utc, 33.0, 66.0, 2, 18.5, -24.0, 8.0, 9.4, before);
+        dialog.notifyLocalFlashClip(isoUtc(), 33.0, 66.0, 2, 40.0, 30.0, 8.0, 9.4, after);
+        dialog.notifyLocalClipSolved(5);
+        station.pendingClip.clear();
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 6000);
+    QVERIFY(!readFile(station.clientFile("client_report.html")).contains("Not included"));
+    group.host.refreshSnapshot([] {});
+    QTRY_COMPARE_WITH_TIMEOUT(group.host.snapshot().events.size(), 1, 3000);
+    QCOMPARE(group.host.snapshot().events.first().reports.size(), 1);
+    const auto row = csvRow(station.clientFile("my_evidence.csv"), group.host.snapshot().events.first().eventId);
+    QCOMPARE(row.value("my_contribution"), QStringLiteral("reported"));
 }
 
 void LastWorkTests::aFlashJustBeforeTheEndIsInTheReport_data()
@@ -1237,6 +1313,26 @@ void PartnerCheckTests::aRawColourCameraOnlyReports()
     QTRY_COMPARE_WITH_TIMEOUT(watch.partner.snapshot().events.size(), 2, 5000);
 }
 
+// Feature-126: the faint search of a partner tells of a flash about 2 s after it.
+void PartnerCheckTests::aMemoryTooShortForLateReportsIsSaid_data()
+{
+    QTest::addColumn<double>("seconds");
+    QTest::addColumn<QString>("says");
+    QTest::newRow("enough") << 10.0 << QStringLiteral("memory holds the last 10.0 s ·");
+    QTest::newRow("too short") << 3.6 << QStringLiteral("memory holds the last 3.6 s, too short for some flashes of partners (5 s are needed)");
+}
+
+void PartnerCheckTests::aMemoryTooShortForLateReportsIsSaid()
+{
+    QFETCH(double, seconds);
+    QFETCH(QString, says);
+    SharedWatch watch;
+    watch.station.memorySeconds = seconds;
+    QVERIFY(watch.open());
+    const auto* status = watch.station.dialog->findChild<QLabel*>(QStringLiteral("collabClientRecoveryStatus"));
+    QTRY_VERIFY2_WITH_TIMEOUT(status->text().contains(says), qPrintable(status->text()), 3000);
+}
+
 void PartnerCheckTests::everyClipHasItsOwnNotice()
 {
     SharedWatch watch;
@@ -1326,28 +1422,33 @@ void PartnerCheckTests::aFlashReportedAtOnceIsNotReportedAgain()
 }
 
 // Draws a grey field with noise. The flash is a spot of three frames.
-bool drawRecording(const QString& path, int frames, int flashFrame, int frameMs)
+struct DrawnFlash
+{
+    double height{150}, fwhm{3.7};
+    int width{160}, tall{120}; // Of the picture.
+};
+bool drawRecording(const QString& path, int frames, int flashFrame, int frameMs, const DrawnFlash& drawn)
 {
     QFile file(path);
     if (!file.open(QIODevice::ReadWrite)) return false;
     std::mt19937 random(95);
     std::normal_distribution<double> noise(0, 1.5);
     Frame frame;
-    frame.width = 160;
-    frame.height = 120;
-    frame.data.resize(160 * 120);
+    frame.width = drawn.width;
+    frame.height = drawn.tall;
+    frame.data.resize(static_cast<size_t>(drawn.width) * drawn.tall);
     frame.timestamp = std::chrono::system_clock::time_point{} + std::chrono::seconds{1700000000};
     QString error;
     SerWriter writer(file);
     for (int i = 0; i < frames; ++i)
     {
         const bool flash = i >= flashFrame && i < flashFrame + 3;
-        for (int y = 0; y < 120; ++y)
-            for (int x = 0; x < 160; ++x)
+        for (int y = 0; y < drawn.tall; ++y)
+            for (int x = 0; x < drawn.width; ++x)
             {
                 double value = 60 + noise(random);
-                if (flash) value += 150 * std::exp(-0.5 * ((x - 40) * (x - 40) + (y - 40) * (y - 40)) / 2.5);
-                frame.data[static_cast<size_t>(y) * 160 + x] = static_cast<uint8_t>(std::clamp(std::round(value), 0.0, 255.0));
+                if (flash) value += drawn.height * std::exp(-2.7726 * ((x - 40) * (x - 40) + (y - 40) * (y - 40)) / (drawn.fwhm * drawn.fwhm));
+                frame.data[static_cast<size_t>(y) * drawn.width + x] = static_cast<uint8_t>(std::clamp(std::round(value), 0.0, 255.0));
             }
         if (i == 0 && !writer.start(frame, "TEST: drawn flash", error)) return false;
         if (!writer.append(frame, error)) return false;
@@ -1367,10 +1468,10 @@ struct ObservingWindow
     CollabDialog* dialog{nullptr};
 
     template <typename T> T* child(const char* name) const { return window->findChild<T*>(QLatin1String(name)); }
-    bool open(int frames, int flashFrame, int frameMs)
+    bool open(int frames, int flashFrame, int frameMs, const DrawnFlash& drawn = {})
     {
         const QString recording = directory.filePath(QStringLiteral("flash.ser"));
-        if (!drawRecording(recording, frames, flashFrame, frameMs)) return false;
+        if (!drawRecording(recording, frames, flashFrame, frameMs, drawn)) return false;
         window = std::make_unique<MainWindow>(nullptr, directory.filePath(QStringLiteral("out")));
         window->setTestingTools(true);
         window->show();
@@ -1480,6 +1581,44 @@ void WindowCheckTests::onlyTheRealFlashIsAnnounced()
     QCOMPARE(announced.count(), 0);
     QTRY_COMPARE_WITH_TIMEOUT(announced.count(), 1, 8000);
     QTRY_COMPARE_WITH_TIMEOUT(clips(), 2, 6000);
+    QCOMPARE(announced.count(), 1);
+}
+
+// Feature-126: a flash that the detection misses and the faint search finds is
+// told to the group like any other, and a test flash found that way is not.
+void WindowCheckTests::aFlashOnlyOfTheFaintSearchIsAnnounced()
+{
+    auto detection = savedDetectionSettings(Watch::MoonFlashes);
+    detection.sigma = 25; // The flash is 9 times the noise.
+    saveDetectionSettings(Watch::MoonFlashes, detection);
+    saveFaintSearch(true);
+    ObservingWindow observer;
+    QVERIFY(observer.open(650, 430, 33, {13.5, 5.5, 320, 240}));
+    QSignalSpy announced(&observer.partner, &CollabClient::remoteNoticeReceived);
+    QSignalSpy cancelled(&observer.partner, &CollabClient::remoteNoticeCancelled);
+    const auto finds = [&observer] {
+        QByteArray list;
+        for (QDirIterator it(observer.directory.path(), {QStringLiteral("faint.txt")}, QDir::Files, QDirIterator::Subdirectories); it.hasNext();)
+            list += readFile(it.next());
+        return list;
+    };
+    QTest::qWait(3000); // The search learns the picture.
+    auto* preview = observer.window->findChild<PreviewWidget*>(QStringLiteral("previewWidget"));
+    QTest::mouseClick(preview, Qt::LeftButton, Qt::NoModifier, preview->rect().center());
+    observer.child<QDoubleSpinBox>("blipFwhmSpinBox")->setValue(5.5);
+    observer.child<QDoubleSpinBox>("blipAmplitudeSpinBox")->setValue(14);
+    observer.child<QPushButton>("injectBlipButton")->click();
+    QTRY_COMPARE_WITH_TIMEOUT(finds().count(" possible id="), 1, 5000);
+    QTest::qWait(500);
+    QCOMPARE(announced.count(), 0);
+    QTRY_COMPARE_WITH_TIMEOUT(announced.count(), 1, 15000);
+    QCOMPARE(finds().count(" possible id="), 2);
+    const auto notice = announced.at(0).at(0).value<CollabNotice>();
+    const qint64 late = QDateTime::currentMSecsSinceEpoch() - QDateTime::fromString(notice.captureUtc, Qt::ISODateWithMs).toMSecsSinceEpoch();
+    QVERIFY2(late > 1000 && late < 4000, qPrintable(QStringLiteral("The flash was %1 ms ago").arg(late)));
+    // The drawn field cannot be solved, so the group is told that no position follows.
+    QTRY_COMPARE_WITH_TIMEOUT(cancelled.count(), 1, 20000);
+    QTRY_COMPARE_WITH_TIMEOUT(finds().count("result=own"), 2, 5000);
     QCOMPARE(announced.count(), 1);
 }
 

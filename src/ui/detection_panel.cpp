@@ -7,7 +7,6 @@
 #include "settings/detection_profiles.h"
 #include "display/preview_image.h"
 #include "ui/widgets/readout_label.h"
-#include "session/faint_flash_watch.h"
 #include "sky/sky_exposure.h"
 #include "detection/target_defaults.h"
 
@@ -915,10 +914,10 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     faintColumn->setContentsMargins(0, 8, 0, 0);
     faintSearch_ = new QCheckBox("Faint search (experimental)", faintCheck_);
     faintSearch_->setObjectName("faintSearch");
-    faintSearch_->setToolTip(QString("While Monitoring, searches the whole picture for spots with the shape of a point of light, also those "
-        "too faint for the detection above. It lists them in the nightly report and saves a clip of each at a new place, "
-        "at most %1 in one watch, with the times and the disk reserve of Capture & storage. They are not sent to a group. "
-        "For mono cameras. Set before Monitoring starts.").arg(FaintFlashWatch::kMostClips));
+    faintSearch_->setToolTip("While Monitoring, searches the whole picture for spots with the shape of a point of light, also those "
+        "too faint for the detection above. It treats them like every other flash: it saves a clip of each, sends it to your group "
+        "and lists it in the nightly report. It needs more memory than the other checks, for the frames before it has decided. "
+        "For mono cameras. Set before Monitoring starts.");
     faintColumn->addWidget(faintSearch_);
     faintColumn->addWidget(explained({}, "Finds the faintest flashes: it adds up the light of a whole spot and does not use K. It "
         "decides about a second later, saves a clip and lists its finds in the report. It uses the width from Measure \u2192 Seeing, otherwise 5.5 px.",

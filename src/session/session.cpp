@@ -89,7 +89,6 @@ Session::Session(QObject* context, QString outputRoot, Notifications notificatio
                    std::lock_guard lock(requestMutex_);
                    if (watch_ == Watch::MoonFlashes) locked = lockedLunarSolve_;
                }
-               faintWatch_.clipClosed(clip);
                if (!transitFolder_.isEmpty()) ++transitWrites_;
                writer_.submit(std::move(clip), std::move(locked));
                if (!transitFolder_.isEmpty()) writer_.afterQueued([this] { --transitWrites_; });
@@ -201,14 +200,10 @@ bool Session::promoteCollabRecoveryClip(EventClip clip, std::optional<LockedLuna
     if (useFaintClip(clip)) return true;
     if (!clip.triggers.empty())
     {
-        // Far above the numbers of the station's own clips.
-        constexpr uint64_t firstNumber = uint64_t{1} << 63;
         const ClipTrigger& found = clip.triggers.front();
         std::lock_guard placeLock(requestMutex_);
-        const uint64_t number = firstNumber + groupClips_.size();
         groupClips_.push_back({{activeWatchFolder_, found.triggerTime, found.peakX, found.peakY},
-            faintClipAnswer(FaintClipAnswer::Result::Held, found, number), QString::fromStdString(clip.collabEventId)});
-        faintWatch_.clipClosed(clip, number);
+            faintClipAnswer(FaintClipAnswer::Result::Held, found, 0), QString::fromStdString(clip.collabEventId)});
     }
     writer_.submit(std::move(clip), std::move(lockedSolve));
     return true;
@@ -257,14 +252,9 @@ void Session::clipWritten(const ClipWriteResult& written)
     if (written.clipNumber == 0)
     {
         for (GroupClip& clip : groupClips_)
-            if (!written.collabEventId.isEmpty() && clip.event == written.collabEventId)
-            {
-                clip.lost = written.folder.isEmpty();
-                faintWatch_.clipWritten(clip.clip.clip, !clip.lost);
-            }
+            if (!written.collabEventId.isEmpty() && clip.event == written.collabEventId) clip.lost = written.folder.isEmpty();
         return;
     }
-    faintWatch_.clipWritten(written.clipNumber, !written.folder.isEmpty());
     // Several finds can share a clip, and each may serve events of the group.
     for (FaintClip& clip : faintClips_)
     {
@@ -357,14 +347,12 @@ void Session::openWatch(QString preparedFolder)
     Watch watch;
     double timelapseSeconds = 0;
     std::optional<FaintSearchSettings> faintSearch;
-    bool looped = false;
     DetectionSettings initialDetection;
     QString pendingAutoTune;
     {
         std::lock_guard lock(requestMutex_);
         watch = watch_;
         timelapseSeconds = watchTimelapseSeconds_;
-        looped = streamInfo_.looped;
         if (faintSearch_ && watch_ == Watch::MoonFlashes)
         {
             faintSearch.emplace();
@@ -400,10 +388,10 @@ void Session::openWatch(QString preparedFolder)
     // Feature-100: one search per watch folder, across its restarts.
     if (newFolder && faintSearch)
     {
-        faintWatch_.start(watchFolder_, *faintSearch, captureSettings_.diskReserveBytes, !captureSettings_.recordingClipVideo && !looped);
-        writer_.logRecord(utcText(std::chrono::system_clock::now()) + QString(" faint_search_start min_score=%1 point_width_px=%2 folder=faint most_clips=%3\n")
-            .arg(faintSearch->minScore, 0, 'g', 4).arg(faintSearch->pointWidthPixels, 0, 'f', 2)
-            .arg(FaintFlashWatch::kMostClips), watchFolder_, "session.txt");
+        faintMemoryTold_ = false;
+        faintWatch_.start(watchFolder_, *faintSearch, captureSettings_.diskReserveBytes);
+        writer_.logRecord(utcText(std::chrono::system_clock::now()) + QString(" faint_search_start min_score=%1 point_width_px=%2 folder=faint\n")
+            .arg(faintSearch->minScore, 0, 'g', 4).arg(faintSearch->pointWidthPixels, 0, 'f', 2), watchFolder_, "session.txt");
     }
     recordingKnown_ = false;
 }
@@ -441,6 +429,7 @@ void Session::closeWatch(const QString& reason, bool resume)
         watchDetectionLogged_ = false;
     }
     if (resume) return;
+    capture_.setLookBack(0);
     collabHolds_.clearAll();
     ++reportsPending_;
     finishing_.store(true);
@@ -456,8 +445,6 @@ void Session::closeWatch(const QString& reason, bool resume)
     // earlier clip outcomes must reach the event writer before finalization.
     recorder_.afterQueued([this, folder, done = notifications_.reportReady] {
         faintWatch_.waitIdle(); // At most a few waiting frames.
-        // It then hears from the last clips whether they were written.
-        writer_.afterQueued([this] { faintWatch_.waitIdle(); });
         const QPointer<QObject> alive(&timeLapseCallbacks_);
         writer_.finishReport(folder, [this, alive, done](QString path, QString error) {
             if (!alive) return;
@@ -1067,13 +1054,12 @@ void Session::stop(std::string reason, bool resumeWatch)
     endRecording("the stream stopped");
     // Safety rule 8: no guiding without frames. Only pulses were sent, so nothing is undone.
     guider_.endGuiding("The stream stopped (" + reason + ").");
-    applySaveRequests();
+    finishClips(reason);
     if (tuneWatch_.busy())
     {
         tuneWatch_.stopped("the stream stopped");
         post(notifications_.autoTuneChanged);
     }
-    capture_.finishPartial(reason);
     closeTransitWatch(reason);
     closeWatch(QString::fromStdString(reason), resumeWatch);
     blip_.reset();
@@ -1215,7 +1201,7 @@ void Session::applyModeRequest()
     if (arming) openWatch(std::move(folder));
     if (recording_)
         endRecording(enable ? "monitoring started" : "monitoring stopped");
-    applySaveRequests();
+    if (!enable) finishClips("monitoring stopped");
     capture_.setMonitoring(enable);
     if (arming)
     {
@@ -1283,13 +1269,47 @@ void Session::applySaveRequests()
     {
         FaintClipAnswer answer = clipOfGroup(find);
         if (answer.result == FaintClipAnswer::Result::Gone) answer = capture_.saveFaint(find);
-        if (answer.result == FaintClipAnswer::Result::Own || answer.result == FaintClipAnswer::Result::Joined)
+        faintWatch_.clipAnswered(find.id, answer);
+        if (!answer.trigger) continue;
         {
             std::lock_guard lock(requestMutex_);
             faintClips_.push_back({{watchFolder_, find.timestamp, find.x, find.y}, answer, {}, {}});
         }
-        faintWatch_.clipAnswered(find.id, answer);
+        if (notifications_.faintFlashFound)
+            post([found = notifications_.faintFlashFound, trigger = *answer.trigger, clip = answer.clip,
+                     ago = std::chrono::duration_cast<std::chrono::milliseconds>(lastFrameTime_ - answer.trigger->intervalTime)] {
+                found(trigger, {clip, trigger.momentFrame}, ago);
+            });
     }
+}
+
+void Session::finishClips(const std::string& reason)
+{
+    if (faintWatch_.searching())
+    {
+        faintWatch_.interrupted();
+        // Only a few frames wait. When Monitoring ends, the camera still delivers.
+        (void)faintWatch_.waitIdle(std::chrono::seconds{1});
+    }
+    applySaveRequests();
+    capture_.finishPartial(reason);
+}
+
+// The finds need the frames of the last seconds and those before the flash.
+void Session::warnAboutFaintSearchMemory()
+{
+    if (faintMemoryTold_ || !faintWatch_.searching()) return;
+    const RingUsage history = capture_.historyUsage();
+    if (!history.lookBackClamped) return;
+    faintMemoryTold_ = true;
+    const QString text = history.frames <= FaintFlashWatch::kLookBack
+        ? QString("The RAM ceiling is too small for the faint search: its finds get no clips and are not sent to a group. Increase it under Capture & storage.")
+        : QString("The RAM ceiling is small for the faint search: its clips begin less than the Pre-event history before the flash. "
+            "Increase it under Capture & storage.");
+    faintWatch_.advise(text);
+    writer_.logRecord(utcText(std::chrono::system_clock::now()) + QString(" faint_search_memory frames_in_memory=%1 look_back_frames=%2\n")
+        .arg(history.frames).arg(FaintFlashWatch::kLookBack), watchFolder_, "session.txt");
+    if (notifications_.watchWarning) post([warn = notifications_.watchWarning, text] { warn(text); });
 }
 
 bool Session::isRunning() const
@@ -1860,6 +1880,8 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
         faintWatch_.leaveOut(settings);
         if (!settling) faintWatch_.offer(published, shift);
     }
+    capture_.setLookBack(monitoring ? faintSearchLookBack() : 0);
+    lastFrameTime_ = published->intervalTime();
     if (monitoring && stabilizeNow)
     {
         if (shift.state == StabilizationState::Locked || shift.state == StabilizationState::GraceHold)
@@ -1868,6 +1890,7 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
             ++watchStabFallbackFrames_;
     }
     capture_.onFrame(published, display, shift);
+    if (monitoring) warnAboutFaintSearchMemory();
     if (monitoring && watch_ == Watch::MoonFlashes && collabRecoveryEnabled_.load(std::memory_order_acquire))
     {
         const auto& det = capture_.detectionSummary();
@@ -1988,8 +2011,7 @@ void Session::clearProcessingWindow()
 void Session::onDiscontinuity()
 {
     clearProcessingWindow();
-    applySaveRequests();
-    capture_.finishPartial("playback loop boundary");
+    finishClips("playback loop boundary");
     resetCapture();
     guider_.discontinuity();
     setLockedLunarSolve(std::nullopt);
@@ -2035,9 +2057,8 @@ void Session::onEnded()
         tl = timelapse_;
     }
     if (tl) tl->stop("source ended");
-    applySaveRequests();
     endRecording("the source ended");
-    capture_.finishPartial("source ended");
+    finishClips("source ended");
     closeTransitWatch("source ended");
     closeWatch("source ended");
     if (tuneWatch_.busy())
@@ -2060,9 +2081,8 @@ void Session::onFailed(const std::string& message)
         tl = timelapse_;
     }
     if (tl) tl->stop("source failure: " + message);
-    applySaveRequests();
     endRecording("source failure: " + message);
-    capture_.finishPartial("source failure: " + message);
+    finishClips("source failure: " + message);
     closeTransitWatch("source failure: " + message);
     closeWatch("source failure: " + QString::fromStdString(message));
     const QString text = QString::fromStdString(message);
