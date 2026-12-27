@@ -470,7 +470,7 @@ If you use an AI agent that can run commands on your computer, such as Claude Co
 3. Click **Ask my agent…** at the top of the window, read the warning and choose **Continue**.
 4. Under **Set up this watch**, click **Copy prompt and let the agent in**, and paste the text into your agent. You can read and change the text first.
 5. Wait for the agent's answer. It tells you what it chose and why, what its last trial showed, and what it is not sure about.
-6. Start the watch. **Every start turns guiding off, for safety**, so turn it on again under **Guiding** afterwards. The calibration stays valid.
+6. Start the watch. If the agent left guiding on, it goes on by itself as soon as the lock holds again after your start, and the status bar says so.
 
 ![The window while an agent works](docs/images/manual-agent.png)
 
@@ -485,7 +485,8 @@ If you use an AI agent that can run commands on your computer, such as Claude Co
 - **You stay in control.** You can use every button while the agent works. **Stop agent**, at the bottom of the window, ends what it is doing and closes the way in. Closing SeleneWatch closes it too.
 - **Its settings stay.** They are saved for the next night, as if you had set them yourself.
 - **During a watch the agent can only look.** Every change is refused while a watch, a recording or a time-lapse runs. While a group watch is open, trials are refused too.
-- **The mount gets only guide pulses.** The agent cannot turn the telescope or switch tracking on or off.
+- **The mount gets only guide pulses.** The agent may calibrate and start guiding. It cannot turn the telescope or switch tracking on or off.
+- **Only the agent's guiding goes on at a start.** Guiding that you turned on yourself is off after every start, for safety, as always. **Stop guiding** always wins, and guiding that stopped by itself is not turned on again. If the lock does not hold within a minute after the start, guiding stays off and the window says so.
 - **What the agent sees:** the live picture, the settings, and in the trials what triggered. Its answers hold no name, no position of your site and no serial number. If your agent runs in the cloud, it sends the pictures to its provider.
 - **Only programs of your own Windows user can get in,** and only with the code in the copied text. The code is new each time. Nothing goes through the network.
 

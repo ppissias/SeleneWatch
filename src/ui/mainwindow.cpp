@@ -2122,11 +2122,16 @@ void MainWindow::setupGuidingPanel()
     });
     connect(guidingPanel_, &GuidingPanel::chooseDriverRequested, this, &MainWindow::onChooseMountDriver);
     connect(guidingPanel_, &GuidingPanel::connectRequested, this, &MainWindow::onConnectMount);
-    connect(guidingPanel_, &GuidingPanel::disconnectRequested, this, [&guider] { guider.requestDisconnect(); });
+    connect(guidingPanel_, &GuidingPanel::disconnectRequested, this, [this, &guider] {
+        liveAgent_->onObserverGuides();
+        guider.requestDisconnect();
+    });
     connect(guidingPanel_, &GuidingPanel::calibrateRequested, this, [this, &guider] {
+        liveAgent_->onObserverGuides();
         if (!mountStartBlocked() && session_->finishingWork().isEmpty()) guider.requestCalibration();
     });
     connect(guidingPanel_, &GuidingPanel::guidingRequested, this, [this, &guider](bool on) {
+        liveAgent_->onObserverGuides();
         if (!on || (!mountStartBlocked() && session_->finishingWork().isEmpty())) guider.requestGuiding(on);
     });
     connect(guidingPanel_, &GuidingPanel::toleranceChanged, this, [this] { sendTolerance(); saveGuidingSettings(); });
@@ -5217,8 +5222,11 @@ void MainWindow::onMonitoringClicked()
         });
         return;
     }
+    // Every start turns guiding off (safety rule 1). What the observer's agent turned on goes on.
+    const bool agentGuides = liveAgent_->guides();
     if (beginMonitoring())
     {
+        if (agentGuides) liveAgent_->guideOnInWatch();
         beginSessionRun(false);
         updateControls(); updateStatusLabel();
     }

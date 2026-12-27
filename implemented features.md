@@ -8073,6 +8073,7 @@ After each step an agent that has only the copied prompt does the work with the 
 | 3. May a trial draw a few marked test flashes? | Yes. |
 | 4. Do the agent's settings stay for the next night? | Yes. There is **no Put my settings back** button: "The agent is in control and changes the settings like we would." |
 | How is it offered? | As experimental, with a warning at the button that it is still under test. |
+| May the agent calibrate and start guiding? (asked after the first version) | Yes. "For this specific feature, because we are explicitly asking the agent to set up and start the watch, it is allowed for the agent to calibrate and afterwards also start guiding." The observer still clicks **Start monitoring** (decision 2). |
 
 ### What was built for Feature-119
 
@@ -8090,7 +8091,7 @@ I did the work with only the copied text: Flashes at Moon ages of 3, 5 and 8 day
 | Finding | Change |
 | --- | --- |
 | **A trial ended guiding,** because every start of the stream turns it off (safety rule 1). The Moon then drifted through the trial, and the only false trigger was a peak at the terminator that moved. | A trial turns guiding on again if it was on before, also afterwards. A stop of guiding's own is reported and never undone. |
-| **The observer's start turns guiding off too.** | Not changed, because it is a safety rule. The text tells the agent to remind the observer. |
+| **The observer's start turns guiding off too.** | At first not changed, because it is a safety rule, and the agent only reminded the observer. After the maintainer's decision, guiding that the agent turned on goes on. See [below](#guiding-goes-on-after-the-observers-start). |
 | **Burnt-out ground was not seen in 16 bits.** A camera with 12 bits burns out at 65,520 and not at 65,535, so the share was always 0. This also affected **Measure**, the check of a lock box and the "at full scale" note of a flash clip, with every real 12-bit camera in **RAW16**. | One definition, `frameBurntOutCode`, for all of them, with a test. |
 | `camera --aim` raises the gain first and ended at gain 100 with 10 ms. 30 ms with gain 75 gave the same brightness with less than half the noise. | The text says so. The order itself is the existing rule for this watch (`nextCameraStep`) and stays. |
 | On one frame the dark side was drowned in noise. | `look --stretch ground` averages 16 frames. |
@@ -8101,6 +8102,13 @@ I did the work with only the copied text: Flashes at Moon ages of 3, 5 and 8 day
 | A trial drew test flashes on the burnt-out crescent, where nothing can be seen, and reported "0 of 3 found". | It refuses, with the share of the area that is burnt out or black, after its watch has ended. |
 | `noise` straight after `stabilizeDetection=on` broke off, because the stabilization was still finding its place. | It waits until the picture is steady, for at most 20 seconds. |
 | In a development build the text named a manual that is not there. | It uses the same search as **Help → User manual**. |
+
+### Guiding goes on after the observer's start
+
+- **What changed.** When the observer clicks **Start monitoring** and guiding is on because the agent turned it on, it is turned on again as soon as the lock holds after the start (`LiveAgent::guideOnInWatch`). A trial uses the same few lines (`KeptGuiding`). A start of a time-lapse from Preview never turned guiding off.
+- **What stays.** Safety rule 1 holds for guiding that the observer turned on. **Stop guiding**, **Start guiding**, **Calibrate** and **Disconnect** in the window end the exception. Guiding that stopped by itself is never turned on again, and every check of the guider itself applies as before. After a minute without a lock it stays off, and the window says so.
+- **Test.** `itsGuidingGoesOnInTheObserversWatch`, with the simulated camera and mount: the agent's guiding goes on and starts exactly once, the observer's stop holds, and the observer's own guiding is off after the next start.
+- **Found on the way.** The test of a flash watch used a part of the picture that is almost all dark ground. There the automatic stabilization can take hold at a random moment, and while the detector then learns again, it finds no flash. The test now has the crescent's edge in the picture. `secondsWithoutStabilization` in a trial tells an agent about this.
 
 ### What was measured for Feature-119
 

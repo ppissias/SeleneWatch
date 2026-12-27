@@ -197,7 +197,8 @@ void LiveAgent::step()
                 {"secondsSoFar", static_cast<int>(job->running.elapsed() / 1000)}, {"next", "live wait"}});
         }
     }
-    if (jobs_.empty()) timer_->stop();
+    stepWatchGuiding();
+    if (jobs_.empty() && !watchGuiding_) timer_->stop();
 }
 
 void LiveAgent::finish(Job& job, QJsonObject answer)

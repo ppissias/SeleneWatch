@@ -454,6 +454,7 @@ LiveAgent::Poll LiveAgent::guide(QStringList args)
     if (what == "off")
     {
         guider.requestGuiding(false);
+        guidesSince_.reset();
         record("Guiding", "on", "off");
         return liveAnswer({{"note", "Guiding is off."}});
     }
@@ -463,8 +464,13 @@ LiveAgent::Poll LiveAgent::guide(QStringList args)
     if (before.lock.state != LockState::Locked) throw Refusal{"Guiding and its calibration need a lock that holds. Use \"lock\" first."};
     if (what == "on" && !before.guide.calibration) throw Refusal{"The mount is not calibrated yet. Use \"guide calibrate\" first."};
     const bool calibrate = what == "calibrate";
+    guidesSince_.reset();
     if (calibrate) guider.requestCalibration();
-    else guider.requestGuiding(true);
+    else
+    {
+        guider.requestGuiding(true);
+        guidesSince_ = before.guide.unplannedStops;
+    }
     auto began = std::make_shared<bool>(false);
     return [this, clock, calibrate, began]() -> std::optional<QJsonObject> {
         const GuideStatus now = window_.session_->guider().status().guide;
@@ -710,32 +716,76 @@ struct LiveAgent::Trial
     TimelapseStatus lapse;
     std::optional<TimelapseFinishResult> lapseResult;
 
-    // Every start of the stream turns guiding off (safety rule 1). The agent had turned it
-    // on, so a trial guides like the night it stands for. After a stop of guiding's own it stays off.
-    bool guides{false};
-    int stopsBefore{0}, pulses{0};
-    QString guidingStopped;
+    // When guiding was on before: a trial guides like the night it stands for.
+    std::optional<KeptGuiding> guiding;
+    int pulses{0};
     QString refused; // Why the test flashes could not be drawn.
-    QElapsedTimer askedToGuide;
-    void keepGuiding(Guider& guider)
-    {
-        const GuiderStatus now = guider.status();
-        if (!guides) return;
-        if (now.guide.unplannedStops != stopsBefore)
-        {
-            guides = false;
-            guidingStopped = QString::fromStdString(now.guide.message);
-        }
-        else if (now.guide.mode == GuideMode::Idle && now.guide.mountConnected && now.guide.calibration
-            && now.lock.state == LockState::Locked && (!askedToGuide.isValid() || askedToGuide.elapsed() > 1500))
-        {
-            guider.requestGuiding(true);
-            askedToGuide.start();
-        }
-    }
 
     void enter(Stage next) { stage = next; clock.start(); }
 };
+
+void LiveAgent::KeptGuiding::step(Guider& guider)
+{
+    if (!stopped.isEmpty()) return;
+    const GuiderStatus now = guider.status();
+    if (now.guide.unplannedStops != stopsBefore)
+        stopped = now.guide.message.empty() ? QString("no reason was given") : QString::fromStdString(now.guide.message);
+    else if (now.guide.mode == GuideMode::Idle && now.guide.mountConnected && now.guide.calibration
+        && now.lock.state == LockState::Locked && (!asked.isValid() || asked.elapsed() > 1500))
+    {
+        guider.requestGuiding(true);
+        asked.start();
+    }
+}
+
+bool LiveAgent::guides() const
+{
+    const GuideStatus now = window_.session_->guider().status().guide;
+    return guidesSince_ && *guidesSince_ == now.unplannedStops && now.mode == GuideMode::Guiding;
+}
+
+void LiveAgent::onObserverGuides()
+{
+    guidesSince_.reset();
+    watchGuiding_.reset();
+}
+
+void LiveAgent::guideOnInWatch()
+{
+    if (!guidesSince_) return;
+    watchGuiding_ = KeptGuiding{.stopsBefore = *guidesSince_};
+    watchStarted_.start();
+    guidingSteady_.start();
+    timer_->start();
+}
+
+void LiveAgent::stepWatchGuiding()
+{
+    if (!watchGuiding_) return;
+    const Session& session = *window_.session_;
+    if (!session.isRunning() || session.mode() != Session::Mode::Monitoring)
+    {
+        watchGuiding_.reset();
+        return;
+    }
+    Guider& guider = window_.session_->guider();
+    watchGuiding_->step(guider);
+    const GuideStatus now = guider.status().guide;
+    // The stop at the start of the stream may still be on its way to the guider's thread.
+    if (now.mode != GuideMode::Guiding || now.mountNotResponding) guidingSteady_.restart();
+    if (guidingSteady_.elapsed() > 5000)
+    {
+        watchGuiding_.reset();
+        window_.showMessage("Guiding goes on in this watch, as your agent set it up.");
+    }
+    else if (!watchGuiding_->stopped.isEmpty())
+        onObserverGuides(); // The window says why, as for every guiding that stops by itself.
+    else if (watchStarted_.elapsed() > 60000)
+    {
+        onObserverGuides();
+        window_.showMessage("Guiding is off in this watch. Turn it on under Guiding. " + QString::fromStdString(now.message));
+    }
+}
 
 void LiveAgent::onTimelapseChanged(const TimelapseStatus& status)
 {
@@ -886,10 +936,7 @@ LiveAgent::Poll LiveAgent::trial(QStringList args)
     }
     if (const PointWidth width = window_.currentPointWidth(); width.known()) trial->flashWidth = std::clamp(width.fwhmPixels, 1.5, 12.0);
     if (const GuideStatus guide = session.guider().status().guide; guide.mode == GuideMode::Guiding)
-    {
-        trial->guides = true;
-        trial->stopsBefore = guide.unplannedStops;
-    }
+        trial->guiding = KeptGuiding{.stopsBefore = guide.unplannedStops};
     session.setTrialFolder(root);
     window_.beginMonitoring();
     trial_ = trial;
@@ -910,7 +957,8 @@ LiveAgent::Poll LiveAgent::trial(QStringList args)
             session.setTrialFolder({});
             trial->enter(Stage::Ending);
         };
-        trial->keepGuiding(session.guider());
+        if (trial->guiding) trial->guiding->step(session.guider());
+        const bool keepsGuiding = trial->guiding && trial->guiding->stopped.isEmpty();
         // The observer may stop Monitoring, or the camera may fail.
         const bool monitoring = session.isRunning() && session.mode() == Session::Mode::Monitoring;
         if ((trial->stage == Stage::Learning || trial->stage == Stage::Placing || trial->stage == Stage::Watching) && !monitoring)
@@ -1022,7 +1070,7 @@ LiveAgent::Poll LiveAgent::trial(QStringList args)
                 if (!answer) break;
                 trial->result = *answer;
             }
-            if (trial->guides && session.guider().status().guide.mode != GuideMode::Guiding && trial->clock.elapsed() < 8000) break;
+            if (keepsGuiding && session.guider().status().guide.mode != GuideMode::Guiding && trial->clock.elapsed() < 8000) break;
             if (!trial->refused.isEmpty()) throw Refusal{trial->refused};
             QJsonObject out = trial->result;
             triggers_.clear();
@@ -1035,8 +1083,8 @@ LiveAgent::Poll LiveAgent::trial(QStringList args)
             out["framesReceived"] = double(trial->received - std::min(trial->received, trial->firstFrame));
             if (window_.activeCamera()) out["framesLost"] = double(trial->lost - std::min(trial->lost, trial->firstLost));
             out["highestLoadPercent"] = liveRound(trial->highestLoad, 0);
-            if (!trial->guidingStopped.isEmpty()) out["guiding"] = "It stopped by itself and is off now: " + trial->guidingStopped;
-            else if (trial->guides) out["guiding"] = QJsonObject{{"pulses", trial->pulses},
+            if (trial->guiding && !keepsGuiding) out["guiding"] = "It stopped by itself and is off now: " + trial->guiding->stopped;
+            else if (keepsGuiding) out["guiding"] = QJsonObject{{"pulses", trial->pulses},
                 {"now", session.guider().status().guide.mode == GuideMode::Guiding ? "on" : "off"}};
             if (trial->hadLock) out["secondsWithoutLock"] = liveRound(trial->withoutLock, 0);
             if (window_.detectionPanel_->settings().stabilizeDetection)

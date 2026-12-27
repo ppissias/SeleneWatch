@@ -128,7 +128,8 @@ struct GuiderStatus
 // rules). A driver call that hangs stalls this thread only; the status then
 // says the mount is not responding. Guiding is off at every start: the
 // session ends it when the stream stops or starts, and the observer turns
-// it on again.
+// it on again. What the observer's agent had turned on, LiveAgent asks for
+// again after the observer's start (Feature-119).
 //
 // While the stream is Monitoring, the guider hands the writer its lines for
 // guiding.txt: one offset line per second of source time, each lock change,

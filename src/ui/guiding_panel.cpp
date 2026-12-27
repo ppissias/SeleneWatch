@@ -528,7 +528,7 @@ GuidingPanel::GuidingPanel(QWidget* parent)
     auto* guideBox = new QGroupBox("Guiding", this);
     auto* guideHint = new QLabel("Only guide pulses are sent, and a tracking stop when a session ends if you chose it "
         "(Ends → Change…): never a slew or a park. Calibrate with the lock held, then start guiding. Guiding is off at "
-        "every start.", guideBox);
+        "every start of a watch, unless your AI agent turned it on.", guideBox);
     guideHint->setWordWrap(true);
     calibrateButton_ = new QPushButton("Calibrate", guideBox);
     calibrateButton_->setObjectName("calibrateButton");

@@ -218,8 +218,7 @@ QString LiveAgent::setupPrompt() const
                 "place should be left out: raise ignoreMarginPixels or add a mask. A higher sigma gives fewer false triggers but loses faint flashes. Improve and repeat.\n";
     text += "\n"
             "Please keep to this:\n"
-            "- I start the real watch myself. There is no command for it.";
-    if (!lapse) text += " A start of the watch turns guiding off, for safety: remind me to turn it on again afterwards.";
+            "- I start the real watch myself. There is no command for it. Guiding that you turned on goes on when I start, so leave it on if it holds well.";
     text += "\n"
             "- You cannot focus or move the telescope. Tell me when that is needed, and wait for me.\n"
             "- I can use the window at the same time. status shows what is set now.\n"

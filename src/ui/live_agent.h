@@ -13,6 +13,7 @@
 #include <optional>
 #include <vector>
 
+class Guider;
 class MainWindow;
 class QTimer;
 struct Frame;
@@ -28,7 +29,7 @@ struct TimelapseStatus;
 // same functions as the window's own controls and keeps no settings of its own.
 //
 // It never starts a watch: a trial is a Monitoring of a few minutes in a folder of its
-// own, and the observer starts the real one. Settings change only in Preview. It has no
+// own, and the observer starts the real one. Guiding that the agent turned on goes on in it. Settings change only in Preview. It has no
 // command for slews, polar alignment, Watch together or the output folder.
 //
 // Everything runs on the window's thread; pictures and measurements are worked out on
@@ -68,6 +69,14 @@ public:
     [[nodiscard]] QString setupPrompt() const;
     [[nodiscard]] QString questionPrompt() const;
 
+    // The agent turned guiding on, and since then it has neither stopped by itself nor
+    // been changed by the observer.
+    [[nodiscard]] bool guides() const;
+    // From the window: the observer has started a watch while guides() was true. The start of
+    // the stream turned guiding off, and here it is turned on again as soon as the lock holds.
+    void guideOnInWatch();
+    // From the window: the observer used Calibrate, Start or Stop guiding, or Disconnect.
+    void onObserverGuides();
     // From the window: each shown frame's measurements, a camera readback, each status of a
     // time-lapse and its end, in the order in which they happened.
     void onView(const DetectionView& view);
@@ -94,6 +103,15 @@ private:
         QElapsedTimer waiting, running;
     };
     struct Trial;
+    // Every start of the stream turns guiding off (safety rule 1). This turns it on again when
+    // it was on before, but never after guiding has stopped by itself.
+    struct KeptGuiding
+    {
+        int stopsBefore{0};
+        QString stopped; // Why it stopped by itself. Then nothing more is asked of the mount.
+        QElapsedTimer asked;
+        void step(Guider& guider);
+    };
 
     void ask(const QStringList& args, const Reply& reply);
     void startJob(const QString& command, bool exclusive, const Reply& reply, Poll poll, std::function<void()> stop = {});
@@ -122,6 +140,7 @@ private:
     [[nodiscard]] Poll preview();
     [[nodiscard]] Poll trial(QStringList args);
     void endTrial();
+    void stepWatchGuiding();
     void applyDetection(const DetectionSettings& settings);
 
     // Building blocks of the jobs.
@@ -146,4 +165,9 @@ private:
     int readBacks_{0};
     int pictures_{0};
     std::shared_ptr<Trial> trial_;
+    // Since the agent turned guiding on: how often it had stopped by itself until then.
+    std::optional<int> guidesSince_;
+    // While guiding is turned on again after the observer's start of a watch.
+    std::optional<KeptGuiding> watchGuiding_;
+    QElapsedTimer watchStarted_, guidingSteady_;
 };

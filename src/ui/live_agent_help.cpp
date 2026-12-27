@@ -27,7 +27,7 @@ QJsonObject LiveAgent::help(const QStringList& args) const
             "The lock follows a piece of the Moon; guiding needs it. suggest names the three best places of the picture as it is now. Leave room "
             "to the frame's edge. A lock is lost when the exposure changes so much that its place looks different: set it again then."},
         {"guide", "guide connect | calibrate | on | off | report",
-            "connect uses the mount that the observer chose. calibrate moves it by small pulses and takes about a minute. on starts guiding. "
+            "connect uses the mount that the observer chose. calibrate moves it by small pulses and takes one to two minutes. on starts guiding, and it goes on when the observer starts the watch. "
             "report measures for a minute how far the picture drifts and shakes, with or without guiding."},
         {"mask", "mask add X,Y,W,H | mask add X,Y X,Y X,Y ... | mask undo | mask clear",
             "Leaves a rectangle or a shape out of the search. The mask stays at its place on the camera and does not follow the Moon, so use it "
