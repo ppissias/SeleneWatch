@@ -107,7 +107,7 @@ SeleneWatch is always in one of these modes:
 
 **Help on every control.** Point at a control for its explanation, or click the small **ⓘ** beside it. **Help → User Manual** (`F1`) opens this manual.
 
-**The status bar** at the bottom shows processing load and the latest message. Below them are the mode, frame rate, frame count, camera drops, candidates, memory in use, frame size and format, and lock.
+**The status bar** at the bottom shows processing load and the latest message. When a report is ready, its buttons are beside the message, and so is the line of an agent that is connected. Below them are the mode, frame rate, frame count, camera drops, candidates, memory in use, frame size and format, and lock.
 
 Spin boxes, sliders and closed lists ignore the mouse wheel, so scrolling a panel never changes a setting by accident. **New version … available** appears at the top right when a newer release is out; SeleneWatch checks once at startup and never installs anything itself.
 

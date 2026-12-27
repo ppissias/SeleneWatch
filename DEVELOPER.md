@@ -484,7 +484,7 @@ Both suites run without hardware. Some of their tests do more when a variable is
 | Variable | What it does |
 | --- | --- |
 | `SELENEWATCH_TEST_ASCOM_SIM=<ProgID>` | `simulated_camera` also calibrates and guides with this ASCOM simulator. Switch its tracking on and set its guide rate to 10″ per second first |
-| `SELENEWATCH_TEST_GUIDE_SECONDS=600` | Guides this long instead of 12 seconds. Set `QTEST_FUNCTION_TIMEOUT=900000` too, because Qt Test ends a test after five minutes |
+| `SELENEWATCH_TEST_GUIDE_SECONDS=600` | Guides this long instead of 20 seconds. Set `QTEST_FUNCTION_TIMEOUT=900000` too, because Qt Test ends a test after five minutes |
 | `SELENEWATCH_SIMULATED_PICTURES=<folder>` | Saves what the simulated camera draws |
 | `SELENEWATCH_AGENT_PICTURES=<folder>` | `agent` saves pictures of the window |
 | `SELENEWATCH_AGENT_HOLD=<seconds>` | `SeleneWatchAgentTests holdsAWindowForAnAgent` opens a window with the simulated camera and a bad start, and writes the copied text to `SELENEWATCH_AGENT_PROMPT`. Give that text to an agent and let it work. The other variables are explained above that test |

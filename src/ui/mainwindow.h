@@ -160,6 +160,9 @@ private:
     // Feature-14: the Session menu (site and instrument, a scheduled
     // recording), the Record button, and the saved site and clock check.
     void setupSessionMenu();
+    // The upper row of the status bar. The offers of reports and the agent's line
+    // stand here too: beside the readouts they made the window wider than a laptop's screen.
+    QHBoxLayout* messageRow_{nullptr};
     QWidget* reportOffer_{nullptr};
     // The saved reports of a group watch that has ended (Feature-95).
     QWidget* collabReportOffer_{nullptr};

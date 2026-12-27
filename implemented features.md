@@ -8192,6 +8192,23 @@ In air of 0.7″, seven calibrations with the automatic box were 0.967 to 1.061 
 
 **Not checked:** a guiding run of ten minutes, the desktop test, and a real mount.
 
+### Checked later on 27 December 2026
+
+Ten minutes of guiding, 600 s each. Guiding never stopped, and the memory in use stayed at about 135 MB.
+
+| Mount and box | Calibration, West and North | Pulses | Farthest from the lock, right ascension and declination |
+| --- | --- | --- | --- |
+| Simulated mount, automatic box | 1.008 and 0.999 of the true speed, 1.2° and 0.0° off | 52 | 8.6 and 16.0 pixels |
+| Simulated mount, box of 128 pixels | 1.002 and 1.007, 0.0° and 0.1° off | 52 | 9.0 and 17.0 pixels |
+| ASCOM simulator, automatic box | 1.017 and 1.011, 2.0° and 0.1° off | 122 | 12.7 and 9.9 pixels |
+| The same again, with the final limits of the test | 1.015 and 0.956, 2.5° and 1.5° off | 128 | 12.3 and 9.3 pixels |
+
+- **The ASCOM runs first failed by the limits of the test, and the test was changed.** It measured from the eighth second on, when the Moon was still being brought back from 63 pixels away, where the calibration had left it. It now measures from the moment the Moon is back, which must happen within 18 s and took 9.5 s. The limit in right ascension was 12 pixels; with this simulator it is now 16. Guiding corrects one axis at a time, and the Moon goes on by about 1.2 pixels a second in right ascension while a pulse in declination runs and settles. The guiding itself was not changed.
+- **The desktop test** passed. Its pictures showed that the main window had become 2388 pixels wide on a screen at 125%: the buttons for the nightly, watch and group reports and the line of the agent stood beside the readouts of the status bar. They are now in the row of the message, which gives way, and the window keeps its width (`reportOffersAndTheAgentLineDoNotWidenTheWindow`).
+- **The five group watches** passed. The seven stations were first "not valid", because the computer paused for 0.33 s near a flash. The real recordings failed twice in one check: the satellite was reported 1.35 and 1.48 s late, where 0.7 s are allowed. The spot itself was right. The disk was measured in the second of these runs: at that moment each write took 9 ms instead of 0.1 to 0.3 ms, and the recordings were read at 45 to 61 MB/s instead of the 70 they need. A recording that falls behind is played on from there, so all later times shift. With a quiet disk the same program was 0.35 s off and passed. What kept the disk busy is not known. A camera's frames do not come from the disk.
+
+**Still not checked:** a real mount.
+
 ## Feature-122 — More cameras in the simulator, and lost frames that are real
 
 **Status: built, 27 December 2026.** The maintainer asked for more ASI models such as the ASI2600MM, and whether the many **SDK drops** of the simulated camera are intended. They were not simulated, but they were too many: the camera drew its pictures on the same thread that then searched them, so that drawing and searching together had to fit into one exposure. With an ASI178MM up to two thirds of the frames were lost.

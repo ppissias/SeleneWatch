@@ -35,7 +35,7 @@ void MainWindow::setupAgent(QHBoxLayout* row)
     connect(agentButton_, &QToolButton::clicked, this, &MainWindow::askMyAgent);
 
     // Shown on every window size and in every mode as long as the agent has access.
-    agentLine_ = new QWidget(statusBar());
+    agentLine_ = new QWidget(this);
     agentLine_->setObjectName("agentLine");
     auto* line = new QHBoxLayout(agentLine_);
     line->setContentsMargins(0, 0, 0, 0);
@@ -47,7 +47,7 @@ void MainWindow::setupAgent(QHBoxLayout* row)
     stop->setToolTip("Closes the way in for your agent and ends what it is doing now. Its settings stay as they are.");
     line->addWidget(text);
     line->addWidget(stop);
-    statusBar()->addPermanentWidget(agentLine_);
+    messageRow_->addWidget(agentLine_);
     agentLine_->hide();
     connect(stop, &QPushButton::clicked, this, [this] { liveAgent_->close("The observer pressed Stop agent."); });
     connect(liveAgent_, &LiveAgent::changed, this, [this, text] {

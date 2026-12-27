@@ -2688,7 +2688,7 @@ void MainWindow::setupSessionMenu()
     later->setToolTip("Dismiss this offer. The report remains in the Results menu.");
     reportRow->addWidget(openReport);
     reportRow->addWidget(later);
-    statusBar()->addPermanentWidget(reportOffer_);
+    messageRow_->addWidget(reportOffer_);
     reportOffer_->hide();
     connect(openReport, &QPushButton::clicked, this, [this] {
         if (!QDesktopServices::openUrl(QUrl::fromLocalFile(reportOffer_->property("reportPath").toString())))
@@ -2729,7 +2729,7 @@ void MainWindow::setupSessionMenu()
         openGroupReport_->hide();
         collabReportOffer_->hide();
     });
-    statusBar()->addPermanentWidget(collabReportOffer_);
+    messageRow_->addWidget(collabReportOffer_);
     collabReportOffer_->hide();
 
     // Record, beside Save now: every frame until pressed again or frame limit reached (Feature-14 / Feature-17).
@@ -3887,18 +3887,18 @@ void MainWindow::setupStatusBar()
     auto* rows = new QVBoxLayout(area);
     rows->setContentsMargins(4, 0, 0, 0);
     rows->setSpacing(1);
-    auto* messages = new QHBoxLayout;
-    messages->setSpacing(14);
+    messageRow_ = new QHBoxLayout;
+    messageRow_->setSpacing(14);
     processingLabel_ = new QLabel;
     processingLabel_->setObjectName("processingReadout");
     processingLabel_->hide();
     processingWarning_ = new ElidedLabel;
     processingWarning_->setObjectName("processingWarning");
     processingWarning_->hide();
-    messages->addWidget(processingLabel_);
-    messages->addWidget(processingWarning_);
-    messages->addWidget(messageLabel_, 1);
-    rows->addLayout(messages);
+    messageRow_->addWidget(processingLabel_);
+    messageRow_->addWidget(processingWarning_);
+    messageRow_->addWidget(messageLabel_, 1);
+    rows->addLayout(messageRow_);
     rows->addLayout(readouts);
     statusBar()->setStyleSheet("QStatusBar::item { border: none; }");
     statusBar()->addPermanentWidget(area, 1);

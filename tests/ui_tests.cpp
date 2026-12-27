@@ -230,6 +230,7 @@ private slots:
     }
     void onePixelBeyondKIsShownButIsNoCandidate();
     void theBadgeNamesEventClipsAndTheRecording();
+    void reportOffersAndTheAgentLineDoNotWidenTheWindow();
     void aTestFlashDoesNotExcludeItsOwnPixel();
     void previewShowsWouldTriggerWithoutSaving();
     void dragLocksOnAFeatureAndClickStillSelects();
@@ -638,6 +639,39 @@ void UiTest::theBadgeNamesEventClipsAndTheRecording()
     window.findChild<QPushButton*>("stopButton")->click();
     QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("startButton")->isEnabled(), 5000);
     QVERIFY2(badge->text().startsWith("STOPPED"), qPrintable(badge->text()));
+}
+
+// After a group watch three reports can be offered while an agent is connected. Side by
+// side with the readouts they made the window wider than the screen of a laptop.
+void UiTest::reportOffersAndTheAgentLineDoNotWidenTheWindow()
+{
+    QTemporaryDir directory;
+    MainWindow window(nullptr, directory.path());
+    window.show();
+    QTest::qWait(50);
+    const int least = window.minimumSizeHint().width();
+    auto* agent = window.findChild<QWidget*>("agentLine");
+    QVERIFY(agent && !agent->isVisible());
+    agent->show();
+    for (const char* name : {"openNightlyReport", "openCollabReport", "openGroupReport"})
+    {
+        auto* button = window.findChild<QPushButton*>(name);
+        QVERIFY(button);
+        button->show();
+        button->parentWidget()->show();
+    }
+    QTest::qWait(50);
+    QVERIFY(window.findChild<QPushButton*>("openGroupReport")->isVisible());
+    QCOMPARE(window.minimumSizeHint().width(), least);
+    window.resize(least, window.height());
+    QTest::qWait(50);
+    QCOMPARE(window.width(), least);
+    for (const char* name : {"openNightlyReport", "deferNightlyReport", "openCollabReport", "openGroupReport", "deferCollabReport", "agentLineStop"})
+    {
+        const auto* button = window.findChild<QPushButton*>(name);
+        const QRect place(button->mapTo(&window, QPoint(0, 0)), button->size());
+        QVERIFY2(window.rect().contains(place) && button->width() >= button->minimumSizeHint().width(), name);
+    }
 }
 
 void UiTest::previewShowsWouldTriggerWithoutSaving()
