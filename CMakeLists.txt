@@ -345,8 +345,7 @@ qt_add_resources(selenewatch_ui "acknowledgements" PREFIX "/" FILES
     LICENSE
     docs/images/logos/claude.png
     docs/images/logos/openai.png
-    docs/images/logos/gemini.png
-    docs/images/logos/grok.png)
+    docs/images/logos/gemini.png)
 qt_add_resources(selenewatch_ui "icons" PREFIX "/" FILES
     icons/selenewatch-16.png icons/selenewatch-32.png
     icons/selenewatch-48.png icons/selenewatch-256.png)

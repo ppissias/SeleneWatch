@@ -7782,6 +7782,7 @@ The tables are in [three-searches.md](docs/three-searches.md#a-steadier-picture)
 | Sæmundsson (1986), refraction (missing only in the window) | The Moon's height and the flattening of its disk in the reports |
 
 - Also added: the plate solvers **ASTAP** and **Watney**, which were named only in `THIRD_PARTY_LICENSES.md`, OpenCV's point matching for the tile alignment, and **DeepSeek** and **GitHub Copilot**, which are credited in commits but were not in the list of AI assistants.
+- Changed later the same day, by decision of the maintainer: **GitHub Copilot** (8 commits) and **Grok** (1 commit, in the list since November) were taken out of it, because very little was made with them. The commits keep their credits.
 
 ### What was checked for Feature-116
 

@@ -3226,9 +3226,9 @@ void UiTest::theReleaseIsShown()
     QVERIFY(softwareText.contains("OpenCV") && softwareText.contains("CFITSIO") && softwareText.contains("FFmpeg")
         && softwareText.contains("SkySolver"));
     QVERIFY(softwareText.contains("Claude by Anthropic") && softwareText.contains("Codex by OpenAI")
-        && softwareText.contains("Gemini by Google") && softwareText.contains("Grok by xAI"));
+        && softwareText.contains("Gemini by Google") && softwareText.contains("DeepSeek by DeepSeek"));
     QVERIFY(QFile::exists(":/docs/images/logos/claude.png") && QFile::exists(":/docs/images/logos/openai.png")
-        && QFile::exists(":/docs/images/logos/gemini.png") && QFile::exists(":/docs/images/logos/grok.png"));
+        && QFile::exists(":/docs/images/logos/gemini.png"));
     QVERIFY(refsText.contains("Welford (1962)") && refsText.contains("Immerkær (1996)")
         && refsText.contains("Huber (1964)") && refsText.contains("Starck, Fadili & Murtagh (2007)")
         && refsText.contains("Donoho (1995)") && refsText.contains("Lupton, Blanton")
@@ -3245,8 +3245,7 @@ void UiTest::theReleaseIsShown()
              "Harris & Stephens (1988)", "Keys (1981)", "Kabsch (1976)", "Kalal, Mikolajczyk & Matas (2010)",
              "Westerweel & Scarano (2005)", "Kåsa (1976)", "Lieske, Lederle, Fricke & Morando (1977)", "Sæmundsson (1986)"})
         QVERIFY2(refsText.contains(QString::fromUtf8(name)), name);
-    QVERIFY(softwareText.contains("ASTAP") && softwareText.contains("Watney Astrometry")
-        && softwareText.contains("DeepSeek") && softwareText.contains("GitHub Copilot"));
+    QVERIFY(softwareText.contains("ASTAP") && softwareText.contains("Watney Astrometry"));
     QVERIFY(!refsText.contains("Evangelidis") && !refsText.contains("Kuglin")
         && !refsText.contains("without the paper's integral-image"));
     QVERIFY(softwareText.contains("libjpeg-turbo") && softwareText.contains("FITS stills in Lunar Atlas"));

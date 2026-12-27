@@ -210,10 +210,7 @@ QString AcknowledgementsDialog::softwareUtilitiesHtml() const
             "<b>Codex</b> by OpenAI (<a href='https://openai.com/codex/'>Codex</a>).")
         + logoCard(":/docs/images/logos/gemini.png", 36, 36,
             "<b>Gemini</b> by Google (<a href='https://gemini.google.com/'>Gemini</a>).")
-        + logoCard(":/docs/images/logos/grok.png", 68, 19,
-            "<b>Grok</b> by xAI (<a href='https://x.ai/grok'>Grok</a>).")
         + "<p><b>DeepSeek</b> by DeepSeek (<a href='https://www.deepseek.com/'>DeepSeek</a>).</p>"
-          "<p><b>GitHub Copilot</b> by GitHub (<a href='https://github.com/features/copilot'>Copilot</a>).</p>"
           "<p class='muted'>Logos are trademarks of their respective owners.</p>";
 }
 

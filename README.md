@@ -357,9 +357,7 @@ The development of SeleneWatch has been supported by these AI coding assistants:
 - <img src="docs/images/logos/claude.png" alt="Claude logo" width="20" height="20" /> **Claude** by Anthropic ([Claude](https://www.anthropic.com/claude))
 - <img src="docs/images/logos/openai.png" alt="OpenAI logo" width="20" height="20" /> **Codex** by OpenAI ([Codex](https://openai.com/codex/))
 - <img src="docs/images/logos/gemini.png" alt="Gemini logo" width="20" height="20" /> **Gemini** by Google ([Gemini](https://gemini.google.com/))
-- <img src="docs/images/logos/grok.png" alt="Grok logo" width="72" height="20" /> **Grok** by xAI ([Grok](https://x.ai/grok))
 - **DeepSeek** by DeepSeek ([DeepSeek](https://www.deepseek.com/))
-- **GitHub Copilot** by GitHub ([Copilot](https://github.com/features/copilot))
 
 Logos are trademarks of their respective owners.
 

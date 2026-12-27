@@ -112,7 +112,7 @@ The **Polar alignment** button and **Session → Polar alignment…** stay switc
 
 ### Credits
 
-**Help → Acknowledgements** and the [README](README.md#scientific-references--algorithms) now name eleven more scientific papers and books whose methods SeleneWatch uses, the plate solvers ASTAP and Watney, and two more AI assistants.
+**Help → Acknowledgements** and the [README](README.md#scientific-references--algorithms) now name eleven more scientific papers and books whose methods SeleneWatch uses, and the plate solvers ASTAP and Watney. The list of AI assistants now names DeepSeek, and no longer Grok.
 
 ### What was tested
 
