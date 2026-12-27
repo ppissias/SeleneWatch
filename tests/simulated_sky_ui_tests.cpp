@@ -2,19 +2,23 @@
 // camera and Settings, Configure plate solving.
 //
 // SELENEWATCH_TEST_ASCOM_SIM=<ProgID> adds the whole way with an ASCOM telescope
-// simulator. Its tracking must be on, and it must point above the horizon.
+// simulator. Its tracking must be on, and it must point above the horizon. The practice
+// of the polar alignment gives the simulator an invented place, and puts its own back.
 
 #include "mounts/ascom_mount.h"
 #include "simulation/star_direction.h"
 #include "ui/cameras/simulated_camera_panel.h"
 #include "ui/mainwindow.h"
 
+#include <QtCore/QDeadlineTimer>
 #include <QtCore/QFileInfo>
+#include <QtCore/QPointer>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QSettings>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
 #include <QtCore/QUuid>
+#include <QtGui/QAction>
 #include <QtTest/QtTest>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
@@ -22,8 +26,10 @@
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QLabel>
+#include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QSlider>
+#include <QtWidgets/QToolButton>
 
 #include <cmath>
 #include <numbers>
@@ -62,23 +68,21 @@ int threads()
 // or the ProgID of a telescope simulator.
 struct Dome
 {
-    explicit Dome(const QString& mount, bool site = true)
+    explicit Dome(const QString& mount, double latitude = kLatitude, double longitude = kLongitude)
     {
         QSettings settings;
         settings.clear();
         settings.setValue("simulatedCamera/picture", int(SimulatedPicture::Stars));
         settings.setValue("simulatedCamera/aperture", 200);
-        settings.setValue("simulatedCamera/focalLength", 600);
+        settings.setValue("simulatedCamera/focalLength", 400); // Enough stars for ASTAP on an ASI120MM.
         settings.setValue("guiding/mountKind", mount == "simulated" ? 0 : 1);
         settings.setValue("guiding/ascomDriver", mount == "simulated" ? QString() : mount);
         window = std::make_unique<MainWindow>(nullptr, output.path());
         window->setTestingTools(true);
         ObservingSite place;
-        if (site)
-        {
-            place.latitudeDeg = kLatitude;
-            place.longitudeDeg = kLongitude;
-        }
+        place.latitudeDeg = latitude;
+        place.longitudeDeg = longitude;
+        place.focalLengthMm = 400;
         window->applySite(place, false, {});
         choose("simulated");
         window->show();
@@ -90,11 +94,172 @@ struct Dome
         source->setCurrentIndex(source->findData(kind));
         emit source->activated(source->currentIndex());
     }
+    // Sets the crooked axis and starts the preview.
+    void look(double up, double east) const
+    {
+        panel->findChild<QDoubleSpinBox*>("simulatedAxisUp")->setValue(up);
+        panel->findChild<QDoubleSpinBox*>("simulatedAxisEast")->setValue(east);
+        window->findChild<QPushButton*>("startButton")->click();
+        panel->requestExposure(1e6);
+        QTest::qWait(1500);
+    }
+    [[nodiscard]] QToolButton* assistant() const { return window->findChild<QToolButton*>("toolPolarButton"); }
     [[nodiscard]] QString note() const { return panel->findChild<QLabel*>("simulatedMountNote")->text(); }
 
     QTemporaryDir output;
     std::unique_ptr<MainWindow> window;
     SimulatedCameraPanel* panel{nullptr};
+};
+
+// Where it is noon now: the practice must not care about the Sun.
+double noon()
+{
+    return std::remainder(180 - QDateTime::currentDateTimeUtc().time().msecsSinceStartOfDay() / 240000.0, 360.0);
+}
+
+// An observer who practises: looks at the window that is open and does what it asks for,
+// until the knobs are right or the run has ended.
+class Observer : public QObject
+{
+public:
+    // What to do instead at some moment; true when it was done.
+    std::function<bool(QWidget* window)> trouble;
+    QStringList story;      // What the windows said, for a failed test.
+    QString measured;       // The correction of the first measurement.
+    QString lastWords;      // The status of a run that ended.
+    int knobTurns{0}, retries{0}, pauses{0};
+    bool done{false}, fiveViews{false};
+
+    void practise(const Dome& dome, std::chrono::seconds limit)
+    {
+        limit_ = QDeadlineTimer(limit);
+        connect(&look_, &QTimer::timeout, this, [this] { look(); });
+        look_.start(100);
+        dome.assistant()->click(); // Returns when the assistant is closed.
+        look_.stop();
+    }
+
+private:
+    void look()
+    {
+        QWidget* open = QApplication::activeModalWidget();
+        if (!open || pending_) return;
+        // Pictures of the windows, for the manual and for a look at them.
+        if (const QString folder = qEnvironmentVariable("SELENEWATCH_SIMULATED_PICTURES"); !folder.isEmpty())
+        {
+            const auto* knobs = open->findChild<QLabel*>("polarKnobs");
+            const QString name = !knobs ? open->findChild<QLabel*>("sequenceStatus") ? "polar-run" : "polar-plan" : knobs->isVisible() && !knobs->text().contains("Both") ? "polar-knobs" : "polar-done";
+            open->grab().save(folder + "/" + name + ".png");
+        }
+        if (limit_.hasExpired() && !leaving_) // What it was waiting for.
+            for (const auto* label : open->findChildren<QLabel*>())
+                if (label->isVisible()) say(label->objectName() + ": " + label->text());
+        if (limit_.hasExpired() || leaving_) return leave(open);
+        if (trouble && trouble(open)) return;
+        const auto text = [&](const char* name) { const auto* label = open->findChild<QLabel*>(name); return label ? label->text() : QString(); };
+        if (open->findChild<QLabel*>("polarKnobs")) return adjust(open, text("polarKnobs"), text("polarHistory"), text("polarCorrection"));
+        if (open->findChild<QLabel*>("sequenceStatus")) return run(open, text("sequenceStatus"));
+        // The planner.
+        say(text("startPolarReason"));
+        if (press(open, "connectPolarMount")) return;
+        if (fiveViews) open->findChild<QCheckBox*>("polarExtraChecks")->setChecked(true);
+        if (!prepared_) { prepared_ = press(open, "prepareSimulator"); return; }
+        press(open, "startPolar");
+    }
+    void run(QWidget* open, const QString& status)
+    {
+        say(status);
+        auto* action = open->findChild<QPushButton*>("sequenceAction");
+        for (const char* name : {"sequenceHomeConfirm", "sequenceConfirm"})
+            if (auto* box = open->findChild<QCheckBox*>(name); box->isEnabled() && !box->isChecked()) return box->setChecked(true);
+        if (action->isHidden()) // The run has ended.
+        {
+            lastWords = status;
+            say(open->findChild<QPlainTextEdit*>("sequenceLog")->toPlainText()); // With the reason.
+            leaving_ = true;
+            return;
+        }
+        if (action->isEnabled() && action->text().contains("Retry"))
+        {
+            ++retries;
+            open->findChild<QCheckBox*>("sequenceMiss")->setChecked(false);
+        }
+        press(open, "sequenceAction");
+    }
+    // Turns the knobs after each new solve, exactly as the window says.
+    void adjust(QWidget* open, const QString& knobs, const QString& history, const QString& correction)
+    {
+        if (open->findChild<QLabel*>("polarDone")->isVisible()) { done = leaving_ = true; return; }
+        if (measured.isEmpty()) measured = correction;
+        if (auto* feedback = open->findChild<QPushButton*>("measurePolar"); feedback->text() == "Resume feedback" && press(open, "measurePolar"))
+        {
+            ++pauses;
+            return;
+        }
+        if (!open->findChild<QLabel*>("polarKnobs")->isVisible() || history == solved_) return;
+        solved_ = history;
+        say(knobs);
+        for (const auto& [words, knob, sign] : {std::tuple{"Raise", "knobAltitude", 1}, {"Lower", "knobAltitude", -1}, {"Turn east", "knobAzimuth", 1}, {"Turn west", "knobAzimuth", -1}})
+        {
+            const auto asked = QRegularExpression(QString("%1 (\\d+)′").arg(words)).match(knobs);
+            const int minutes = asked.hasMatch() ? asked.captured(1).toInt() : 0;
+            for (int i = 0; i < minutes / 10; ++i) turn(open, knob, sign * 10);
+            for (int i = 0; i < minutes % 10; ++i) turn(open, knob, sign);
+        }
+    }
+    void turn(QWidget* open, const char* knob, int minutes)
+    {
+        open->findChild<QPushButton*>(QString("%1%2").arg(knob).arg(minutes))->click();
+        ++knobTurns;
+    }
+    bool press(QWidget* open, const char* name)
+    {
+        QPointer button = open->findChild<QPushButton*>(name);
+        if (!button || !button->isVisible() || !button->isEnabled()) return false;
+        pending_ = true;
+        QTimer::singleShot(0, this, [this, button] {
+            pending_ = false; // The click may open the next window and return much later.
+            if (button) button->click();
+        });
+        return true;
+    }
+    void leave(QWidget* open)
+    {
+        leaving_ = pending_ = true;
+        QTimer::singleShot(0, this, [this, window = QPointer(qobject_cast<QDialog*>(open))] {
+            pending_ = false;
+            if (window) window->reject();
+        });
+    }
+    void say(const QString& text)
+    {
+        if (!text.isEmpty() && (story.isEmpty() || story.last() != text)) story << text;
+    }
+
+    QTimer look_;
+    QDeadlineTimer limit_;
+    QString solved_;
+    bool pending_{false}, leaving_{false}, prepared_{false};
+};
+
+// The simulator's own place, given back at the end.
+class SimulatorPlace
+{
+public:
+    explicit SimulatorPlace(const QString& progId) : progId_(progId.toStdString())
+    {
+        AscomSimulator reader(progId_);
+        if (const auto points = AscomMount(progId_).pointing()) place_ = {points->latitude, points->longitude};
+    }
+    ~SimulatorPlace()
+    {
+        try { AscomSimulator(progId_).toPoleHome(place_.first, place_.second); }
+        catch (const std::exception& e) { qWarning("The place of the simulator was not put back: %s", e.what()); }
+    }
+
+private:
+    const std::string progId_;
+    std::pair<double, double> place_{};
 };
 
 } // namespace
@@ -107,6 +272,12 @@ private slots:
     void saysWhyThereAreNoStars();
     void solvesWhereTheSimulatorPoints_data();
     void solvesWhereTheSimulatorPoints();
+    void theAssistantOpensOnlyForPractice();
+    void practisesTheWholeAlignment_data();
+    void practisesTheWholeAlignment();
+    void clouds();
+    void endsWhenSomethingGoesWrong_data();
+    void endsWhenSomethingGoesWrong();
 };
 
 void SimulatedSkyUiTest::thePictureIsKeptAndTheMoonsControlsRest()
@@ -205,7 +376,7 @@ void SimulatedSkyUiTest::solvesWhereTheSimulatorPoints()
     const auto numbers = QRegularExpression(R"(RA ([\d.]+)°\s+Dec ([\d.−-]+)°)").match(found);
     QVERIFY2(numbers.hasMatch(), qPrintable(found));
 
-    AscomSimulatorPosition telescope(simulator.toStdString());
+    AscomSimulator telescope(simulator.toStdString());
     const auto now = std::chrono::system_clock::now();
     const auto points = telescope.read();
     const MountStance stance{points.raDeg, points.decDeg, points.siderealDeg - greenwichSiderealDeg(now), points.beyondPole, {}};
@@ -225,6 +396,135 @@ void SimulatedSkyUiTest::solvesWhereTheSimulatorPoints()
     const int following = threads();
     dome.choose("synthetic");
     QTRY_VERIFY2_WITH_TIMEOUT(threads() < following, qPrintable(QString::number(following)), 1000);
+}
+
+void SimulatedSkyUiTest::theAssistantOpensOnlyForPractice()
+{
+    if (kPolarAlignmentEnabled) QSKIP("The assistant is switched on for everybody");
+    for (const char* mount : {"simulated", "ASCOM.GS.Sky.Telescope", ""})
+    {
+        const Dome dome(mount);
+        QVERIFY(!dome.assistant()->isEnabled());
+        QVERIFY(!dome.window->findChild<QAction*>("polarAlignmentAction")->isEnabled());
+        QCOMPARE(dome.assistant()->whatsThis(), dome.assistant()->toolTip());
+        QVERIFY2(dome.assistant()->toolTip().contains("still under test") && dome.assistant()->toolTip().contains("To practise it"), qPrintable(dome.assistant()->toolTip()));
+        dome.window->setTestingTools(false);
+        QVERIFY(!dome.assistant()->isEnabled() && !dome.assistant()->toolTip().contains("practise"));
+    }
+}
+
+void SimulatedSkyUiTest::practisesTheWholeAlignment_data()
+{
+    QTest::addColumn<double>("latitude");
+    QTest::addColumn<double>("up");
+    QTest::addColumn<double>("east");
+    QTest::addColumn<bool>("five");
+    QTest::newRow("north, too high and too far east") << 50.0 << 35.0 << 50.0 << false;
+    QTest::newRow("north, too low and too far west") << 50.0 << -42.0 << -28.0 << false;
+    QTest::newRow("south, too high and too far west") << -35.0 << 26.0 << -61.0 << false;
+    QTest::newRow("south, too low and too far east") << -35.0 << -33.0 << 47.0 << false;
+    QTest::newRow("straight") << 50.0 << 0.0 << 0.0 << false;
+    QTest::newRow("three degrees off, five views") << 50.0 << 100.0 << -150.0 << true;
+}
+
+// Everything that an observer does, in the real windows: prepare the simulator, plan,
+// three slews and solves, and the knobs until the assistant is satisfied.
+void SimulatedSkyUiTest::practisesTheWholeAlignment()
+{
+    QFETCH(double, latitude);
+    QFETCH(double, up);
+    QFETCH(double, east);
+    QFETCH(bool, five);
+    const QString simulator = qEnvironmentVariable("SELENEWATCH_TEST_ASCOM_SIM");
+    if (simulator.isEmpty() || astap().isEmpty()) QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM, and install ASTAP with D50");
+    const SimulatorPlace putBack(simulator);
+    const Dome dome(simulator, latitude, noon());
+    dome.look(up, east);
+    QTRY_VERIFY(dome.assistant()->isEnabled());
+    Observer observer;
+    observer.fiveViews = five;
+    observer.practise(dome, std::chrono::seconds(120));
+    const AxisError left = dome.panel->skySettings().axis;
+    qInfo().noquote() << "left" << left.upArcmin << left.eastArcmin << "after" << observer.knobTurns << "turns," << observer.retries << "retries," << observer.pauses << "pauses\n" << observer.measured;
+    QVERIFY2(observer.done, qPrintable(observer.story.join("\n")));
+    const auto found = [&](const char* axis) { return QRegularExpression(QString("%1\\s+Start ([+-]?\\d+)′").arg(axis)).match(observer.measured).captured(1).toDouble(); };
+    QVERIFY(std::abs(found("Altitude \\(\\+ up\\)") + up) <= 1);
+    QVERIFY(std::abs(found("Azimuth \\(\\+ east\\)") + east) <= 1);
+    QCOMPARE(observer.retries + observer.pauses, 0);
+    QVERIFY(std::hypot(left.upArcmin, left.eastArcmin * std::cos(latitude * std::numbers::pi / 180)) < 2);
+}
+
+// Hidden stars fail one solve of the run and one of the adjustment. Both go on afterwards.
+void SimulatedSkyUiTest::clouds()
+{
+    const QString simulator = qEnvironmentVariable("SELENEWATCH_TEST_ASCOM_SIM");
+    if (simulator.isEmpty() || astap().isEmpty()) QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM, and install ASTAP with D50");
+    const SimulatorPlace putBack(simulator);
+    const Dome dome(simulator, kLatitude, noon());
+    dome.look(12, -9);
+    QTRY_VERIFY(dome.assistant()->isEnabled());
+    Observer observer;
+    bool first = false, second = false, over = false;
+    observer.trouble = [&](QWidget* open) {
+        if (auto* box = open->findChild<QCheckBox*>("sequenceMiss"); box && !first)
+        {
+            box->setChecked(true);
+            first = true;
+        }
+        auto* box = open->findChild<QCheckBox*>("simulatedClouds");
+        if (!box || over) return false;
+        if (!second) box->setChecked(second = true);
+        if (open->findChild<QPushButton*>("measurePolar")->text() != "Resume feedback") return true;
+        box->setChecked(false);
+        over = true;
+        return false;
+    };
+    observer.practise(dome, std::chrono::seconds(75));
+    QVERIFY2(observer.done, qPrintable(observer.story.join("\n")));
+    QCOMPARE(observer.retries, 1);
+    QCOMPARE(observer.pauses, 1);
+    QVERIFY(over);
+}
+
+void SimulatedSkyUiTest::endsWhenSomethingGoesWrong_data()
+{
+    QTest::addColumn<QString>("words");
+    QTest::newRow("STOP during a slew") << "Sequence stopped";
+    QTest::newRow("the simulator is disconnected during a slew") << "onnect";
+    QTest::newRow("another picture during a slew") << "The simulation needs";
+}
+
+void SimulatedSkyUiTest::endsWhenSomethingGoesWrong()
+{
+    QFETCH(QString, words);
+    const QString simulator = qEnvironmentVariable("SELENEWATCH_TEST_ASCOM_SIM");
+    if (simulator.isEmpty() || astap().isEmpty()) QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM, and install ASTAP with D50");
+    const SimulatorPlace putBack(simulator);
+    const Dome dome(simulator, kLatitude, noon());
+    dome.look(12, -9);
+    QTRY_VERIFY(dome.assistant()->isEnabled());
+    Observer observer;
+    bool happened = false;
+    observer.trouble = [&](QWidget* open) {
+        const auto* status = open->findChild<QLabel*>("sequenceStatus");
+        if (happened || !status || !status->text().contains("Moving to the field")) return false;
+        happened = true;
+        const QString what = QTest::currentDataTag();
+        if (what.startsWith("STOP")) open->findChild<QPushButton*>("sequenceStop")->click();
+        else if (what.startsWith("another")) dome.panel->findChild<QComboBox*>("simulatedPicture")->setCurrentIndex(0);
+        else dome.window->findChild<QPushButton*>("disconnectMountButton")->click();
+        return true;
+    };
+    observer.practise(dome, std::chrono::seconds(60));
+    qInfo().noquote() << observer.lastWords;
+    QVERIFY(happened && !observer.done);
+    QVERIFY2(observer.story.join("\n").contains(words), qPrintable(observer.story.join("\n")));
+    // The simulator stands still.
+    AscomSimulator telescope(simulator.toStdString());
+    const auto then = telescope.read();
+    QTest::qWait(1000);
+    const auto now = telescope.read();
+    QVERIFY(std::hypot(std::remainder(now.raDeg - then.raDeg, 360.0) * std::cos(now.decDeg * std::numbers::pi / 180), now.decDeg - then.decDeg) < 0.01);
 }
 
 int main(int argc, char** argv)

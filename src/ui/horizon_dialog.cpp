@@ -274,10 +274,11 @@ private:
     std::optional<bool> dragging_; // true for the start, false for the end
 };
 
-HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockRecord, QWidget* parent, Guider* guider)
-    : QDialog(parent), site_(site), guider_(guider)
+HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockRecord, QWidget* parent, Guider* guider,
+    bool simulated)
+    : QDialog(parent), site_(site), guider_(guider), simulated_(simulated)
 {
-    setWindowTitle("Polar alignment assistant");
+    setWindowTitle(simulated_ ? "Polar alignment assistant · Simulation" : "Polar alignment assistant");
     auto* layout = new QVBoxLayout(this);
     auto* titleRow = new QHBoxLayout;
     auto* titles = new QVBoxLayout;
@@ -288,7 +289,9 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     titleFont.setBold(true);
     title->setFont(titleFont);
     titles->addWidget(title);
-    auto* subtitle = paragraph("Point your mount's axis at the celestial pole: SeleneWatch measures how far off it is "
+    auto* subtitle = paragraph(simulated_ ? "Simulation: the stars are drawn and the mount is a program. Practise the whole alignment "
+        "here, also by day. No real telescope moves, and none is measured."
+        : "Point your mount's axis at the celestial pole: SeleneWatch measures how far off it is "
         "and guides your knob adjustments.");
     subtitle->setObjectName("polarSubtitle");
     titles->addWidget(subtitle);
@@ -336,6 +339,27 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     connectMount_->setAutoDefault(false);
     connect(connectMount_,&QPushButton::clicked,this,&HorizonDialog::connectMountRequested);
     checklist->addWidget(connectMount_,2,2);
+    if (simulated_)
+    {
+        prepare_ = new QPushButton("Prepare the simulator");
+        prepare_->setObjectName("prepareSimulator");
+        prepare_->setAutoDefault(false);
+        prepare_->setToolTip("Gives the telescope simulator your place, switches its tracking on and turns it to pole home, "
+            "where an alignment starts.");
+        connect(prepare_,&QPushButton::clicked,this,[this] {
+            if (!start_) return; // Without a place there is nothing to prepare for.
+            emit prepareSimulatorRequested();
+            // With its new place it can seem to be home before it starts to move. A slew
+            // that takes longer is seen in the state of the mount.
+            preparing_ = true;
+            preview();
+            QTimer::singleShot(3000,this,[this] {
+                preparing_ = false;
+                schedulePlan();
+            });
+        });
+        checklist->addWidget(prepare_,3,2);
+    }
     siteActions_ = new QWidget;
     auto* siteButtons = new QHBoxLayout(siteActions_);
     siteButtons->setContentsMargins(0,0,0,0);
@@ -351,6 +375,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
         "The obstruction map is kept for this site. Nothing is sent to the mount.");
     siteButtons->addWidget(copySite_);
     siteButtons->addWidget(useMountSite_);
+    useMountSite_->setVisible(!simulated_); // The place of a simulator is not the observer's.
     checklist->addWidget(siteActions_,4,2);
     siteActions_->hide();
     connect(copySite_,&QPushButton::clicked,this,[this] {
@@ -620,7 +645,8 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     startReason_ = paragraph();
     startReason_->setObjectName("startPolarReason");
     planLayout->addWidget(startReason_);
-    planLayout->addWidget(paragraph("The telescope moves after you approve each slew. Stay at the mount, keep clear of "
+    planLayout->addWidget(paragraph(simulated_ ? "Only the telescope simulator moves, after you approve each slew."
+        : "The telescope moves after you approve each slew. Stay at the mount, keep clear of "
         "the Sun and keep a way to stop it that does not need the computer."));
 
     auto* edit = new QWidget;
@@ -766,7 +792,8 @@ void HorizonDialog::setEquipment(QString mount, bool connected, bool mountReady,
         "Leave guiding off during alignment.");
     connectMount_->setVisible(!connectDriver.isEmpty());
     connectMount_->setToolTip("Connect through Guiding to "+connectDriver+". This does not start guiding.");
-    previewStatus_->setText(statusLight(live,live ? "Live Preview" : "Start idle live camera Preview for measurements"));
+    if (prepare_) prepare_->setEnabled(connected);
+    previewStatus_->setText(statusLight(live,live ? simulated_ ? "Preview of the simulated stars" : "Live Preview" : "Start idle live camera Preview for measurements"));
     if (changed && guider_) schedulePlan();
     if (start_) preview();
 }
@@ -798,7 +825,7 @@ PolarPlan HorizonDialog::plan() const
     return {*site_.latitudeDeg, *site_.longitudeDeg, {azimuth_->value(), altitude_->value()},
         step_->value() * (turn_->currentIndex() == 0 ? 1 : -1),
         std::chrono::minutes(interval_->value()), std::chrono::minutes(adjust_->value()), *chart_->draft,
-        {double(pressure_->value()),double(temperature_->value())}, extra_->isChecked()};
+        {double(pressure_->value()),double(temperature_->value())}, extra_->isChecked(), simulated_};
 }
 
 void HorizonDialog::editViews()
@@ -1077,6 +1104,7 @@ void HorizonDialog::preview()
         : !usable ? "Separate the two open-sky limits on the Obstructions tab."
         : delay_->value() ? "Set Start in to Now (under Advanced) to begin."
         : !solverReady_ ? "Configure plate solving first."
+        : preparing_ ? "The simulator goes to pole home…"
         : !mountReady_ ? "Connect the mount in Guiding, unparked and tracking."
         : !cameraReady_ ? "Start live camera Preview."
         : checking_ ? "Checking the plan…" : !planIssue_.isEmpty() ? planIssue_
@@ -1131,10 +1159,11 @@ void HorizonDialog::preview()
     const auto moon = trial.moon.altitude < 0 ? QString("below the horizon")
         : moonLimit.isEmpty() ? QString("in open sky") : QString("hidden by an obstruction");
     const auto sun = trial.sun.altitude < 0 ? colouredText("#3aa76d","below the horizon (safe)")
+        : simulated_ ? QString("above the horizon, which does not matter in the simulation")
         : colouredText("#d9534f","above the horizon: wait for night");
     bodies_->setText("Moon: "+moon.toHtmlEscaped()+" · Sun: "+sun);
     message_->setText(horizon.fromAz == horizon.toAz ? "Separate the two azimuth limits or choose All."
-        : trial.daylight ? "Sun above the horizon during this plan. Choose a later start."
+        : trial.daylight && !simulated_ ? "Sun above the horizon during this plan. Choose a later start."
         : obstructed ? "Try Find another plan or adjust the views."
         : horizon.lower.empty() && horizon.upper.empty() && horizon.sectors.empty() && horizon.fromAz == 0 && horizon.toAz == 360
             ? "No obstructions entered. Check the actual view."

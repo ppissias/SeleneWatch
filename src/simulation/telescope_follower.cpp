@@ -46,6 +46,12 @@ void TelescopeFollower::centre()
     centre_ = true;
 }
 
+void TelescopeFollower::toPoleHome()
+{
+    std::lock_guard lock(mutex_);
+    home_ = latitudeDeg_ && longitudeDeg_;
+}
+
 std::string TelescopeFollower::problem() const
 {
     std::lock_guard lock(mutex_);
@@ -63,18 +69,24 @@ void TelescopeFollower::run(std::stop_token stop)
     const auto moon = [this] {
         const TopocentricMoon seen = topocentricMoon(geocentricMoon(std::chrono::system_clock::now()),
             latitudeDeg_.value_or(0), longitudeDeg_.value_or(0));
-        return AscomSimulatorPosition::Position{seen.rightAscensionDeg, seen.declinationDeg};
+        return AscomSimulator::Position{seen.rightAscensionDeg, seen.declinationDeg};
     };
-    AscomSimulatorPosition::Position telescopeThen{}, moonThen{};
+    AscomSimulator::Position telescopeThen{}, moonThen{};
     const auto along = [](double from, double to) { return std::remainder(to - from, 360.0); };
-    AscomSimulatorPosition::Position stood{}; // Where the last slew ended.
+    AscomSimulator::Position stood{}; // Where the last slew ended.
     while (!stop.stop_requested())
     {
         try
         {
-            AscomSimulatorPosition telescope(progId_);
+            AscomSimulator telescope(progId_);
             while (!stop.stop_requested())
             {
+                bool home = false;
+                {
+                    std::lock_guard lock(mutex_);
+                    home = std::exchange(home_, false);
+                }
+                if (home) telescope.toPoleHome(*latitudeDeg_, *longitudeDeg_);
                 const auto asked = std::chrono::system_clock::now();
                 const auto points = telescope.read();
                 const auto at = moon();

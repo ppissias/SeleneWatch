@@ -179,7 +179,7 @@ SkyDirection nextPolarField(const PolarPlan& plan, std::span<const PolarSample> 
 
 static QString polarFieldProblem(const PolarPlan& plan, SkyDirection field, Time at)
 {
-    if (sunAltitudeDegrees(plan.latitude,plan.longitude,at) >= 0) return "The Sun is above the horizon. Wait for night.";
+    if (!plan.simulated && sunAltitudeDegrees(plan.latitude,plan.longitude,at) >= 0) return "The Sun is above the horizon. Wait for night.";
     if (field.altitude < 15) return "Choose a view at least 15° above the horizon.";
     return plan.horizon.opening(field.azimuth, plan.horizon.margin).obstruction(field.altitude);
 }
@@ -327,7 +327,7 @@ QString checkPolarArc(const PolarPlan& plan, SkyDirection from, double step, Tim
     if (step != 0) duration = std::max(duration, seconds(kPolarTurnLimit));
     // The Sun can climb by at most about 0.26 degrees per minute.
     // Check each minute with an extra degree of twilight clearance.
-    for (auto elapsed = 0s; elapsed <= duration; elapsed += 1min)
+    for (auto elapsed = 0s; !plan.simulated && elapsed <= duration; elapsed += 1min)
         if (sunAltitudeDegrees(plan.latitude,plan.longitude,start+elapsed) >= -6)
             return "Wait until the Sun is more than 6° below the horizon.";
 
@@ -380,7 +380,7 @@ QString checkPolarRoute(const PolarPlan& plan, Time start)
 PolarChoices recommendedPolarViews(PolarPlan plan, Time start, std::optional<double> homeHour)
 {
     PolarChoices result;
-    if (sunAltitudeDegrees(plan.latitude,plan.longitude,start) >= -6)
+    if (!plan.simulated && sunAltitudeDegrees(plan.latitude,plan.longitude,start) >= -6)
         return {{}, "Wait for the Sun to be more than 6° below the horizon or preview a later start."};
     if (int(plan.views()-1)*plan.interval + plan.adjustment > 30min)
         return {{}, "Shorten the plan to 30 minutes including adjustment."};

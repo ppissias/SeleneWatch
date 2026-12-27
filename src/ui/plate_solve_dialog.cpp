@@ -315,7 +315,7 @@ void PlateSolveDialog::preview(const FramePtr& frame, bool settling)
             const auto issue = input_.polar->unavailable();
             if (!issue.isEmpty()) { finish(issue); return; }
         }
-        if (!frame->timestampKnown || frame->fallbackTiming || frame->testSource || frame->replayed || frame->blip
+        if (!frame->timestampKnown || frame->fallbackTiming || frame->testSource != input_.polar->simulated || frame->replayed || frame->blip
             || frame->steadyTimestamp == steady_clock::time_point{} || !(trial_.seconds > 0 && trial_.seconds <= 30))
         {
             finish("Use an unmodified live camera frame with UTC and a known exposure up to 30 seconds.");

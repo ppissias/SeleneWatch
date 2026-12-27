@@ -435,7 +435,7 @@ void SimulatedSky::draw(std::span<uint8_t> pixels, const Exposure& exposure, Clo
             for (const double y : {0, region.height})
                 if (found) renew |= std::hypot(place[0] * x + place[1] * y + place[2] - x - kMargin, place[3] * x + place[4] * y + place[5] - y - kMargin) > kRenewShift;
         // A slew spreads the light of the stars until nothing can be seen of them.
-        dark = !found || mount->since > at - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(exposure.seconds));
+        dark = !found || starsHidden_ || mount->since > at - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(exposure.seconds));
     }
     else dark = light->settings.picture != SimulatedPicture::Moon;
     if (renew)

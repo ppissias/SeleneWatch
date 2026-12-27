@@ -366,6 +366,7 @@ void Guider::publish()
         GuideStatus& guide = status_.guide;
         guide.mountName = mount_ ? mount_->name() : std::string{};
         guide.mountConnected = mount_ != nullptr;
+        guide.mountIsSimulator = mount_ && mount_->simulator();
         guide.mount = mountState_;
         guide.setupPosition = setupPosition_;
         guide.setupConnection = mount_ && mount_->setupMotion() ? setupConnection_ : 0;

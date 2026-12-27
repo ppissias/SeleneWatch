@@ -5,6 +5,7 @@
 #include "simulation/star_direction.h"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -107,6 +108,8 @@ public:
 
     // For the stars: how the mount stands. Empty while nothing is known of it.
     void setStance(std::function<std::optional<MountStance>()> stance);
+    // As clouds would, until it is called again. Not a setting: nothing keeps it.
+    void hideStars(bool hidden) { starsHidden_ = hidden; }
     // The folder of ASTAP with its star database.
     void setCatalogue(const std::filesystem::path& folder);
 
@@ -174,6 +177,7 @@ private:
     std::function<MoonOffset()> pointing_;
     std::function<std::optional<MountStance>()> stance_;
     std::filesystem::path catalogue_;
+    std::atomic<bool> starsHidden_{false};
     std::optional<SimulatedSensor> sensor_;
     Region region_;
     std::optional<Order> ordered_;

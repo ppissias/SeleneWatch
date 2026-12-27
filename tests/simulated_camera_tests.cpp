@@ -435,7 +435,7 @@ void SimulatedCameraTest::refusesRealMounts()
     QVERIFY(isAscomSimulator("ASCOM.Simulator.Telescope"));
     QVERIFY(!isAscomSimulator("EQMOD.Telescope"));
     QVERIFY_THROWS_EXCEPTION(std::invalid_argument, TelescopeFollower("EQMOD.Telescope", {}, {}));
-    QVERIFY_THROWS_EXCEPTION(std::invalid_argument, AscomSimulatorPosition("ASCOM.GS.Sky.Telescope"));
+    QVERIFY_THROWS_EXCEPTION(std::invalid_argument, AscomSimulator("ASCOM.GS.Sky.Telescope"));
 }
 
 void SimulatedCameraTest::guidingFindsTheCameraAndHoldsTheMoon_data()

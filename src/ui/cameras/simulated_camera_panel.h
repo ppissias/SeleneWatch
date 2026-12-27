@@ -40,6 +40,8 @@ public:
     [[nodiscard]] SimulatedSkySettings skySettings() const;
     void setSkySettings(const SimulatedSkySettings& settings);
     [[nodiscard]] Mount mount() const;
+    // Moves the crooked axis by so many arcminutes, as the knobs of the mount do.
+    void turnKnobs(double up, double east);
     // What the picture follows, or why it does not.
     void setMountNote(const QString& text);
 

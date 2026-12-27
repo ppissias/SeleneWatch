@@ -99,6 +99,10 @@ inline constexpr bool kPolarAlignmentEnabled = false;
 inline constexpr const char* kPolarAlignmentDisabledTip =
     "The polar alignment assistant is still under test and is switched off in this release.";
 
+// Feature-124: the assistant with drawn stars and a telescope simulator, beside the
+// testing tools. False takes it out of a release.
+inline constexpr bool kPolarSimulationEnabled = true;
+
 // The window: source selection, preview, controls, and status.
 //
 // The frame path lives in the Session. The window makes the selected source
@@ -288,6 +292,11 @@ private:
     void followMountInSimulation();
     void forgetTelescopeSimulator();
     [[nodiscard]] QString starNote() const;
+    // Feature-124: whether the polar alignment assistant opens as practice. It needs the
+    // testing tools, the simulated camera with the stars, and a telescope simulator.
+    [[nodiscard]] bool polarPractice() const;
+    void updatePolarEntry();
+    void simulatorToPoleHome();
     // Feature-119, in mainwindow_agent.cpp.
     void setupAgent(QHBoxLayout* row);
     void askMyAgent();

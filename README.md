@@ -240,7 +240,7 @@ It was tested in software and with simulated stations, not yet with separate tel
 
 ## Surface-feature and planetary guiding
 
-**Polar alignment assistant: still under test.** The **Polar alignment** button in the top **Tools** bar and **Session → Polar alignment…** are switched off in this release, because the assistant has not been tried on a real mount yet. It will solve star fields at three positions of the mount, find where the mount's axis points, and guide you while you turn the knobs. The manual [describes it](MANUAL.md#polar-alignment-assistant).
+**Polar alignment assistant: still under test.** The **Polar alignment** button in the top **Tools** bar and **Session → Polar alignment…** are switched off in this release, because the assistant has not been tried on a real mount yet. It will solve star fields at three positions of the mount, find where the mount's axis points, and guide you while you turn the knobs. The manual [describes it](MANUAL.md#polar-alignment-assistant), and how to [practise it indoors](MANUAL.md#practise-a-polar-alignment) with drawn stars and a telescope simulator.
 
 In **Settings → Configure plate solving…**, choose ASTAP or Watney and optionally let the other solver try if the first fails. [Test a star field](MANUAL.md#plate-solve-a-star-field) in Preview to check where the camera points. SeleneWatch can try different exposures and restore the original one. Click **ⓘ** in either window for help.
 

@@ -18,6 +18,13 @@ public:
     // done() result when the observer asked for a fresh measurement run.
     static constexpr int kMeasureAgain = 2;
     // The setup owner keeps these callbacks alive until exec() returns.
+    // Feature-124: what only practice has, with a telescope simulator and drawn stars.
+    struct Simulation
+    {
+        std::function<void(double upArcmin, double eastArcmin)> turnKnobs;
+        std::function<void(bool)> hideStars;
+        std::function<void()> toPoleHome;
+    };
     struct Input
     {
         std::function<QString()> unavailable;
@@ -25,6 +32,7 @@ public:
         std::function<void()> discardCalibration;
         std::function<std::chrono::system_clock::time_point()> utc = std::chrono::system_clock::now;
         std::function<std::chrono::steady_clock::time_point()> steady = std::chrono::steady_clock::now;
+        std::optional<Simulation> simulation = {};
     };
     // samples: the accepted views of the run; lastCapture: the capture of the final view.
     PolarAlignmentDialog(PolarPlan plan, Input input, std::vector<PolarSample> samples,
@@ -37,6 +45,7 @@ private:
     void pauseFeedback();
     void showCorrection(PolarCorrection error);
     void fitContents();
+    [[nodiscard]] QWidget* makeKnobs();
     PolarPlan plan_;
     Input input_;
     std::vector<PolarSample> samples_;
@@ -53,5 +62,6 @@ private:
     bool busy_ = false, stale_ = false;
     bool continuous_ = false, closing_ = false, restart_ = false;
     bool exposureUnknown_ = false, measureAgain_ = false;
+    std::chrono::steady_clock::time_point knobTurned_{};
     QString error_;
 };

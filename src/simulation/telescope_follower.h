@@ -15,7 +15,8 @@
 // and the Moon moves on among the stars. For a picture of the stars it says how the
 // mount stands (Feature-124).
 //
-// It connects beside the program's own mount connection and only reads. A simulator
+// It connects beside the program's own mount connection. It only reads, except for
+// toPoleHome(), which the observer asks for. A simulator
 // that does not answer is tried again every two seconds; the picture stands still.
 class TelescopeFollower
 {
@@ -32,6 +33,8 @@ public:
     [[nodiscard]] std::optional<MountStance> stance() const;
     // The telescope now points at the Moon.
     void centre();
+    // Prepares the simulator for a polar alignment at this place: see AscomSimulator.
+    void toPoleHome();
     // Why it does not follow; empty while it does.
     [[nodiscard]] std::string problem() const;
     [[nodiscard]] const std::string& progId() const { return progId_; }
@@ -45,6 +48,6 @@ private:
     MoonOffset offset_;
     std::optional<MountStance> stance_;
     std::string problem_{"connecting"};
-    bool centre_{true};
+    bool centre_{true}, home_{false};
     std::jthread thread_;
 };

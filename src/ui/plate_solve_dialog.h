@@ -28,6 +28,8 @@ struct PolarCapture
     bool restorationFailed = false;
     bool cancelled = false;
     bool wantImage = false;
+    // Practice solves drawn stars, and only those. A real run never takes them.
+    bool simulated = false;
     QImage preview;
     QSize native;
     std::vector<QPointF> stars;

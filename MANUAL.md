@@ -176,7 +176,7 @@ If the load stays high, try a smaller capture area or a lower frame rate. In Fla
 
 #### Polar alignment assistant
 
-**Still under test, and switched off in this release.** The **Polar alignment** button in the top **Tools** bar and **Session → Polar alignment…** cannot be clicked, and their tooltip says why. The assistant works with a scripted mount and the EQMOD Simulator, but nobody has tried it on a real mount yet. This section describes it as it is built.
+**Still under test, and switched off in this release.** The **Polar alignment** button in the top **Tools** bar and **Session → Polar alignment…** cannot be clicked, and their tooltip says why. The assistant works with a scripted mount and with telescope simulators, but nobody has tried it on a real mount yet. This section describes it as it is built. You can [practise it indoors](#practise-a-polar-alignment) with drawn stars and a telescope simulator.
 
 The **Polar alignment assistant** helps you point your mount's polar axis at the celestial pole. SeleneWatch measures how far off the axis is and guides your adjustments with the altitude and azimuth knobs.
 
@@ -1724,6 +1724,21 @@ The line below the controls says what is missing, or that the picture follows th
 - **A crooked mount:** set **Polar axis too high** and **Polar axis too far east**. The simulator still believes that it stands perfectly, so the solved position differs from the one that it reports, as with a real mount before its polar alignment.
 - **Left out:** star trails, the Moon and the planets, and a tube that bends.
 
+#### Practise a polar alignment
+
+With the simulated stars and a telescope simulator you can go through the whole [polar alignment](#polar-alignment-assistant) at your desk, also by day. No real mount moves. You set how crooked the simulated mount stands, so you can see whether the assistant finds it.
+
+1. Prepare the camera as above: **Picture: Stars**, ASTAP, your place, and the telescope simulator under **Guiding**.
+2. Set **Polar axis too high** and **Polar axis too far east**, for example 30′ and −45′. Start **Preview** with an exposure of about one second.
+3. Press **Polar alignment** in the **Tools** bar. The window says **Simulation**. Press **Connect**, then **Prepare the simulator**. That gives the simulator your place, switches its tracking on and turns it to pole home. The simulator keeps your place afterwards.
+4. Press **Check home and review slews** and go on as with a real mount: confirm, approve each slew, and wait for the three solves.
+5. In the last window, turn the **Simulated knobs** as the assistant asks. Each press moves the axis by 1′ or 10′, and a button that you hold down repeats. The two values in the camera's panel change with them: when both are near 0, the simulated mount stands straight.
+
+- **To see a failed solve,** tick **Hide the stars, as clouds would**, in the run or beside the knobs. Clear it, and retry.
+- **For a new run,** press **Measure again** and there **Prepare the simulator**.
+- **The button stays grey** without the testing tools, with **Picture: Moon**, with a real camera, or when a real mount or SeleneWatch's own **Simulated mount** is chosen. Its tooltip says what is missing.
+- **It cannot show** how a real mount, its driver, its cables and its knobs behave. The assistant for real mounts therefore stays switched off.
+
 Every file made with this camera says that it is test data.
 
 ---
@@ -1762,7 +1777,7 @@ Every file made with this camera says that it is test data.
 | **Impact flashes** | Automated tests, test flashes added to real lunar recordings to measure the faintest caught, and NASA MSFC's public-domain 17 March 2013 Mare Imbrium lunar impact flash recording replayed through the flashes watch (detected across 12 frames, 81.3 σ). Used on two real earthshine watches, with telescopes of 80 mm and 8 inches. [What was measured](FLASH_DETECTION.md#what-was-measured). **Waiting for a flash confirmed by two telescopes** |
 | **Watch lunar flashes together (experimental)** | Go server conformance tests (7 golden vectors, stale-notice quota isolation, TTL clamping, `410 Gone` cursor expiry, revocation, unpruned audit export), local 6-node `SeleneWatchTestNode.exe` simulator fleet, live notice-burst simulation, C++ `collab_cache/` scratch disk-hold & 4-guard recovery check on synthetic drifting frames (raw SER round-trip, faint Gaussian recovery, quiet negative, 1-px cosmic-ray and hot-pixel rejection), and end-to-end Host/Client/nightly report generation with zero leaked bearer tokens. **Waiting for a real multi-site night at separate telescopes** |
 | **Lunar Atlas** | Automated tests of offline NASA LRO/LOLA plate solving, libration/ephemeris projection, phase-correlation live drift tracking, LOLA elevation profiles, camera-framing/guiding-lock integration, and packaged `--check-lunar-maps` verification; tested on real lunar recordings (a close-up of the Alps, full-disk lunar captures) |
-| **Polar alignment** | Automated tests of visibility planning, refraction, five-view checks, knob feedback, live preflight/checklists, rough-start 8° checks, slow serial preflight, and supervised moves with a scripted mount and EQMOD Simulator. **Switched off in this release: waiting for a physical mount** |
+| **Polar alignment** | Automated tests of visibility planning, refraction, five-view checks, knob feedback, live preflight/checklists, rough-start 8° checks, slow serial preflight, and supervised moves with a scripted mount and EQMOD Simulator. Whole alignments with drawn stars, ASTAP and the ASCOM telescope simulator, in both hemispheres: every error that was set was found within 1′ and corrected. **Switched off in this release: waiting for a physical mount** |
 | **Guiding** | Automated tests with a simulated mount, drift followed on lunar recordings, and the ASCOM simulator. **Waiting for a whole night of guiding under the Moon** |
 | **Cameras** | ZWO ASI120MM Mini on the bench (8 and 16 bit, half-hour runs) and outdoors; QHYCCD 5L-II colour and ToupTek cameras tested on hardware. Player One with automated tests and its library found on Windows; **waiting for a real camera** |
 | **Measure** | Automated tests with known pixel values, a recorded crescent and simulated lunar edges |

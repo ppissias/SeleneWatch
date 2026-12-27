@@ -26,7 +26,9 @@ class HorizonDialog final : public QDialog
 {
     Q_OBJECT
 public:
-    HorizonDialog(const ObservingSite& site, const QString& clockRecord, QWidget* parent = nullptr, Guider* guider = nullptr);
+    // simulated: practice with a telescope simulator and drawn stars (Feature-124).
+    HorizonDialog(const ObservingSite& site, const QString& clockRecord, QWidget* parent = nullptr, Guider* guider = nullptr,
+        bool simulated = false);
     // mountReady: connected, equatorial, unparked, tracking and not guiding.
     // live: an idle Preview from a live camera that can measure.
     void setEquipment(QString mount, bool connected, bool mountReady, bool live, QString connectDriver = {});
@@ -36,6 +38,8 @@ signals:
     void startRequested(const PolarPlan& plan, std::optional<MountPointing> verifiedHome = {});
     void connectMountRequested();
     void configureSolverRequested();
+    // Practice only: bring the telescope simulator to where a run starts.
+    void prepareSimulatorRequested();
     void siteRequested();
     // The observer chose to replace the saved site's latitude and longitude
     // with the mount's ASCOM values. Nothing is sent to the mount.
@@ -60,6 +64,9 @@ private:
     QLabel *homeStatus_, *siteStatus_, *viewsStatus_;
     bool solverReady_ = false, mountReady_ = false, cameraReady_ = false;
     Guider* guider_;
+    const bool simulated_;
+    bool preparing_ = false; // The simulator was sent to pole home a moment ago.
+    QPushButton* prepare_ = nullptr;
     QTimer* debounce_ = nullptr;
     CollapsibleSection* manual_;
     QPushButton* recommend_;

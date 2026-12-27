@@ -7,6 +7,8 @@
 #include <QtCore/QTimeZone>
 #include <QtCore/QTimer>
 #include <QtWidgets/QCheckBox>
+#include <QtWidgets/QGridLayout>
+#include <QtWidgets/QGroupBox>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QSpinBox>
@@ -78,7 +80,7 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
     const PolarCapture& lastCapture, QWidget* parent)
     : QDialog(parent), plan_(std::move(plan)), input_(std::move(input)), samples_(std::move(samples))
 {
-    setWindowTitle("Polar alignment · Adjust the knobs");
+    setWindowTitle(plan_.simulated ? "Polar alignment · Simulation · Adjust the knobs" : "Polar alignment · Adjust the knobs");
     setMinimumWidth(600);
     auto* layout = new QVBoxLayout(this);
     auto label = [&](const char* name, QString text = {}) {
@@ -95,8 +97,9 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
     steps_->setObjectName("polarSteps");
     steps_->setTextFormat(Qt::RichText);
     layout->addWidget(steps_);
-    label("polarIntro","Measurement complete. No more slews. Sidereal tracking continues. Watch clearance. "
-        "Return to the plan for a new approved measurement.");
+    label("polarIntro",plan_.simulated ? "Simulation · The simulated mount was measured, no real one. Turn the simulated knobs below as asked."
+        : "Measurement complete. No more slews. Sidereal tracking continues. Watch clearance. "
+          "Return to the plan for a new approved measurement.");
     total_ = label("polarTotal");
     auto big = total_->font();
     big.setPointSizeF(big.pointSizeF()*2.2);
@@ -109,8 +112,9 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
     medium.setBold(true);
     knobs_->setFont(medium);
     summary_ = label("polarDone");
-    summary_->setText("Done · The alignment is within your goal. Next: return the mount to pole home on the "
-        "controller before a new run, and calibrate guiding again.");
+    summary_->setText(plan_.simulated ? "Done · The simulated mount is within your goal. No real mount was measured."
+        : "Done · The alignment is within your goal. Next: return the mount to pole home on the "
+          "controller before a new run, and calibrate guiding again.");
     summary_->setStyleSheet(QString("color:%1;").arg(polarStageColour(PolarStage::Adjust).name()));
     summary_->hide();
     step_ = label("polarStep");
@@ -124,6 +128,7 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
     history_ = label("polarHistory");
     feedback_ = label("polarCorrection");
     age_ = label("polarAge");
+    if (input_.simulation) layout->addWidget(makeKnobs());
     projection_ = new PolarProjection(plan_,this);
     layout->addWidget(projection_);
     projection_->hide();
@@ -151,14 +156,15 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
     hint->addWidget(tolerance_);
     hint->addWidget(makeHelpIcon(tolerance_));
     layout->addLayout(hint);
-    label("polarCalibration","Calibrate guiding again after alignment.");
+    if (!plan_.simulated) label("polarCalibration","Calibrate guiding again after alignment.");
     auto* actions = new QHBoxLayout;
     solve_ = new QPushButton;
     solve_->setObjectName("measurePolar");
     again_ = new QPushButton("Measure again");
     again_->setObjectName("measureAgain");
-    again_->setToolTip("Close this window and open a new supervised live run with the same plan. "
-        "Return the mount to pole home on the controller first.");
+    again_->setToolTip(plan_.simulated ? "Close this window and open a new run with the same plan. Bring the simulator to pole home there."
+        : "Close this window and open a new supervised live run with the same plan. "
+          "Return the mount to pole home on the controller first.");
     auto* close = new QPushButton("Back to plan");
     for (auto* button : {solve_,again_,close})
     {
@@ -205,6 +211,39 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
     updateStep();
     fitContents();
     if (continuous_) refresh_->start(2000);
+}
+
+// The knobs of a real base have no scale. These turn by a known amount, so that a small
+// error can be set right without trying.
+QWidget* PolarAlignmentDialog::makeKnobs()
+{
+    auto* box = new QGroupBox("Simulated knobs");
+    box->setObjectName("simulatedKnobs");
+    auto* grid = new QGridLayout(box);
+    const auto knob = [&](int row, const QString& name, const char* id, const QString& less, const QString& more, bool altitude) {
+        grid->addWidget(new QLabel(name),row,0);
+        int column = 1;
+        for (const int minutes : {-10,-1,1,10})
+        {
+            auto* button = new QPushButton(QString("%1 %2′").arg(minutes < 0 ? less : more).arg(std::abs(minutes)));
+            button->setObjectName(QString("%1%2").arg(id).arg(minutes));
+            button->setAutoDefault(false);
+            button->setAutoRepeat(true);
+            button->setAutoRepeatInterval(150);
+            connect(button,&QPushButton::clicked,this,[this,altitude,minutes] {
+                knobTurned_ = steady_clock::now();
+                input_.simulation->turnKnobs(altitude ? minutes : 0,altitude ? 0 : minutes);
+            });
+            grid->addWidget(button,row,column++);
+        }
+    };
+    knob(0,"Altitude","knobAltitude","Lower","Raise",true);
+    knob(1,"Azimuth","knobAzimuth","West","East",false);
+    auto* hidden = new QCheckBox("Hide the stars, as clouds would");
+    hidden->setObjectName("simulatedClouds");
+    connect(hidden,&QCheckBox::toggled,this,[this](bool on) { input_.simulation->hideStars(on); });
+    grid->addWidget(hidden,2,0,1,5);
+    return box;
 }
 
 void PolarAlignmentDialog::reject()
@@ -342,6 +381,7 @@ void PolarAlignmentDialog::refresh()
     nearby_->setEnabled(false);
     showPolarStage(banner_,PolarStage::Imaging,"Taking a fresh image · Keep adjusting");
     PolarCapture capture;
+    capture.simulated = plan_.simulated;
     capture.wantImage = true;
     capture.unavailable = input_.unavailable;
     capture.progress = [this](const QString& progress) {
@@ -354,6 +394,7 @@ void PolarAlignmentDialog::refresh()
     };
     const auto now = input_.utc();
     if (nearby_->isChecked()) capture.hint = polarHint(plan_, nextPolarField(plan_,samples_,now), now);
+    const auto began = steady_clock::now();
     input_.capture(capture);
     busy_ = false;
     nearby_->setEnabled(true);
@@ -365,6 +406,13 @@ void PolarAlignmentDialog::refresh()
     details_->setText(capture.message);
     error_ = input_.unavailable();
     if (exposureUnknown_ || !error_.isEmpty()) restart_ = true;
+    // The stars of a new place take a moment to draw, and one can turn the simulated knobs
+    // much faster than real ones. That is no failed solve.
+    if (!capture.sample && continuous_ && !restart_ && error_.isEmpty() && knobTurned_ > began-2s)
+    {
+        refresh_->start(1000);
+        return updateStep();
+    }
     if (!capture.sample && error_.isEmpty()) error_ = "No new measurement. Check the stars, then resume feedback.";
     if (error_.isEmpty())
     {

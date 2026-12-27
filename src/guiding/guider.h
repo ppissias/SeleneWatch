@@ -65,6 +65,7 @@ struct GuideStatus
 {
     std::string mountName;
     bool mountConnected{false};
+    bool mountIsSimulator{false}; // The connected one, from its driver.
     MountState mount;
     // The last failure to connect or to talk to the mount. Empty when none.
     std::string mountError;

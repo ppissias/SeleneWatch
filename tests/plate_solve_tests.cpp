@@ -402,7 +402,7 @@ private slots:
     {
         PlateSolveSettings settings;
         settings.astap = QCoreApplication::applicationFilePath();
-        for (int kind = 0; kind < 4; ++kind)
+        for (int kind = 0; kind < 5; ++kind)
         {
             PolarCapture capture;
             PlateSolveDialog dialog({0.096,"Live camera",{0.001},[] { return true; },{},&capture},settings,nullptr);
@@ -412,6 +412,7 @@ private slots:
                 f->steadyTimestamp = std::chrono::steady_clock::now();
                 f->replayed = kind == 0;
                 f->testSource = kind == 1;
+                capture.simulated = kind == 4; // Practice takes only drawn stars.
                 f->timestampKnown = kind != 2;
                 f->fallbackTiming = kind == 3;
                 dialog.preview(f,false);

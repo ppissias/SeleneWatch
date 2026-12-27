@@ -38,6 +38,7 @@ private:
     void record(const QString& text);
     void describe(const MountPointing& p);
     // The solved centre, its distance from where the mount pointed, and a thumbnail.
+    void checkHomeAgain(bool forgetHome);
     void showResult(size_t index, const PolarSample& sample, StarPosition expected, const QImage& image);
     const PolarPlan plan_;
     Guider& guider_;
@@ -64,6 +65,7 @@ private:
     QCheckBox *confirm_, *each_, *miss_;
     QCheckBox* blindRetry_ = nullptr;
     QPushButton* recheck_ = nullptr;
+    QPushButton* prepare_ = nullptr; // Practice only.
     QCheckBox* homeConfirm_ = nullptr;
     QTimer* timer_;
 };

@@ -14,7 +14,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-100 — A search for faint flashes](#feature-100--a-search-for-faint-flashes) | Built, and on by default since [Feature-112](implemented%20features.md#feature-112--three-checks-side-by-side-and-one-recording-for-each-flash): Monitoring also searches the whole picture for flashes too faint for the detection and lists them in the nightly report. Open: a whole night at the telescope, and candidates in Watch together. |
 | Future enhancements | [Feature-101 — A Python client for group watches](#feature-101--a-python-client-for-group-watches) | Built: one Python file, with examples, for people who want to take part in Watch together with their own program. Open: a first user and a real watch. |
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Built with [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch): the prompt for a question. Proposal: commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
-| Future enhancements | [Feature-124 — A simulated sky for the polar alignment assistant](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant) | In work, on a branch of its own: the simulated camera shows star fields that a plate solver can solve, and the mount stands crooked by a known amount. The polar alignment assistant itself follows. |
+| Future enhancements | [Feature-124 — A simulated sky for the polar alignment assistant](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant) | **Built** on a branch of its own: the whole polar alignment can be practised with drawn stars and a telescope simulator. Open: whether it becomes part of a release. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1754,7 +1754,7 @@ These recent areas were read closely and showed no actionable observer-facing bu
 
 ## Feature-124 — A simulated sky for the polar alignment assistant
 
-**Status: steps 1 and 2 are built on the branch `feature-124-simulated-sky` (27 December 2026), see [what was built](#what-was-built-for-steps-1-and-2).** Asked for by the maintainer: a simulator to validate the polar alignment assistant of [Feature-78](#feature-78--polar-alignment-and-pointing-to-the-moon). At the time of the proposal the simulated camera, the simulated mounts and the assistant existed; the camera had to show star fields that a plate solver can solve.
+**Status: all four steps are built on the branch `feature-124-simulated-sky` (27 December 2026), see [steps 1 and 2](#what-was-built-for-steps-1-and-2) and [steps 3 and 4](#what-was-built-for-steps-3-and-4). The maintainer has not tried it yet.** Asked for by the maintainer: a simulator to validate the polar alignment assistant of [Feature-78](#feature-78--polar-alignment-and-pointing-to-the-moon). At the time of the proposal the simulated camera, the simulated mounts and the assistant existed; the camera had to show star fields that a plate solver can solve.
 
 ### How Feature-124 fits
 
@@ -1844,6 +1844,42 @@ Each step can be used by itself.
 
 **Measured:** ASTAP solved all seven fields of the tests: both hemispheres, turned, mirrored, and with an axis that is up to 2.5° off. The centre was within 0.2″ of the calculated direction. In the window, with the simulator of the ASCOM Platform, the solved position agreed within 1″ with a straight mount. With a mount 2.8° off it agreed within 6″, because its stars really drift by about 0.75″ a second while one solves and compares.
 
+#### What was built for steps 3 and 4
+
+- **The exception.** With the testing tools, the simulated camera, **Picture: Stars** and a telescope simulator under **Guiding**, the **Polar alignment** button works and opens the assistant as **Simulation**. In every other case it stays grey, and with the testing tools on its tooltip says what is missing.
+- **No real mount can move.** The run asks for all of this again before every slew and ten times a second in between. It also asks the connected mount itself whether it is a simulator, by the driver that it was connected with and not by what the window shows. A simulated run solves only simulated frames, and a real run only real ones.
+- **One flag in the plan** (`PolarPlan::simulated`) goes through the whole run. It changes the words, and it leaves out the check of the Sun. Nothing else differs from a run with a real mount.
+- **Prepare the simulator** was not in the proposal. A run starts at pole home, and the ASCOM simulator starts somewhere else, with another place and without tracking. The button gives it the observer's place, switches its tracking on and turns it to pole home. The simulator keeps that place. The windows wait three seconds after it: with its new place the simulator can seem to be home before it starts to move, and a run that began in that moment was refused once in the tests.
+- **Simulated knobs,** 1′ and 10′ in each direction, in the window that asks for them. They change the two values in the camera's panel, so the true error can be read there at any time.
+- **Hide the stars, as clouds would,** in the run and beside the knobs.
+- **A turn of the knobs is no failed solve.** The stars of the new place need a moment to be drawn. If an image falls into that moment, the assistant takes another one by itself.
+- **`kPolarSimulationEnabled` is true on the branch,** other than proposed, so that the maintainer can try it. False takes the practice out of a release. The assistant for real mounts stays switched off as before.
+- **Left out:** the **Random error** button.
+
+**Measured with calculated views,** without camera and solver: three latitudes (50° and 28° north, 35° south), three and five views, eight errors up to 3.9°, six plans each. The assistant found the error within 0.04′, and less than 0.02′ was left after the knobs. With one knob turned the wrong way on purpose, the error grew as it should.
+
+**Measured in the real windows,** with ASTAP and the simulator of the ASCOM Platform, while the Sun was up at the invented place:
+
+| Set: too high, too far east | Place | Views | Found | Left after the knobs |
+| --- | --- | --- | --- | --- |
+| 35′, 50′ | 50° north | 3 | 35′, 50′ | 0′, 0′ |
+| −42′, −28′ | 50° north | 3 | −42′, −28′ | 0′, 0′ |
+| 26′, −61′ | 35° south | 3 | 26′, −61′ | 0′, 0′ |
+| −33′, 47′ | 35° south | 3 | −33′, 47′ | 0′, 0′ |
+| 0′, 0′ | 50° north | 3 | within 1′ | 0′, 0′ |
+| 100′, −150′ | 50° north | 5 | 100′, −150′ | 0′, 0′ |
+
+The window shows whole arcminutes and the knobs turn by whole arcminutes, so 0′ means less than about 1′. The limit of 1′ from the proposal was right. One run takes about 50 seconds.
+
+**STOP** during a slew, a simulator that is disconnected during a slew, and another picture during a slew ended the run, and the simulator stood still. Hidden stars failed one solve of the run and one beside the knobs, and both went on afterwards.
+
+**Findings in the assistant:**
+
+1. **A misleading message with a very crooked mount.** With an axis almost 4° off and a view near the pole, the assistant refuses with "The measured turn does not match the plan. Check the RA direction and step." It measures the turn around the true pole, which is not good enough there. Refusing is right, but the message should also name the rough alignment. It happened in 2 of the 288 calculated plans, both at 28° north. In 6 others a view ended up lower than 15°, and there the message was right. Not changed.
+2. **A field at the limit.** With an ASI120MM at 600 mm (0.46° × 0.34°), ASTAP once did not solve a frame with 13 stars. The run then waits for a retry, as it should.
+
+**A proposal to make it simpler:** the run window still has an older path, "EQMOD simulator", with invented solutions. It has no button, and only tests open it. The practice does the same with real solutions, so the older path could go.
+
 ### When it is right
 
 - ASTAP solves the drawn fields in both hemispheres, turned and mirrored, and the direction agrees with ERFA.
@@ -1862,7 +1898,7 @@ Each step can be used by itself.
 | May it run by day, without the check for darkness? | Yes, in the simulation only (proposed and agreed on 27 December 2026) |
 | One simulated camera or two? | One, as recommended (27 December 2026) |
 | When? | Now, on a branch of its own, so that 2026.12-04 can be published without it (27 December 2026) |
-| Is it part of a release, or only a tool for development? | **Open.** It is built so that one constant decides, like `kPolarAlignmentEnabled`, and it starts switched off. The packages of 2026.12-04 do not contain it |
+| Is it part of a release, or only a tool for development? | **Open.** One constant decides, `kPolarSimulationEnabled`. It is on in the branch, and needs the testing tools as well. The packages of 2026.12-04 do not contain it |
 
 ## Ideas not yet proposed
 

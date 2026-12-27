@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <stdexcept>
 #include <string_view>
+#include <thread>
 
 bool isAscomSimulator(const std::string& progId)
 {
@@ -318,6 +320,8 @@ AscomMount::AscomMount(std::string progId)
 
 AscomMount::~AscomMount() = default;
 
+bool AscomMount::simulator() const { return isAscomSimulator(progId_); }
+
 std::unique_ptr<AscomMount> AscomMount::setupSimulator()
 {
     auto mount = std::make_unique<AscomMount>("EQMOD_SIM.Telescope");
@@ -446,7 +450,7 @@ void AscomMount::stopTracking()
     driver_->telescope.put(L"Tracking", off);
 }
 
-struct AscomSimulatorPosition::Reader
+struct AscomSimulator::Reader
 {
     explicit Reader(const std::string& progId)
         : apartment(COINIT_MULTITHREADED)
@@ -458,7 +462,7 @@ struct AscomSimulatorPosition::Reader
     bool hasPier{true};
 };
 
-AscomSimulatorPosition::AscomSimulatorPosition(const std::string& progId)
+AscomSimulator::AscomSimulator(const std::string& progId)
 {
     if (!isAscomSimulator(progId)) throw std::invalid_argument(progId + " is not a telescope simulator.");
     reader_ = std::make_unique<Reader>(progId);
@@ -469,9 +473,9 @@ AscomSimulatorPosition::AscomSimulatorPosition(const std::string& progId)
 }
 
 // Released without a disconnect: the program's own mount connection may still use the simulator.
-AscomSimulatorPosition::~AscomSimulatorPosition() = default;
+AscomSimulator::~AscomSimulator() = default;
 
-AscomSimulatorPosition::Position AscomSimulatorPosition::read()
+AscomSimulator::Position AscomSimulator::read()
 {
     Dispatch& telescope = reader_->telescope;
     Position position;
@@ -483,6 +487,30 @@ AscomSimulatorPosition::Position AscomSimulatorPosition::read()
         try { position.beyondPole = telescope.getInt(L"SideOfPier") == 1; }
         catch (const std::runtime_error&) { reader_->hasPier = false; }
     return position;
+}
+
+void AscomSimulator::toPoleHome(double latitudeDeg, double longitudeDeg)
+{
+    Dispatch& telescope = reader_->telescope;
+    const auto set = [&](const wchar_t* name, VARIANT value) {
+        Variant wanted;
+        wanted.value = value;
+        telescope.put(name, wanted);
+    };
+    if (telescope.getBool(L"AtPark")) telescope.call(L"Unpark", {});
+    const bool moved = std::abs(telescope.getDouble(L"SiteLatitude") - latitudeDeg) > 1e-6 || std::abs(telescope.getDouble(L"SiteLongitude") - longitudeDeg) > 1e-6;
+    if (moved)
+    {
+        set(L"SiteLatitude", doubleVariant(latitudeDeg));
+        set(L"SiteLongitude", doubleVariant(longitudeDeg));
+        // Its sidereal time follows with its next own step.
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
+    set(L"Tracking", boolVariant(true));
+    // Six hours before the meridian the counterweight hangs down. The place beside the
+    // pole gives the hour angle a meaning.
+    const double ra = std::fmod(telescope.getDouble(L"SiderealTime") + 6 + 24, 24.0);
+    telescope.call(L"SlewToCoordinatesAsync", {doubleVariant(ra), doubleVariant(std::copysign(89.95, latitudeDeg))});
 }
 
 bool ascomAvailable()
@@ -538,16 +566,17 @@ std::optional<MountPointing> AscomMount::pointing() { return {}; }
 void AscomMount::pulseGuide(GuideDirection, int) {}
 void AscomMount::stopTracking() {}
 
-struct AscomSimulatorPosition::Reader
+struct AscomSimulator::Reader
 {
 };
 
-AscomSimulatorPosition::AscomSimulatorPosition(const std::string&)
+AscomSimulator::AscomSimulator(const std::string&)
 {
     throw std::runtime_error("This build of SeleneWatch has no ASCOM adapter.");
 }
-AscomSimulatorPosition::~AscomSimulatorPosition() = default;
-AscomSimulatorPosition::Position AscomSimulatorPosition::read() { return {}; }
+AscomSimulator::~AscomSimulator() = default;
+AscomSimulator::Position AscomSimulator::read() { return {}; }
+void AscomSimulator::toPoleHome(double, double) {}
 
 bool ascomAvailable()
 {

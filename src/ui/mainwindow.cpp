@@ -595,14 +595,9 @@ void MainWindow::arrangeTopControls()
         "Open or hide the floating Camera settings window for the selected camera (can also be docked by dragging).");
     toolGuidingButton_ = makeToolBtn("Guiding", "toolGuidingButton",
         "Open or hide the floating Feature lock & Guiding instrument window (Moon & planets; can also be docked by dragging).");
-    toolPolarButton_ = makeToolBtn("Polar alignment", "toolPolarButton",
-        kPolarAlignmentEnabled
-            ? "Polar alignment assistant: check the camera, plate solver and mount, mark obstructions, "
-              "plan three views and turn the knobs until the mount's axis points at the pole."
-            : kPolarAlignmentDisabledTip);
+    toolPolarButton_ = makeToolBtn("Polar alignment", "toolPolarButton", {}); // See updatePolarEntry.
     toolPolarButton_->setCheckable(false);
     toolPolarButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    toolPolarButton_->setEnabled(kPolarAlignmentEnabled);
     connect(toolPolarButton_,&QToolButton::clicked,this,&MainWindow::openPolarAlignment);
     toolDisplayButton_ = makeToolBtn("Display", "toolDisplayButton",
         "Open or hide the floating live Display stretch window (screen only; raw recordings and detection are unchanged).");
@@ -1074,6 +1069,7 @@ void MainWindow::applyTestingTools(bool on)
     if (captureStorageDialog_) captureStorageDialog_->setTestingTools(on);
     session_->setTestingTools(on);
     rebuildSourceList();
+    updatePolarEntry();
     updateControls();
 }
 
@@ -2584,11 +2580,8 @@ void MainWindow::setupSessionMenu()
     sessionMenu->setToolTipsVisible(true);
     polarAction_ = sessionMenu->addAction(polarMark(),"Polar alignment…");
     polarAction_->setObjectName("polarAlignmentAction");
-    polarAction_->setToolTip(kPolarAlignmentEnabled
-        ? "Plan three star fields around your obstructions and align the mount's polar axis."
-        : kPolarAlignmentDisabledTip);
-    polarAction_->setEnabled(kPolarAlignmentEnabled);
     connect(polarAction_,&QAction::triggered,this,&MainWindow::openPolarAlignment);
+    updatePolarEntry();
     auto* schedule = sessionMenu->addAction("Schedule a recording…");
     schedule->setObjectName("scheduleAction");
     connect(schedule, &QAction::triggered, this, &MainWindow::onScheduleRecording);
@@ -2931,12 +2924,13 @@ void MainWindow::configurePlateSolving(QWidget* parent)
 
 void MainWindow::openPolarAlignment()
 {
-    if (!kPolarAlignmentEnabled) return;
     bool reopen;
     do
     {
         reopen = false;
-        HorizonDialog dialog(site_, QString::fromStdString(session_->clockRecord()), this, &session_->guider());
+        const bool practice = polarPractice();
+        if (!kPolarAlignmentEnabled && !practice) return;
+        HorizonDialog dialog(site_, QString::fromStdString(session_->clockRecord()), this, &session_->guider(), practice);
         auto solver = [&] {
             std::optional<bool> result;
             if (testedSettings_ && *testedSettings_ == plateSolveSettings_ &&
@@ -2966,6 +2960,7 @@ void MainWindow::openPolarAlignment()
                 else if (g.mount.slewing) mount += " · Slewing";
                 else if (!g.mount.tracking) mount += " · Tracking off";
                 else if (!g.liveConnection) mount += " · No slew access";
+                else if (practice && !g.mountIsSimulator) mount += " · No telescope simulator";
                 else
                 {
                     mount += " · Tracking";
@@ -2973,7 +2968,7 @@ void MainWindow::openPolarAlignment()
                 }
             }
             const bool live = activeCamera() && session_->cameraSettingsEditable() && latestFrame_ &&
-                !latestFrame_->testSource && !latestFrame_->replayed && latestFrame_->timestampKnown &&
+                latestFrame_->testSource == practice && !latestFrame_->replayed && latestFrame_->timestampKnown &&
                 !latestFrame_->fallbackTiming && !session_->schedule();
             dialog.setEquipment(mount,connected,ready,live,canConnect ? ascomDriver_ : QString{});
         };
@@ -2991,6 +2986,7 @@ void MainWindow::openPolarAlignment()
             onConnectMount();
             equipment();
         });
+        connect(&dialog,&HorizonDialog::prepareSimulatorRequested,this,&MainWindow::simulatorToPoleHome);
         connect(&dialog,&HorizonDialog::configureSolverRequested,this,[&] {
             configurePlateSolving(&dialog);
             solver();
@@ -3033,13 +3029,18 @@ void MainWindow::runPolarAlignment(const PolarPlan& plan, QWidget* parent, std::
     auto readiness = [this,run,camera,settings,guide,site,size,&plan](bool moving) -> QString {
         if (!camera || !latestFrame_ || session_->runId() != run || activeCamera() != camera)
             return "Close the planner, start Preview with a live camera and reopen polar alignment.";
+        // Drawn stars never move a real mount, and no real mount is aligned by them.
+        if (plan.simulated ? !polarPractice() : !kPolarAlignmentEnabled)
+            return "The simulation needs the testing tools, the simulated camera with the stars and a telescope simulator.";
+        if (plan.simulated && !session_->guider().status().guide.mountIsSimulator)
+            return "The connected mount is no telescope simulator. The simulation moves nothing else.";
         if ((startWhenRead_ || session_->recordingStartPending() || mountStartBlocked() ||
             !session_->finishingWork().isEmpty() || settings != plateSolveSettings_))
             return "Check solver settings and finish pending session work before starting again.";
         if (session_->schedule()) return "Cancel the scheduled recording before alignment.";
         if (!session_->cameraSettingsEditable()) return "Stop recording or monitoring and use live camera Preview.";
         if (camera->controls()->liveEditPending()) return "Wait for the camera to confirm its settings.";
-        if (latestFrame_->testSource || latestFrame_->replayed || !latestFrame_->timestampKnown
+        if (latestFrame_->testSource != plan.simulated || latestFrame_->replayed || !latestFrame_->timestampKnown
             || latestFrame_->fallbackTiming || latestFrame_->blip || session_->blipBusy())
             return "Use live Preview with UTC timestamps and no test flashes.";
         if (site != site_ || site.latitudeDeg != plan.latitude || site.longitudeDeg != plan.longitude
@@ -3070,6 +3071,12 @@ void MainWindow::runPolarAlignment(const PolarPlan& plan, QWidget* parent, std::
     input.unavailable = [readiness] { return readiness(false); };
     input.capture = [this,settings](PolarCapture& capture) { solvePreview(settings,polar_,&capture); };
     input.discardCalibration = [this] { session_->guider().discardForPolarAlignment(); };
+    const auto hideStars = [this](bool hidden) { simulatedCamera_->sky().hideStars(hidden); };
+    const auto clearSky = qScopeGuard([&] { hideStars(false); });
+    if (plan.simulated)
+        input.simulation = PolarAlignmentDialog::Simulation{
+            [this](double up, double east) { simulatedCamera_->turnKnobs(up,east); }, hideStars,
+            [this] { simulatorToPoleHome(); }};
     const auto installed = [&](bool watney) {
         const auto files = inspectSolver(watney ? settings.watney : settings.astap,watney);
         return files.executable && (files.database || (testedSettings_ && *testedSettings_ == settings &&

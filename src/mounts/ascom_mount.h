@@ -35,6 +35,7 @@ public:
     AscomMount& operator=(const AscomMount&) = delete;
 
     [[nodiscard]] std::string name() const override { return progId_; }
+    [[nodiscard]] bool simulator() const override;
     void connect() override;
     void disconnect() override;
     [[nodiscard]] MountState state() override;
@@ -55,10 +56,10 @@ private:
 
 // Feature-118: where a telescope simulator points, for the simulated camera. A
 // connection of its own beside AscomMount's: the simulators share their state between
-// programs. It only reads; a real mount is refused, so that nothing here can ever
-// disturb one. Create, use and destroy it on one thread. Errors are thrown with the
-// reason.
-class AscomSimulatorPosition
+// programs. A real mount is refused, so that nothing here can ever disturb one. It reads,
+// and it can bring the simulator to where a polar alignment starts (Feature-124). Create,
+// use and destroy it on one thread. Errors are thrown with the reason.
+class AscomSimulator
 {
 public:
     struct Position
@@ -67,11 +68,14 @@ public:
         double siderealDeg{0}; // Of the simulator's own clock and place.
         bool beyondPole{false}; // The other side of the pier: the tube is upside down.
     };
-    explicit AscomSimulatorPosition(const std::string& progId);
-    ~AscomSimulatorPosition();
-    AscomSimulatorPosition(const AscomSimulatorPosition&) = delete;
-    AscomSimulatorPosition& operator=(const AscomSimulatorPosition&) = delete;
+    explicit AscomSimulator(const std::string& progId);
+    ~AscomSimulator();
+    AscomSimulator(const AscomSimulator&) = delete;
+    AscomSimulator& operator=(const AscomSimulator&) = delete;
     [[nodiscard]] Position read();
+    // Unparks it, gives it this place, switches its tracking on and starts the slew to
+    // pole home: the tube along the polar axis, the counterweight down.
+    void toPoleHome(double latitudeDeg, double longitudeDeg);
 
 private:
     struct Reader;

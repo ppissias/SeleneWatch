@@ -13,6 +13,8 @@
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QTimer>
+#include <QtGui/QAction>
+#include <QtWidgets/QToolButton>
 
 #include <cmath>
 
@@ -61,10 +63,41 @@ QString MainWindow::starNote() const
     return note;
 }
 
+bool MainWindow::polarPractice() const
+{
+    return kPolarSimulationEnabled && testingTools_ && selectedCamera() == simulatedCamera_
+        && simulatedCamera_->skySettings().picture == SimulatedPicture::Stars
+        && guidingPanel_->mountKind() == GuidingPanel::MountKind::Ascom && isAscomSimulator(ascomDriver_.toStdString());
+}
+
+void MainWindow::updatePolarEntry()
+{
+    if (!toolPolarButton_ || !polarAction_) return; // The window is still being built.
+    const bool practice = polarPractice();
+    QString tip = practice ? "Practise the polar alignment with the simulated stars and the telescope simulator. No real mount moves."
+        : kPolarAlignmentEnabled ? "Polar alignment assistant: check the camera, plate solver and mount, mark obstructions, "
+          "plan three views and turn the knobs until the mount's axis points at the pole."
+        : kPolarAlignmentDisabledTip;
+    if (kPolarSimulationEnabled && testingTools_ && !practice)
+        tip += " To practise it, choose the simulated camera with Picture: Stars, and under Guiding a telescope simulator of ASCOM or EQMOD.";
+    toolPolarButton_->setToolTip(tip);
+    toolPolarButton_->setWhatsThis(tip);
+    toolPolarButton_->setEnabled(kPolarAlignmentEnabled || practice);
+    polarAction_->setToolTip(tip);
+    polarAction_->setWhatsThis(tip);
+    polarAction_->setEnabled(kPolarAlignmentEnabled || practice);
+}
+
+void MainWindow::simulatorToPoleHome()
+{
+    if (polarPractice() && telescopeFollower_) telescopeFollower_->toPoleHome();
+}
+
 // Called when a source is chosen or started, and then every second while it is the
 // simulated camera, so that a change of the mount under Guiding is followed as well.
 void MainWindow::followMountInSimulation()
 {
+    updatePolarEntry();
     if (selectedCamera() != simulatedCamera_)
     {
         simulatedMountTimer_->stop();

@@ -114,6 +114,7 @@ public:
         std::function<SimulatedPointing::Clock::time_point()> clock = &SimulatedPointing::Clock::now);
 
     [[nodiscard]] std::string name() const override { return "Simulated mount"; }
+    [[nodiscard]] bool simulator() const override { return true; }
     void connect() override;
     void disconnect() override;
     [[nodiscard]] MountState state() override;

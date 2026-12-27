@@ -2,6 +2,7 @@
 #include "simulation/star_catalogue.h"
 #include "simulation/telescope_follower.h"
 #include "sky/plate_solve.h"
+#include "sky/polar_alignment.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -107,6 +108,9 @@ private slots:
     void saysWhyThereAreNoStars();
     void looksWhereErfaSays_data();
     void looksWhereErfaSays();
+    void onlyPracticeIgnoresTheSun();
+    void theAssistantFindsTheErrorThatWasSet_data();
+    void theAssistantFindsTheErrorThatWasSet();
     void starsStandWhereTheyShould_data();
     void starsStandWhereTheyShould();
     void starsGiveTheLightOfTheirMagnitude();
@@ -256,6 +260,109 @@ void SimulatedStarsTest::looksWhereErfaSays()
     // the horizon. Above 45 degrees they agree within two.
     QVERIFY2(arcsec < 6, qPrintable(QString::number(arcsec)));
     QVERIFY2(degrees < 0.01, qPrintable(QString::number(degrees)));
+}
+
+void SimulatedStarsTest::onlyPracticeIgnoresTheSun()
+{
+    using namespace std::chrono;
+    const system_clock::time_point noon = sys_days{2026y / December / 27} + 14h;
+    PolarPlan plan{50, kLongitude, {}, 15, 2min, 5min, {}};
+    const PolarChoices real = recommendedPolarViews(plan, noon);
+    QVERIFY(real.views.empty() && real.problem.contains("Sun"));
+    plan.simulated = true;
+    const PolarChoices practice = recommendedPolarViews(plan, noon);
+    QVERIFY2(!practice.views.empty(), qPrintable(practice.problem));
+    plan.first = practice.views.front().first;
+    plan.step = practice.views.front().step;
+    QCOMPARE(checkPolarRoute(plan, noon), QString());
+    plan.simulated = false;
+    QVERIFY(checkPolarRoute(plan, noon).contains("Sun"));
+}
+
+void SimulatedStarsTest::theAssistantFindsTheErrorThatWasSet_data()
+{
+    QTest::addColumn<double>("latitude");
+    QTest::addColumn<bool>("five");
+    QTest::addColumn<double>("up");
+    QTest::addColumn<double>("east");
+    for (const double latitude : {50.0, 28.0, -35.0})
+        for (const bool five : {false, true})
+            for (const auto [up, east] : {std::pair{0.0, 0.0}, {4.0, -3.0}, {30.0, 45.0}, {-30.0, 45.0}, {30.0, -45.0}, {-30.0, -45.0}, {150.0, -170.0}, {-120.0, 200.0}})
+                QTest::addRow("latitude %g, %d views, %g up, %g east", latitude, five ? 5 : 3, up, east) << latitude << five << up << east;
+}
+
+// A whole alignment without a mount and a camera: the views that a mount would take which
+// believes that it stands perfectly, the stars that it would then see, and what the polar
+// alignment assistant makes of them. The two know nothing of each other's formulas.
+void SimulatedStarsTest::theAssistantFindsTheErrorThatWasSet()
+{
+    using namespace std::chrono;
+    QFETCH(double, latitude);
+    QFETCH(bool, five);
+    QFETCH(double, up);
+    QFETCH(double, east);
+    const system_clock::time_point start = sys_days{2026y / December / 27}; // Night at 30 degrees west.
+    PolarPlan plan{latitude, kLongitude, {}, 15, 2min, 5min, {}};
+    plan.extraChecks = five;
+    const PolarChoices choices = recommendedPolarViews(plan, start);
+    QVERIFY2(!choices.views.empty(), qPrintable(choices.problem));
+    double worst = 0, left = 0, wrong = 1e9;
+    int measured = 0;
+    for (const PolarChoice& choice : choices.views)
+    {
+        plan.first = choice.first;
+        plan.step = choice.step;
+        // How far the mount turns from the meridian to the first view.
+        const double az = plan.first.azimuth * kDegrees, alt = plan.first.altitude * kDegrees, lat = latitude * kDegrees;
+        const double dec = std::asin(std::sin(alt) * std::sin(lat) + std::cos(alt) * std::cos(az) * std::cos(lat)) / kDegrees;
+        const double hour = std::atan2(-std::cos(alt) * std::sin(az), std::sin(alt) * std::cos(lat) - std::cos(alt) * std::cos(az) * std::sin(lat)) / kDegrees;
+        MountStance stance{greenwichSiderealDeg(start) + kLongitude - hour, dec, kLongitude, false, {}};
+        const auto shot = [&](AxisError error, seconds after) {
+            constexpr double exposure = 2;
+            const auto end = start + after + seconds(1);
+            const auto pose = skyPose(stance, error, latitude, kLongitude, end - seconds(1));
+            PolarSample sample{{}, end, steady_clock::time_point{} + after + seconds(1), exposure};
+            if (!pose) return sample;
+            const CameraAxes camera = cameraAxes(*pose, 70, true);
+            sample.solution = {raOf(camera.centre), decOf(camera.centre), 0.6, northAngle({camera.centre, camera.up}), true};
+            return sample;
+        };
+        const AxisError error{up, east};
+        std::vector<PolarSample> samples;
+        for (size_t view = 0; view < plan.views(); ++view)
+        {
+            if (view) stance.raDeg -= plan.step; // It tracks between the turns.
+            samples.push_back(shot(error, view * plan.interval));
+        }
+        const PolarReport report = measurePolar(plan, samples);
+        // With a very crooked mount a view can end up lower than planned, or so close to the
+        // pole that the turn looks wrong. Then it gives no result.
+        if (std::hypot(up, east) > 200 && (report.problem.contains("15° above the horizon") || report.problem.contains("does not match the plan"))) continue;
+        QVERIFY2(report.correction, qPrintable(report.problem));
+        ++measured;
+        worst = std::max({worst, std::abs(report.correction->raise + up), std::abs(report.correction->east + east) * std::cos(lat)});
+
+        // Turn the knobs as asked, and look again.
+        const auto adjusted = plan.views() * plan.interval;
+        samples.push_back(shot({up + report.correction->raise, east + report.correction->east}, adjusted));
+        const PolarReport after = measurePolar(plan, samples);
+        QVERIFY2(after.correction, qPrintable(after.problem));
+        left = std::max(left, after.correction->total);
+        if (std::hypot(up, east) < 10 || std::hypot(up, east) > 100) continue;
+        // One knob the wrong way: the assistant must see that it got worse.
+        for (const AxisError& bad : {AxisError{up - report.correction->raise, east + report.correction->east}, AxisError{up + report.correction->raise, east - report.correction->east}})
+        {
+            samples.back() = shot(bad, adjusted);
+            const PolarReport worse = measurePolar(plan, samples);
+            QVERIFY2(worse.correction, qPrintable(worse.problem));
+            wrong = std::min(wrong, worse.correction->total);
+        }
+    }
+    QVERIFY(measured >= 3);
+    qInfo("%d of %d plans: error found within %.2f', %.2f' left after the knobs", measured, int(choices.views.size()), worst, left);
+    QVERIFY(worst < 1);
+    QVERIFY(left < 1);
+    QVERIFY(wrong > 30);
 }
 
 void SimulatedStarsTest::starsStandWhereTheyShould_data()

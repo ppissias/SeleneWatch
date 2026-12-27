@@ -106,6 +106,8 @@ public:
 
     // What the observer chose, for the window and the log.
     [[nodiscard]] virtual std::string name() const = 0;
+    // Only a program: nothing real can move. Known from the driver itself, never from what a window shows.
+    [[nodiscard]] virtual bool simulator() const { return false; }
     virtual void connect() = 0;
     virtual void disconnect() = 0;
     [[nodiscard]] virtual MountState state() = 0;

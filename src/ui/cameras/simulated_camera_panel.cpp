@@ -223,6 +223,12 @@ void SimulatedCameraPanel::showWhatCounts(SimulatedPicture picture)
 
 SimulatedCameraPanel::Mount SimulatedCameraPanel::mount() const { return {driftRa_->value(), driftDec_->value(), backlash_->value()}; }
 
+void SimulatedCameraPanel::turnKnobs(double up, double east)
+{
+    axisUp_->setValue(axisUp_->value() + up);
+    axisEast_->setValue(axisEast_->value() + east);
+}
+
 void SimulatedCameraPanel::setMountNote(const QString& text) { mountNote_->setText(text); }
 
 CameraSupport SimulatedCameraPanel::checkSupport()
