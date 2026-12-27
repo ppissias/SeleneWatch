@@ -14,6 +14,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-100 — A search for faint flashes](#feature-100--a-search-for-faint-flashes) | Built, and on by default since [Feature-112](implemented%20features.md#feature-112--three-checks-side-by-side-and-one-recording-for-each-flash): Monitoring also searches the whole picture for flashes too faint for the detection and lists them in the nightly report. Open: a whole night at the telescope, and candidates in Watch together. |
 | Future enhancements | [Feature-101 — A Python client for group watches](#feature-101--a-python-client-for-group-watches) | Built: one Python file, with examples, for people who want to take part in Watch together with their own program. Open: a first user and a real watch. |
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Built with [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch): the prompt for a question. Proposal: commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
+| Future enhancements | [Feature-124 — A simulated sky for the polar alignment assistant](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant) | Proposal: the simulated camera shows star fields that a plate solver can solve, and the mount stands crooked by a known amount, so that the whole polar alignment can be tried indoors. Two questions are open. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1749,6 +1750,106 @@ These recent areas were read closely and showed no actionable observer-facing bu
 - **Clip SER export and viewer** (`src/recording/clip_ser.cpp`, `src/ui/clip_viewer_dialog.cpp`), including Windows overwrite protection and even Bayer crop coordinates.
 - **Simulated camera rendering and realistic frame drops** (`src/simulation/simulated_sky.cpp`, `src/simulation/simulated_camera.cpp`).
 - **Camera control IDs and units** across ZWO, QHY, Player One and ToupTek (all consistently use `0, 1, 2` and µs exposure for `LiveAgent`).
+
+## Feature-124 — A simulated sky for the polar alignment assistant
+
+**Status: proposal, 27 December 2026. Nothing is built.** Asked for by the maintainer: a simulator to validate the polar alignment assistant of [Feature-78](#feature-78--polar-alignment-and-pointing-to-the-moon). The simulated camera, the simulated mounts and the assistant exist; the camera would have to show star fields that a plate solver can solve.
+
+### How Feature-124 fits
+
+**1. What the observer gets.** The whole polar alignment can be practised indoors. The simulated camera shows the stars where the simulated telescope points, the mount stands crooked by an amount that you set, and you turn simulated knobs until the assistant is satisfied. Because the error is known, the simulation also shows whether the assistant measures it correctly.
+
+**2. Where it joins the picture.** At the very start of the frame path, in the simulated camera of [Feature-118](implemented%20features.md#feature-118--a-simulated-camera-with-a-real-looking-moon). The assistant takes its normal live path, with real plate solving and real ASCOM slews of a simulator.
+
+| Part | Exists already | New |
+| --- | --- | --- |
+| Camera | `SimulatedCameraApi`: five sensors, exposure, gain, noise, region, `ZwoSource` behind it | A choice **Picture: Moon / Stars** in its panel |
+| Picture | `SimulatedSky` makes a map of the light once and then moves, blurs and exposes it for each frame | A second maker of such a map, for stars, in a file of its own |
+| Stars | The star catalogue that comes with ASTAP, on the observer's computer. The assistant needs a solver anyway | A reader for its files. Nothing is copied into SeleneWatch |
+| Mount | The ASCOM telescope simulator, or the one of EQMOD, chosen under **Guiding** and moved by the assistant itself | Nothing. Our own simulated mount takes only guide pulses and is not enough |
+| Direction | `TelescopeFollower` reads where the simulator points, but works out only how far that is from the Moon | The hour angle as well, and the crooked axis: the mount believes that it stands perfectly, and the camera looks along the axis as it really stands |
+| Knobs | The adjustment window, which says how far to turn | Two simulated knobs, altitude and azimuth |
+| Assistant | Complete, but switched off, and it refuses test pictures | One exception, for this simulation only |
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence, test flashes | Every frame is marked `testSource`, as today. The windows of the assistant say **Simulation** instead of **Live run**, and the result says that no real mount was measured. |
+| **Safety** (not in the list) | The exception needs three things together, checked again before every slew: **Testing tools** on, the simulated camera as the source, and a mount that `isAscomSimulator` knows by name. A simulated picture can then never move a real mount. |
+| Time | The frames have the real time of the PC, and the stars stand where they are at that time and place. Only the check for darkness is skipped, so that it can be used by day. |
+| Modes and watches | Preview only, like the assistant itself. The searches would see the stars as they see any other picture. |
+| Colour | Mono, like the simulated camera today. |
+| Frame path, window | The map of the stars is made on the worker that makes the Moon's. Until the stars of a new direction are ready, the camera shows sky without stars, never the old ones: an old field would give a wrong solution. |
+| Memory | One more map of the same size as the Moon's, and only one of the two exists at a time. |
+| Ending | A simulator that disconnects or stops halfway must end the run as a real mount would. Fix 17 of [Feature-123](#feature-123--code-review-27-december-2026), the follower that goes on after the camera has changed, is done first. |
+| Settings | Kept with those of the simulated camera. **Site & instrument** and the obstruction map are only read. |
+| Output | No new files. MANUAL, DEVELOPER and the credits (Gaia, ESA) are updated. |
+| Privacy | The observer's site is used for the calculation only. Tests and pictures use an invented site. |
+| Simpler | See point 4. |
+
+The rows on the three checks, place, clips, more than one and group watch do not apply.
+
+**4. What could be left out.** The first version has no Moon or planets among the stars, no colour, no clouds (a **Stars hidden** box makes a solve fail on purpose), no flexing tube, and no star trails: with an axis that is off by 1° the stars move at most 0.26″ in a second. A **Random error** button, for practising without knowing the answer, is pleasant but not necessary.
+
+### One camera or two?
+
+**Recommended: one simulated camera, and separate code for the two pictures.** The code that draws the Moon stays as it is.
+
+- **Most of the camera has nothing to do with the Moon.** Sensors, exposure, gain, noise, air, lost frames, the panel and the settings are the same for stars. A second camera would need a copy of all that, and every later correction twice.
+- **The border is already in the code.** `SimulatedSky::makeLight` gives a map of electrons for each second and pixel. Everything after it only moves, blurs and exposes that map. The stars need another maker of the map, not another camera.
+- **Later the two belong together.** The next part of Feature-78 is to go from the stars to the Moon. That can only be tried in one sky.
+- **The Moon is protected by its tests.** The tests of the simulated Moon must pass unchanged after every step.
+
+### Tried before writing this
+
+Star fields were drawn with a small program outside the repository, from the D50 catalogue of ASTAP (Gaia DR3), with sky light, noise and seeing of 3″, and given to ASTAP with a rough direction:
+
+| Simulated telescope and camera | Field | Result |
+| --- | --- | --- |
+| 200 mm, 1280 mm, ASI2600MM | 1.05° × 0.70° | Solved in both places tried, one of them 4° from the pole |
+| 200 mm, 1280 mm, ASI533MM, mirrored | 0.51° × 0.51° | Solved |
+| 200 mm, 1280 mm, ASI178MM | 0.33° × 0.22° | Solved in three of four places. The fourth, 4° from the pole, only with another setting of the solver (`-z 2`) |
+| 80 mm, 400 mm, ASI120MM | 0.69° × 0.52° | Solved in both places tried |
+| 200 mm, 1280 mm, ASI120MM | 0.21° × 0.16° | **Not solved** in either place, also not with **Use full resolution in ASTAP** |
+
+- Every solution was within 0.05″ of the true centre, and the scale within 0.02%. ASTAP needed at most 0.2 s.
+- The last row may also hold for a real telescope: such a small field may be too small for ASTAP. This is worth a line in the manual, once it has been checked with a real picture.
+- The solver uses the same catalogue as the drawing. That is no weakness here: the assistant is tested, not ASTAP.
+- **The ASCOM telescope simulator** went to pole home (hour angle −5.998 h, declination 89.95°), reports a German mount, slews while the program waits, and predicts the same side of the pier for places on the near side of the meridian. The assistant itself has not been tried with it. The run with the EQMOD simulator worked in December, with invented solutions.
+
+### Decisions to note
+
+- **The knobs belong in the adjustment window,** not in the camera's panel. The windows of the assistant block the rest of the program while they are open, so nobody could reach the panel. They appear only in the simulation. The error at the start is set in the panel.
+- **The simulator calculates the sky by itself.** The rule is one implementation of each behaviour. Here a second one is needed: if the simulator used the formulas of `polar_alignment`, a mistake in them would cancel itself out and the result would look perfect. This covers precession, refraction and the turned axis. It is checked against positions calculated with ERFA, as the tests of the assistant are today.
+
+### How it would be built
+
+Each step can be used by itself.
+
+1. **The stars.** The reader of the catalogue, the map of the stars, **Picture: Moon / Stars**. Then [**Plate-solve a star field**](MANUAL.md#plate-solve-a-star-field) works with the simulated camera and the ASCOM simulator.
+2. **The crooked mount.** The error of the axis in the panel, and the direction that follows from it.
+3. **The assistant.** The exception, the word **Simulation** in its windows, and the knobs.
+4. **The check** of the assistant with known errors, and the documents.
+
+### When it is right
+
+- ASTAP solves the drawn fields in both hemispheres, turned and mirrored, and the direction agrees with ERFA.
+- **Whole runs with known errors:** none, small, and several degrees; too high and too low, east and west; both hemispheres; three and five views. The measured error agrees with the one that was set within 1′. This limit is a first guess and is confirmed or corrected by the first measurements.
+- **The knobs turn the right way.** Whoever follows the instructions gets below 1′, from all four directions and in both hemispheres. A test with one sign reversed on purpose must fail.
+- A failed solve, hidden stars, **STOP** during a slew, and a simulator that disconnects end as they should.
+- With a real mount chosen, or a real camera, or without **Testing tools**, the assistant stays closed.
+
+**What it cannot show:** how a real mount, its driver, its cables and its knobs behave, and a tube that bends. The assistant therefore stays switched off for observers until somebody has tried it on a real mount, as decided in [Feature-116](implemented%20features.md#feature-116--stabilization-on-from-the-start-polar-alignment-switched-off-and-missing-credits).
+
+### Decisions of the maintainer on Feature-124
+
+| Question | Answer |
+| --- | --- |
+| Build it, and write it down first? | Yes (27 December 2026) |
+| May it run by day, without the check for darkness? | Yes, in the simulation only (proposed and agreed on 27 December 2026) |
+| One simulated camera or two? | **Open.** Recommended: one, as above |
+| Is it part of a release, or only a tool for development? | **Open.** It is built so that one constant decides, like `kPolarAlignmentEnabled`, and it starts switched off. The packages of 2026.12-04 do not contain it |
 
 ## Ideas not yet proposed
 
