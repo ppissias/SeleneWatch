@@ -16,10 +16,10 @@ This release is mostly about **lunar impact flashes**: finding fainter ones, kno
 - **A place for each flash.** **Determine Lunar Coordinates** gives each flash its latitude and longitude on the Moon, and it works without the internet.
 - **Watch lunar flashes together (experimental).** Observers at different places tell each other about a flash within seconds, and each station can look for it in its own frames. So far this has only been validated in simulations, not in a real field test with many observers.
 - **Your AI agent can set up the watch (experimental).** It looks through the camera, sets exposure, guiding and detection, and tries them. You start the watch yourself. So far this has only been tried with a simulated camera.
-- **Practise indoors.** A simulated camera shows the Moon as your own telescope would.
+- **Practise indoors.** A simulated camera shows the Moon as your own telescope would. It can also show the stars, so that you can practise a whole polar alignment at your desk.
 - **Steadier, sharper lunar time-lapses.** **Tile alignment** puts each part of the Moon in place by itself. On a two-hour session less than half of the shake was left.
 
-The **polar alignment assistant** is still under test and stays switched off.
+For real mounts, the **polar alignment assistant** is still under test and stays switched off.
 
 ### If you used an earlier version
 
@@ -107,9 +107,13 @@ So far this has only been validated in simulations, not in a real field test wit
 - **Switching to a Sky watch in Preview.** With stabilization on, the Moon watch's settings stayed at work while the window showed those of the Sky watch.
 - **What is being saved.** The badge at the top right now names the event clips and the recording of every frame separately, and says so when a recording has failed.
 
-### Polar alignment assistant: still under test
+### Polar alignment: practise it indoors
 
-The **Polar alignment** button and **Session → Polar alignment…** stay switched off, as in 2026.12-03, and their tooltip says so. The assistant works with a scripted mount and the EQMOD Simulator, but nobody has tried it on a real mount yet. Plate solving of a star field ([test it here](MANUAL.md#plate-solve-a-star-field)) works as before.
+- **Drawn stars.** The simulated camera can show the star field where a telescope simulator points, at the present time and at your place. The free program ASTAP solves these pictures like real ones. You need ASTAP with its star database D50, and a telescope simulator of ASCOM or EQMOD. [The stars of the simulated camera](MANUAL.md#the-stars-of-the-simulated-camera)
+- **A whole polar alignment at your desk, also by day.** You set how crooked the simulated mount stands. The assistant measures it from three or five solved pictures, and you turn simulated knobs until the mount is straight. [Practise a polar alignment](MANUAL.md#practise-a-polar-alignment)
+- **For real mounts the assistant is still under test.** Without the simulation, the **Polar alignment** button and **Session → Polar alignment…** stay switched off, as in 2026.12-03. Nobody has tried the assistant on a real mount yet, and a drawn picture never moves one.
+
+Plate solving of a star field ([test it here](MANUAL.md#plate-solve-a-star-field)) works as before.
 
 ### Credits
 

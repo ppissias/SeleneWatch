@@ -31,6 +31,7 @@ constexpr auto kSectionOutputs = "8-the-report-and-the-saved-files";
 constexpr auto kSectionViewer = "the-recording-viewer";
 constexpr auto kSectionTestSignals = "9-test-signals";
 constexpr auto kSectionSimulatedCamera = "the-simulated-camera";
+constexpr auto kSectionPolarPractice = "practise-a-polar-alignment";
 constexpr auto kSectionBatchScan = "batch-scanning-in-the-desktop-app";
 constexpr auto kSectionNoVideos = "evidence-without-videos";
 constexpr auto kSectionCli = "annex-b-command-line-scanner-selenewatchcli";
@@ -264,6 +265,14 @@ const std::vector<StartupTip>& allStartupTips()
             "and gain, and the picture moves with the <b>Simulated mount</b>, so you can practise calibration and "
             "guiding in daylight.",
             kSectionSimulatedCamera
+        },
+        {
+            "Practise a polar alignment at your desk",
+            "Set <b>Picture</b> of the simulated camera to <b>Stars</b> and choose a telescope simulator under "
+            "<b>Guiding</b>. <b>Polar alignment</b> then opens as a simulation, also by day: you set how crooked the "
+            "mount stands, and turn simulated knobs until it is straight. It needs the free program ASTAP with its "
+            "star database. For real mounts the assistant is still under test and switched off.",
+            kSectionPolarPractice
         },
         {
             "Your AI agent can set up the watch (experimental)",

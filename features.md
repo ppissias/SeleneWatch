@@ -8,13 +8,13 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | --- | --- | --- |
 | Active development | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Validate the polar alignment assistant on hardware. Until then it is switched off in releases ([Feature-116](implemented%20features.md#feature-116--stabilization-on-from-the-start-polar-alignment-switched-off-and-missing-credits)). Moon pointing remains open. |
 | Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1 to 7, 9 and 10 are done, with all small ones except `H2` and `H8c`, which are left out. Fix 8 is not implemented; the limitation is accepted. Fix 11 is done. Measure `M1` and `M3` before changing them. |
-| Known issues | [Feature-123 — Code review (27 December 2026)](#feature-123--code-review-27-december-2026) | Twenty findings from reviewing Features 96–122 and the code around them. Built: 1, 3, 6, 8, 9, 10, 12, 18, 19, 20 and the privacy sentence of 16. Fixes 2, 5a, 7, 11, 13 to 15, 17 and the rest of 16 come after 2026.12-04. [What was decided](#third-review-and-decisions-27-december-2026) |
+| Known issues | [Feature-123 — Code review (27 December 2026)](#feature-123--code-review-27-december-2026) | Twenty findings from reviewing Features 96–122 and the code around them. Built: 1, 3, 6, 8, 9, 10, 12, 17, 18, 19, 20 and the privacy sentence of 16. Fixes 2, 5a, 7, 11, 13 to 15 and the rest of 16 come after 2026.12-04. [What was decided](#third-review-and-decisions-27-december-2026) |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Keep the Moon in the picture on alt-azimuth mounts with small, checked GoTos of at most 2 arc-minutes. Waiting for a tester; the first step measures how precisely such a mount moves. |
 | Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Built: a live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. Reports made while the connection is lost are sent when it returns. |
 | Future enhancements | [Feature-100 — A search for faint flashes](#feature-100--a-search-for-faint-flashes) | Built, and on by default since [Feature-112](implemented%20features.md#feature-112--three-checks-side-by-side-and-one-recording-for-each-flash): Monitoring also searches the whole picture for flashes too faint for the detection and lists them in the nightly report. Open: a whole night at the telescope, and candidates in Watch together. |
 | Future enhancements | [Feature-101 — A Python client for group watches](#feature-101--a-python-client-for-group-watches) | Built: one Python file, with examples, for people who want to take part in Watch together with their own program. Open: a first user and a real watch. |
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Built with [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch): the prompt for a question. Proposal: commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
-| Future enhancements | [Feature-124 — A simulated sky for the polar alignment assistant](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant) | **Built** on a branch of its own: the whole polar alignment can be practised with drawn stars and a telescope simulator. Open: whether it becomes part of a release. |
+| Future enhancements | [Feature-124 — A simulated sky for the polar alignment assistant](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant) | **Built**, and part of 2026.12-04: the whole polar alignment can be practised with drawn stars and a telescope simulator. Two small questions about the assistant are open. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1361,7 +1361,7 @@ Rows 1–18 summarize the original claims. See the comment below each problem fo
 | 5 | Colour cameras: evenly coloured planets are fine (at worst 0.12 px), a strong red spot made jumps of 1.1 px, and a planet like Mars was lost in 2 of 9 tries. The retry on every frame costs 0.4 to 1.1 ms. | Colour part after 2026.12-04, the rest not now |
 | 7 | 240 runs with bright, jumping and overexposed spots never read outside the square. | One line as a safeguard, after 2026.12-04 |
 | 11 | Needs five quick failures while the long poll stays healthy. Simplest: keep a report until the group ends. | After 2026.12-04 |
-| 17 | Right, and small. | **Built** with [Feature-124](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant), after 2026.12-04 |
+| 17 | Right, and small. | **Built** with [Feature-124](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant), in 2026.12-04 |
 | 13, 14, 15 | Right, and small. | After 2026.12-04 |
 | 4 | One fit takes 0.35 to 0.72 s, so the window waits less than a second, and only if a watch is started during the measurement. | Not now |
 
@@ -1754,7 +1754,7 @@ These recent areas were read closely and showed no actionable observer-facing bu
 
 ## Feature-124 — A simulated sky for the polar alignment assistant
 
-**Status: all four steps are built on the branch `feature-124-simulated-sky` (27 December 2026), see [steps 1 and 2](#what-was-built-for-steps-1-and-2) and [steps 3 and 4](#what-was-built-for-steps-3-and-4). The maintainer has not tried it yet.** Asked for by the maintainer: a simulator to validate the polar alignment assistant of [Feature-78](#feature-78--polar-alignment-and-pointing-to-the-moon). At the time of the proposal the simulated camera, the simulated mounts and the assistant existed; the camera had to show star fields that a plate solver can solve.
+**Status: all four steps are built (27 December 2026), see [steps 1 and 2](#what-was-built-for-steps-1-and-2) and [steps 3 and 4](#what-was-built-for-steps-3-and-4). The work was done on the branch `feature-124-simulated-sky` and is now part of 2026.12-04. Two small questions are open: the misleading message, and the older path with invented solutions. Both are under [steps 3 and 4](#what-was-built-for-steps-3-and-4).** Asked for by the maintainer: a simulator to validate the polar alignment assistant of [Feature-78](#feature-78--polar-alignment-and-pointing-to-the-moon). At the time of the proposal the simulated camera, the simulated mounts and the assistant existed; the camera had to show star fields that a plate solver can solve.
 
 ### How Feature-124 fits
 
@@ -1853,7 +1853,7 @@ Each step can be used by itself.
 - **Simulated knobs,** 1′ and 10′ in each direction, in the window that asks for them. They change the two values in the camera's panel, so the true error can be read there at any time.
 - **Hide the stars, as clouds would,** in the run and beside the knobs.
 - **A turn of the knobs is no failed solve.** The stars of the new place need a moment to be drawn. If an image falls into that moment, the assistant takes another one by itself.
-- **`kPolarSimulationEnabled` is true on the branch,** other than proposed, so that the maintainer can try it. False takes the practice out of a release. The assistant for real mounts stays switched off as before.
+- **`kPolarSimulationEnabled` is true,** other than proposed: first so that the maintainer could try it, and now because it is part of the release. False takes the practice out of a release. The assistant for real mounts stays switched off as before.
 - **Left out:** the **Random error** button.
 
 **Measured with calculated views,** without camera and solver: three latitudes (50° and 28° north, 35° south), three and five views, eight errors up to 3.9°, six plans each. The assistant found the error within 0.04′, and less than 0.02′ was left after the knobs. With one knob turned the wrong way on purpose, the error grew as it should.
@@ -1871,7 +1871,11 @@ Each step can be used by itself.
 
 The window shows whole arcminutes and the knobs turn by whole arcminutes, so 0′ means less than about 1′. The limit of 1′ from the proposal was right. One run takes about 50 seconds.
 
+**On `main`, before the release** (27 December 2026): all six alignments again, with the same result, and the cases below. A solved position is now compared with where the telescope looked during the last seconds: with a crooked mount its stars drift, and on a busy computer the comparison with *now* was once 10.2″ off.
+
 **STOP** during a slew, a simulator that is disconnected during a slew, and another picture during a slew ended the run, and the simulator stood still. Hidden stars failed one solve of the run and one beside the knobs, and both went on afterwards.
+
+**After a practice the simulator points at the pole.** A pulse in right ascension moves almost nothing there, so a calibration of the guiding fails with "The mount does not respond to pulses, or its guide rate is far too low". The manual says so.
 
 **Findings in the assistant:**
 
@@ -1898,7 +1902,7 @@ The window shows whole arcminutes and the knobs turn by whole arcminutes, so 0�
 | May it run by day, without the check for darkness? | Yes, in the simulation only (proposed and agreed on 27 December 2026) |
 | One simulated camera or two? | One, as recommended (27 December 2026) |
 | When? | Now, on a branch of its own, so that 2026.12-04 can be published without it (27 December 2026) |
-| Is it part of a release, or only a tool for development? | **Open.** One constant decides, `kPolarSimulationEnabled`. It is on in the branch, and needs the testing tools as well. The packages of 2026.12-04 do not contain it |
+| Is it part of a release, or only a tool for development? | Part of 2026.12-04: merged into `main` before the release, and all tests run again (27 December 2026, later the same day). It needs the testing tools. One constant, `kPolarSimulationEnabled`, can take it out |
 
 ## Ideas not yet proposed
 

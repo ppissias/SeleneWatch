@@ -1736,6 +1736,7 @@ With the simulated stars and a telescope simulator you can go through the whole 
 
 - **To see a failed solve,** tick **Hide the stars, as clouds would**, in the run or beside the knobs. Clear it, and retry.
 - **For a new run,** press **Measure again** and there **Prepare the simulator**.
+- **To practise guiding afterwards,** first point the simulator away from the pole. There a pulse in right ascension hardly moves the picture, so **Calibrate** says that the mount does not respond.
 - **The button stays grey** without the testing tools, with **Picture: Moon**, with a real camera, or when a real mount or SeleneWatch's own **Simulated mount** is chosen. Its tooltip says what is missing.
 - **It cannot show** how a real mount, its driver, its cables and its knobs behave. The assistant for real mounts therefore stays switched off.
 

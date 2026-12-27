@@ -380,14 +380,25 @@ void SimulatedSkyUiTest::solvesWhereTheSimulatorPoints()
     const auto now = std::chrono::system_clock::now();
     const auto points = telescope.read();
     const MountStance stance{points.raDeg, points.decDeg, points.siderealDeg - greenwichSiderealDeg(now), points.beyondPole, {}};
-    const auto pose = skyPose(stance, {up, east}, kLatitude, kLongitude, now);
-    QVERIFY(pose);
+    // The solved frame is some seconds old, and before a crooked mount the stars drift. So
+    // the solved place must lie on the way of the last seconds, not where it looks now.
     constexpr double degrees = std::numbers::pi / 180;
-    const double dec = std::asin(pose->centre[2]) / degrees, ra = std::atan2(pose->centre[1], pose->centre[0]) / degrees;
-    const double along = std::remainder(numbers.captured(1).toDouble() - ra, 360.0) * std::cos(dec * degrees) * 3600;
-    const double north = (QString(numbers.captured(2)).replace("−", "-").toDouble() - dec) * 3600;
-    qInfo("solved %.1f arcseconds east and %.1f north of where the telescope looks", along, north);
-    QVERIFY(std::hypot(along, north) < 10);
+    double along = 0, north = 0, ago = -1;
+    for (double seconds = 0; seconds <= 30; seconds += 0.25)
+    {
+        const auto pose = skyPose(stance, {up, east}, kLatitude, kLongitude, now - std::chrono::milliseconds(static_cast<int>(1000 * seconds)));
+        QVERIFY(pose);
+        const double dec = std::asin(pose->centre[2]) / degrees, ra = std::atan2(pose->centre[1], pose->centre[0]) / degrees;
+        const double x = std::remainder(numbers.captured(1).toDouble() - ra, 360.0) * std::cos(dec * degrees) * 3600;
+        const double y = (QString(numbers.captured(2)).replace("−", "-").toDouble() - dec) * 3600;
+        if (seconds == 0) qInfo("solved %.1f arcseconds east and %.1f north of where the telescope looks now", x, y);
+        if (ago >= 0 && std::hypot(x, y) >= std::hypot(along, north)) continue;
+        along = x;
+        north = y;
+        ago = seconds;
+    }
+    qInfo("%.1f east and %.1f north of where it looked %.1f s ago", along, north, ago);
+    QVERIFY(std::hypot(along, north) < 2);
 
     // Another source: the thread that asks the simulator ends.
     dome.window->findChild<QPushButton*>("stopButton")->click();

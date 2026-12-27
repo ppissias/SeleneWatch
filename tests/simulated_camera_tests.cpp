@@ -564,9 +564,9 @@ void SimulatedCameraTest::guidingFindsTheCameraAndHoldsTheMoon()
     };
     const auto [westSpeed, westTurn] = say("West", found->west, west);
     const auto [northSpeed, northTurn] = say("North", found->north, north);
-    // A calibration moves the picture by 25 pixels. The coarse pixels of the automatic box
-    // cost up to 2 of them, a small box far less than one.
-    const double speedLimit = automatic ? 0.08 : 0.05, turnLimit = automatic ? 5 : 3;
+    // A calibration moves the picture by 25 pixels. In this air the automatic box was up to
+    // 2.9 of them wrong, a small box less than one (Feature-121). That is 12% or 7 degrees.
+    const double speedLimit = automatic ? 0.12 : 0.05, turnLimit = automatic ? 7 : 3;
     QVERIFY(std::abs(northSpeed - 1) < speedLimit && std::abs(northTurn) < turnLimit && std::abs(westTurn) < turnLimit);
     // An ASCOM simulator away from the equator moves less in right ascension.
     if (simulator.isEmpty()) QVERIFY(std::abs(westSpeed - 1) < speedLimit);
