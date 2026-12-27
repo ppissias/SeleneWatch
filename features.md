@@ -13,6 +13,8 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-100 — A search for faint flashes](#feature-100--a-search-for-faint-flashes) | Built, and on by default since [Feature-112](implemented%20features.md#feature-112--three-checks-side-by-side-and-one-recording-for-each-flash): Monitoring also searches the whole picture for flashes too faint for the detection and lists them in the nightly report. Open: a whole night at the telescope, and candidates in Watch together. |
 | Future enhancements | [Feature-101 — A Python client for group watches](#feature-101--a-python-client-for-group-watches) | Built: one Python file, with examples, for people who want to take part in Watch together with their own program. Open: a first user and a real watch. |
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Proposal: a prompt, commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
+| Future enhancements | [Feature-118 — A simulated camera with a real-looking Moon](#feature-118--a-simulated-camera-with-a-real-looking-moon) | Proposal: a test camera that shows the Moon with your telescope, in any phase, with real noise and seeing, and that follows the ASCOM telescope simulator. The test ground for Feature-119. |
+| Future enhancements | [Feature-119 — Your agent sets up the watch](#feature-119--your-agent-sets-up-the-watch) | Proposal: your own AI agent looks through the camera and sets exposure, guiding, mask and detection, and tries them before you start. [Four questions](#feature-119-questions-for-the-maintainer) are open. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1155,6 +1157,8 @@ The first run had two windows, the second three. All times were within 0.12 s of
 
 *Requested by the maintainer on 24 December 2026, after the same idea in SpacePixels (its features F38 and F61). Specification only. No code has been changed.*
 
+*27 December 2026: [Feature-119](#feature-119--your-agent-sets-up-the-watch) proposes live commands for the time before a watch, which this feature leaves out, and brings [the prompt](#the-prompt) forward. The rest of this feature stays as decided.*
+
 [The idea](#the-idea) · [The commands](#the-commands) · [The board](#the-board) · [Limits](#limits-of-the-agent) · [Same code](#same-code-as-the-program) · [Order of work](#feature-102-order-of-work) · [Decisions](#feature-102-decisions) · [Acceptance](#feature-102-acceptance)
 
 ### The idea
@@ -1303,6 +1307,226 @@ An AI inside SeleneWatch, a chat window, commands that start or steer a watch, d
 - **Board.** Panels appear while it is open. Marks survive a restart, a changed panel and a removed panel. A damaged file, a missing picture and a path outside the folder give a clear message.
 - **Use these settings** fills in every value, and starts and saves nothing.
 - **With a real agent.** Given only the copied prompt, an agent answers these questions on the two sessions of 16 December: suggest a sharpening in at most three rounds, pick the three best candidates of the night with reasons, and explain the hour with the most triggers. The maintainer judges whether it was more useful than the agent alone. Any place where the agent had to write its own program is a gap in the commands and is listed.
+
+## Feature-118 — A simulated camera with a real-looking Moon
+
+*Requested by the maintainer on 27 December 2026, as the test ground for [Feature-119](#feature-119--your-agent-sets-up-the-watch). Specification only. No code has been changed.*
+
+### How Feature-118 fits
+
+**1. What the observer gets.** With **Testing tools** on, **Source** offers a simulated camera. It shows the Moon as your own telescope would show it, in the phase, seeing and noise that you choose. It reacts to exposure and gain like a real camera, and its picture moves when the mount moves, also with the ASCOM telescope simulator. A whole evening can be tried indoors: by you, by an agent and by the automated tests.
+
+**2. Where it joins the picture.** It is a camera source like the others, at the very start of the frame path. Nothing behind it knows the difference.
+
+| Part | Exists already | New |
+| --- | --- | --- |
+| Camera | `ZwoSource` and the camera panel, with ROI, live controls and readback. The scenario test of Feature-97 already runs the whole program on a simulated camera behind the same interface, `ZwoApi` | A simulated `ZwoApi` for the program itself |
+| Moon | The NASA maps and the ephemeris of `LocalLunarSolver` | One function that gives the light of the Moon at any scale. Today's drawing is worked out for at most 600 px radius and then enlarged, and its relief is exaggerated |
+| Mount | `SimulatedPointing`, which already turns drift, pulses and backlash into a shift of the picture | A second way to get the shift: the position of an ASCOM simulator |
+| Test flashes | **Inject blip**, which works on every source | — |
+
+The scenario test draws its own flat Moon today. It then uses the new drawing, so that there is only one.
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence, test flashes | Every frame is marked `testSource`, as the synthetic source does today, so every file says that it is a test. |
+| Time | Frames have the real time of the PC. The Moon's face (libration) is the one of now, only the sunlight follows the chosen phase. Coordinates on the earthlit side are therefore right. On the sunlit side the solver expects the real phase of now. |
+| Colour | Mono in the first version. |
+| Frame path | The picture is drawn on the camera's own thread. The slow part, the Moon itself, is worked out once for each change of phase or scale, on a worker. |
+| Settings | Its settings are kept apart. The saved **Site & instrument** is only read. |
+| Group watch | As decided for test cameras: it can be used to try **Watch together**. The camera's name says that it is simulated. |
+| Simpler | See point 4. |
+
+Modes, the three checks, place, clips, memory, ending, reports and privacy: no change, because the frames take the normal path.
+
+**4. What could be left out.** The first version has no colour camera, no planets, no clouds, no satellites, and no imitation of the QHY panel. A "QHY" is only another set of sensor numbers.
+
+### Can it look real?
+
+Yes. I tried it with a small program outside the repository, from the NASA maps that SeleneWatch already ships:
+
+![Left, the real clip of 13 December 2026. Right, the same view drawn from the NASA maps](docs/images/feature-118-drawn-moon.png)
+
+*Left: the mean picture of a real clip, 80 mm telescope, 33 ms. Right: drawn. The position, the scale and the amounts of light were fitted to the clip.*
+
+- **Brightness:** what remains between the two on the dark side is 1.4 brightness steps of 255 (rms), with a correlation of 0.98.
+- **Noise:** in the real clips the noise follows the light almost exactly, as physics says (0.58 steps² for each step of brightness). Drawn with that rule, its variance was 8 to 11% below the real one at four levels of brightness.
+- **Scattered light of the bright crescent is essential.** Without it the ground was far too clear. It must be part of the model, with a strength that can be set.
+- **Limits of the maps:** one point is about 1.3 km, or 0.7″. That is enough for the 80 mm. With the 8-inch at about 0.6″ per pixel the finest details are a little soft, and longer focal lengths show it more.
+
+### What can be set
+
+| Group | Settings | Start |
+| --- | --- | --- |
+| Telescope and camera | Aperture, focal length, turn of the camera, and the sensor: ASI120MM, measured from your clips, and one with smaller pixels from its data sheet | From **Site & instrument** |
+| Moon | **Now**, or a phase on a slider with the lit share beside it | Now |
+| Seeing | Width of a point of light in arcseconds, and how fast the air moves. It blurs the picture, shifts it and warps it in small parts | 3″ |
+| Noise | More or less than calculated. Fixed patterns, hot pixels | As calculated |
+| Scattered light | Weak, normal, strong | Normal |
+| Mount | **Simulated mount** with drift and backlash, as today, or **Follow the ASCOM simulator** | Simulated mount |
+
+Exposure, gain, offset, format and ROI are set in the normal camera panel.
+
+- **Light:** fitted to the clips of 13 and 16 December. It then grows with aperture, exposure and gain, and falls with the image scale, by calculation. For other phases it follows a published formula for earthlight. Only those two nights are measured, and the window says so.
+- **Sunlit side:** with the slopes and the shadows of the mountains, worked out from the elevation map.
+
+### The ASCOM simulator
+
+The camera opens a connection of its own to the simulator and reads where it points. The picture follows guide pulses, and also a slew with the simulator's own buttons. While the simulator follows the stars, the Moon drifts through the picture at its true speed, about half an arcsecond per second.
+
+Checked on this PC with `ASCOM.Simulator.Telescope` (ASCOM Platform 7.1):
+
+- Pulses of 100, 500 and 1000 ms in all four directions moved the position by the expected amount, within 0.02″.
+- The position is renewed about 16 times a second during a pulse, and a second program sees the same movement.
+- One read takes 0.7 ms.
+
+The camera reads only simulators that it knows by name, and never a real mount. Other simulators, such as the one of EQMOD, are not checked yet.
+
+### Feature-118 acceptance
+
+- With the settings of 13 and 16 December, the brightness and the noise of the dark side are within 15% of the clips.
+- Exposure times two gives twice the light above black. Burnt-out areas, black level and gain behave like the ASI120MM in the clips.
+- Calibration finds the camera's angle and the guide speed within 5% of the true values, with both mounts. Guiding then holds the Moon for ten minutes.
+- 1280 × 960 at 30 frames a second, with all three flash checks on, loses no frame.
+- Every saved file says that it is a test. Without **Testing tools** the source is not offered.
+- The scenario test passes with the new drawing.
+
+## Feature-119 — Your agent sets up the watch
+
+*Requested by the maintainer on 27 December 2026. It builds on [Feature-102](#feature-102--working-with-your-own-ai-agent). Specification only. No code has been changed. [Four questions](#feature-119-questions-for-the-maintainer) are open.*
+
+### How Feature-119 fits
+
+**1. What the observer gets.** You point the telescope at the Moon, press **Ask my agent…** and paste the text into your own agent. The agent looks through the camera, sets exposure, guiding, stabilization, mask and detection for **Flashes**, **Shadows** or a **Time-lapse**, tries them on the live picture, and tells you what it chose and why. You look at it and start the watch.
+
+**2. Where it joins the picture.** The agent runs `SeleneWatchCli live …`. The command asks the open window, and the window does what the same button or box does. The agent therefore never has a second way into the program.
+
+```text
+your agent → SeleneWatchCli live … → local pipe → window → the same functions as the controls → Session, camera panel, Guider
+```
+
+| Needed | Exists already | New |
+| --- | --- | --- |
+| Look at the live picture | The preview's stretch and the drawing of mask and lock box | Saving it as a PNG with coordinates |
+| Brightness and noise | **Measure → Area**, **Measure on the limb**, **Measure noise level** | — |
+| Find the right exposure | `nextCameraStep`, the loop of the old Auto-tune. Only tests use it today | It runs again, as one command |
+| Lock, calibrate, guide | `Guider` | Suggesting places for a lock, with the check that a lock already goes through |
+| Set detection, mask, time-lapse | The panels and `settings/watch_settings` | — |
+| See what a watch would do | Monitoring itself | [The trial](#the-trial) |
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | No command touches a frame, a clip or a journal. A trial is Monitoring with its own folder, so a real flash during a trial is saved too. |
+| Test flashes | Only inside a trial, marked as always. |
+| Modes and watches | Settings change only in Preview. During Monitoring, a recording or a time-lapse the agent can only read. The sky watches are not part of the first version. |
+| Three flash checks | The trial runs all three and says which one found what. |
+| Place | Masks belong to the camera, as today. |
+| Frame path, window | A command waits for the window, never the other way round. Pictures are saved on a worker. |
+| Memory and disk | Trials respect the **RAM ceiling** and **Disk reserve**, and end after five minutes at most. |
+| Ending | When you press **Stop agent**, close the program or lose the camera, the command under way ends with a reason. An answer never reaches a later stream (`runId`). |
+| Group watch | Nothing is sent. While a group watch is open, trials are refused. |
+| Settings | Your settings from before are kept. **Put my settings back** restores all of them. |
+| Output | Trials and pictures go into the `agent` folder of Feature-102 and never into the nightly report. |
+| Privacy | No name, coordinates or serial number in any answer. The window says that an agent in the cloud sends the live pictures to its provider. |
+| Simpler | See point 4. |
+
+Time, colour, clips and "more than one" follow from Monitoring and do not change.
+
+**4. What could be left out.** There is no AI inside SeleneWatch, no MCP server and no network port. There are no commands for slews, polar alignment, **Watch together**, the output folder or **Raw SER bursts**. The agent cannot focus or point the telescope. It tells you when that is needed.
+
+### The window
+
+The button **Ask my agent…** in the top bar, also in the **Agent** menu of Feature-102, opens a window with two buttons:
+
+- **Copy prompt: set up this watch.** It opens the way in for this one run of the program. A line in the main window then shows **Agent connected** and its last step, with **Stop agent** beside it. A list shows every change, with the value before and after.
+- **Copy prompt: ask a question.** The general prompt of [Feature-102](#the-prompt). It names the latest report, the last watch with its start, length and number of events, the folders with reports, clips, recordings and time-lapses, the manual, and what each kind of file holds. It opens nothing.
+
+Both texts can be read and changed first. The way in is a local pipe that only programs of the same Windows user can open, with a code that is part of the prompt. You can still use every control: your change counts, and the agent sees it in its next `status`.
+
+### How I would set up a flash watch
+
+I went through the work step by step, as the agent that would have to do it. This gave the commands below.
+
+| Step | What I need to know | Command |
+| --- | --- | --- |
+| 1. What is there? | Camera, mount, watch, frame rate, lost frames, the Moon's height and phase | `status` |
+| 2. Where is the Moon? | A picture that shows the dark side, the limb and anything in the way | `look` |
+| 3. Calibrate, if a mount is connected | A short exposure for the sunlit part, and a place with enough structure | `camera`, `lock`, `guide` |
+| 4. Expose for the dark side | The histogram of a box on earthlit ground: 5–15%, ideally about 10% | `measure`, `camera` |
+| 5. Lock again and guide | At this exposure the crescent is burnt out, so the lock must be on the dark side. The calibration stays valid | `lock`, `guide` |
+| 6. Leave out what disturbs | What **Ignore brighter than** and its margin leave free. Trees or dead pixels in the picture | `look`, `detect`, `mask` |
+| 7. Choose K | How high the noise reaches tonight | `noise`, `detect` |
+| 8. Try it | What would trigger, where, how often, and why | `trial` |
+| 9. Improve and repeat | Whether the triggers sit at one place, such as the horns of the crescent | 6 to 8 again |
+| 10. Report | The old and the new values | `status` |
+
+- **Shadows:** the brightest sunlit ground is brought into the range that **Measure → Area** shows for this watch. Then come lock, guiding, the edge filter and a trial.
+- **Time-lapse:** the same exposure, then the interval, the length of a burst and the share of frames to keep. The trial takes one burst and shows the stack with its quality. For a planet the exposure is set on the planet.
+- **Without a mount** steps 3 and 5 fall away. The agent then relies on stabilization and tells you when the Moon will leave the picture.
+
+### The live commands
+
+Each prints one JSON document, as in Feature-102. A value that is out of range is refused with its limits, and nothing is changed.
+
+| Command | What it does |
+| --- | --- |
+| `live status` | Everything the window shows, as fields with units: source, camera controls with their limits, format, frame rate, lost frames, load, mode, watch, lock, mount, calibration, guiding, stabilization, mask, all detection settings, free disk space, the Moon, the changes so far |
+| `live look [--region X,Y,W,H] [--stretch ground\|sunlit\|none] [--mean N] [--show mask,ignored,lock,triggers]` | One picture as PNG with pixel coordinates at its edge, at most 1600 px wide |
+| `live measure [--area X,Y,W,H] [--limb]` | Median and percentiles as shares of full scale, noise, shares at black and burnt out, the range this watch aims for. With `--limb`, how wide a point of light is |
+| `live camera [--exposure-ms E] [--gain G] [--offset O] [--format F] [--roi X,Y,W,H]` | Sets them, waits until the camera has confirmed, and measures again |
+| `live camera --aim X,Y,W,H` | Finds exposure and gain that bring this area into the range |
+| `live lock X,Y,W,H \| suggest \| release` | Sets the lock box. `suggest` names the three best places with their contrast |
+| `live guide connect\|calibrate\|on\|off\|report` | Uses only the mount that you chose before. `report` measures for a minute: drift, how well it holds, pulses |
+| `live mask add\|undo\|clear` | Rectangles and polygons, fixed to the camera |
+| `live detect NAME=VALUE…`, `live timelapse NAME=VALUE…` | The settings of the two panels, by the names that `status` gives |
+| `live noise` | **Measure noise level**: how high the noise reaches, and the K just above it |
+| `live trial --seconds N [--test-flashes N]` | The trial, or one burst of a time-lapse |
+
+A command that takes long, such as a calibration or a trial, answers after at most 90 seconds with "still running". `live wait` waits for the rest. Some agents stop a command after two minutes.
+
+### The trial
+
+A trial answers your question "what would happen if I started now?" in the simplest way: it starts Monitoring for one to five minutes, with its folder under `agent/trials` instead of `events`. Everything is the same code: the reopened camera, the learning time, the three checks, the clips. The answer lists
+
+- every trigger with time, place, size, strength, label, which check found it, and a small picture
+- places with more than one trigger, and triggers for each minute
+- lost frames, load, seconds without a lock, and how long the stabilization had no result
+- with `--test-flashes`: how many of the drawn flashes were found, by brightness
+
+The mount setting for the end of a session is not used, and nothing opens a question on the screen.
+
+### Feature-119 order of work
+
+1. [Feature-118](#feature-118--a-simulated-camera-with-a-real-looking-moon), so that everything after it can be tried by day.
+2. The window with both prompts, and `status`, `look` and `measure`. The agent can only see.
+3. `camera`, `lock` and `guide`.
+4. `mask`, `detect`, `noise` and `trial`. **Flashes** is then complete.
+5. **Shadows** and **Time-lapse**.
+
+After each step an agent that has only the copied prompt does the work with the simulated camera and the ASCOM simulator. Any place where it must guess or ask how something works is a gap and is closed.
+
+### Feature-119 questions for the maintainer
+
+| Question | Recommendation |
+| --- | --- |
+| 1. May the agent choose detection settings? On 24 December you decided that it should not ([decision 3](#feature-102-decisions)), and [AGENTS.md](AGENTS.md#decisions-that-stand) says so. The reason was that it knew only an earlier night. | Yes, here. It now sees the live picture, the measured noise and the trial. For questions about an earlier night the old decision stays. |
+| 2. Who starts the watch? | You. The agent prepares and reports, and you press **Start monitoring**. This can change after a few good nights. |
+| 3. May a trial draw a few marked test flashes? Without them the agent only sees false triggers, and the easy answer is a K that is far too high. This is close to [Feature-103](implemented%20features.md#feature-103--the-faintest-flash-you-would-catch-now), which you closed. | Yes, but only in a trial and only in its answer. The window shows nothing new. |
+| 4. Do the agent's settings stay for the next night? | Yes, as if you had set them yourself, until you press **Put my settings back**. |
+
+### Feature-119 acceptance
+
+- **With the simulated camera and the ASCOM simulator**, from a bad start (wrong exposure, no lock, K far too high), an agent with only the prompt sets up **Flashes**, **Shadows** and **Time-lapse** at three phases. For flashes: the ground is at 5–15%, guiding holds for ten minutes, and the final trial has found the test flashes that the measured noise allows, without triggers from noise.
+- **Without a mount** it does not try to guide, and says so.
+- **Under the sky:** two evenings with the maintainer, who judges the settings against their own.
+- **Limits:** during Monitoring every command that changes something is refused. No command moves the mount except by guide pulses. After **Stop agent** nothing answers any more.
+- **Put my settings back** restores every value, also after a restart of the program.
+- **No frame is lost** because of a command, at 1280 × 960 and 30 frames a second.
+- **Nothing private** in any answer, picture or prompt, checked with an invented name, site and serial number.
 
 ## Ideas not yet proposed
 
