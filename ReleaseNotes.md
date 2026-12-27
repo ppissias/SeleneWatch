@@ -16,7 +16,18 @@ The newest release comes first. Each release is tagged `vYYYY.MM-NN` and publish
 
 ## 2026.12-04 (27 December 2026)
 
-This release is mostly about **lunar impact flashes**. A new **faint search** finds flashes that no single pixel shows clearly, SeleneWatch can **measure the noise** and offer a K just above it, and the **stabilization** holds the Moon much better and is on from the start. **Watch together** (experimental) connects observers at different places during the night. Lunar **time-lapses** become steadier and sharper with **tile alignment**. The **polar alignment assistant** is still under test and stays switched off.
+This release is mostly about **lunar impact flashes**: finding fainter ones, knowing where on the Moon they were, and watching for them together with other observers.
+
+### Highlights
+
+- **Fainter flashes.** The new **faint search** (experimental, for mono cameras) adds up the light of a whole spot instead of looking at single pixels. In a simulated recording it found 1197 of 1200 flashes; the standard detection found 1104. Both run side by side, and a flash is saved once.
+- **A steadier Moon.** The stabilization now holds on to nearly the whole picture, so it works on faint earthshine too. For flashes it is on from the start.
+- **Settings that fit your night.** **Measure noise level** takes about 20 seconds and offers a K just above the noise of your own picture. **Measure** reads the exposure and the sharpness.
+- **A place for each flash.** **Determine Lunar Coordinates** gives each flash its latitude and longitude on the Moon, and it works without the internet.
+- **Watch lunar flashes together (experimental).** Observers at different places tell each other about a flash within seconds, and each station can look for it in its own frames. So far this has only been validated in simulations, not in a real field test with many observers.
+- **Steadier, sharper lunar time-lapses.** **Tile alignment** puts each part of the Moon in place by itself. On a two-hour session less than half of the shake was left.
+
+The **polar alignment assistant** is still under test and stays switched off.
 
 ### If you used an earlier version
 
@@ -62,7 +73,7 @@ So far this has only been validated in simulations, not in a real field test wit
 
 ### Shadows crossing the Moon
 
-- **Filter out lunar edge artifacts** now also leaves out ground that the seeing moves, and it is on from the start. Settings saved earlier stay as they were. [Shadows controls](MANUAL.md#shadows-controls)
+- **Filter out lunar edge artifacts** now also leaves out ground that the seeing moves, and it is on from the start. Settings saved earlier stay as they were. In the 49 clips of one real watch without any crossing, 65 false triggers became 4 with the filter off, and none with it on. Of 180 crossings drawn into real recordings, the standard check finds 77, as before, and together with **Enhanced shadow detection** 116 instead of 121. [Shadows controls](MANUAL.md#shadows-controls)
 
 ### Measure
 
@@ -80,6 +91,11 @@ So far this has only been validated in simulations, not in a real field test wit
 
 - **Export SER…** copies a part of a recording, and an area if you draw one, with its pixel values and frame times unchanged.
 - **Export AVI…** writes an uncompressed AVI for other programs, with a table of the frame times beside it. *Not yet checked in ALFI and LunarScan, nor with a real colour recording.*
+
+### Corrected
+
+- **Lock coverage in the nightly report.** The report said that guiding had held the Moon 0% of the time, even when it had held it all night, and it never counted a lost lock. Both numbers are now right.
+- **What is being saved.** The badge at the top right now names the event clips and the recording of every frame separately, and says so when a recording has failed.
 
 ### Polar alignment assistant: still under test
 
