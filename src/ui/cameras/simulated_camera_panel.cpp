@@ -41,7 +41,7 @@ SimulatedCameraPanel::SimulatedCameraPanel(std::shared_ptr<SimulatedCameraApi> a
     if (auto* apply = findChild<QPushButton*>("applyCamera")) apply->setObjectName("applySimulatedCamera");
     if (auto* readback = findChild<QLabel*>("cameraReadback")) readback->setObjectName("simulatedCameraReadback");
 
-    auto* section = new CollapsibleSection("Simulated telescope, Moon and air", "simulatedCamera/expanded", true, this);
+    auto* section = new CollapsibleSection("Simulated telescope and sky", "simulatedCamera/expanded", true, this);
     auto* form = new QFormLayout;
     section->contentLayout()->addLayout(form);
     const auto number = [&](const QString& label, const char* name, double low, double high, int decimals, const QString& unit, const QString& tip) {
@@ -56,6 +56,13 @@ SimulatedCameraPanel::SimulatedCameraPanel(std::shared_ptr<SimulatedCameraApi> a
         form->addRow(label, box);
         return box;
     };
+    picture_ = new QComboBox(section);
+    picture_->setObjectName("simulatedPicture");
+    picture_->addItem("Moon", int(SimulatedPicture::Moon));
+    picture_->addItem("Stars", int(SimulatedPicture::Stars));
+    picture_->setToolTip("Stars: the star field where a telescope simulator of ASCOM or EQMOD points, at the present time and at your place. "
+        "It is drawn from the star database of ASTAP on this PC, and a plate solver can solve it.");
+    form->addRow("Picture:", picture_);
     aperture_ = number("Aperture:", "simulatedAperture", 20, 2000, 0, " mm", "The diameter of the simulated telescope. More aperture gives more light and a sharper picture.");
     focalLength_ = number("Focal length:", "simulatedFocalLength", 50, 20000, 0, " mm", "With the camera's pixels it gives the scale of the picture.");
     angle_ = number("Camera angle:", "simulatedAngle", -180, 180, 0, "°", "How far north is turned from the top of the picture, counter-clockwise. Guiding has to find it out by calibration.");
@@ -84,10 +91,15 @@ SimulatedCameraPanel::SimulatedCameraPanel(std::shared_ptr<SimulatedCameraApi> a
     driftDec_ = number("Mount drift, Dec:", "simulatedDriftDec", -5, 5, 2, "″/s", "How fast the Moon moves away while the simulated mount is connected.");
     backlash_ = number("Dec backlash:", "simulatedBacklash", 0, 60, 1, "″", "Slack in the simulated mount's declination gear after each change of direction.");
 
-    auto* centre = new QPushButton("Centre the Moon", section);
-    centre->setObjectName("simulatedCentre");
-    centre->setToolTip("Puts the Moon back to the middle of the sensor, wherever the mount points.");
-    form->addRow(centre);
+    axisUp_ = number("Polar axis too high:", "simulatedAxisUp", -600, 600, 1, "′", "How crooked the mount stands, for the stars only: the pole of the mount above the true pole, in arcminutes. "
+        "Negative is too low. The mount knows nothing of it, so the telescope looks beside the place that the mount reports.");
+    axisEast_ = number("Polar axis too far east:", "simulatedAxisEast", -600, 600, 1, "′", "The same to the side: how far the base is turned, in arcminutes. Negative is too far west.");
+    for (QDoubleSpinBox* box : {axisUp_, axisEast_}) box->setSingleStep(10);
+
+    centre_ = new QPushButton("Centre the Moon", section);
+    centre_->setObjectName("simulatedCentre");
+    centre_->setToolTip("Puts the Moon back to the middle of the sensor, wherever the mount points.");
+    form->addRow(centre_);
     mountNote_ = new QLabel(section);
     mountNote_->setObjectName("simulatedMountNote");
     mountNote_->setWordWrap(true);
@@ -101,6 +113,7 @@ SimulatedCameraPanel::SimulatedCameraPanel(std::shared_ptr<SimulatedCameraApi> a
     const QSettings saved;
     const auto value = [&](const char* name, double fallback) { return saved.value(QString("simulatedCamera/%1").arg(name), fallback).toDouble(); };
     SimulatedSkySettings sky;
+    if (value("picture", 0) == int(SimulatedPicture::Stars)) sky.picture = SimulatedPicture::Stars;
     sky.apertureMm = value("aperture", apertureMm > 0 ? apertureMm : sky.apertureMm);
     sky.focalLengthMm = value("focalLength", focalLengthMm > 0 ? focalLengthMm : sky.focalLengthMm);
     sky.cameraAngleDeg = value("angle", sky.cameraAngleDeg);
@@ -110,13 +123,15 @@ SimulatedCameraPanel::SimulatedCameraPanel(std::shared_ptr<SimulatedCameraApi> a
     sky.airSpeed = value("airSpeed", sky.airSpeed);
     sky.noise = value("noise", sky.noise);
     sky.scatteredLight = value("scattered", sky.scatteredLight);
+    sky.axis = {value("axisUp", 0), value("axisEast", 0)};
     driftRa_->setValue(value("driftRa", Mount{}.driftRa));
     driftDec_->setValue(value("driftDec", Mount{}.driftDec));
     backlash_->setValue(value("backlash", Mount{}.backlash));
     setSkySettings(sky);
 
-    for (QDoubleSpinBox* box : {aperture_, focalLength_, angle_, seeing_, airSpeed_, noise_, scattered_})
+    for (QDoubleSpinBox* box : {aperture_, focalLength_, angle_, seeing_, airSpeed_, noise_, scattered_, axisUp_, axisEast_})
         connect(box, &QDoubleSpinBox::valueChanged, this, &SimulatedCameraPanel::applySky);
+    connect(picture_, &QComboBox::currentIndexChanged, this, &SimulatedCameraPanel::applySky);
     for (QCheckBox* box : {mirrored_, now_}) connect(box, &QCheckBox::toggled, this, &SimulatedCameraPanel::applySky);
     connect(age_, &QSlider::valueChanged, this, &SimulatedCameraPanel::applySky);
     for (QDoubleSpinBox* box : {driftRa_, driftDec_, backlash_})
@@ -127,12 +142,13 @@ SimulatedCameraPanel::SimulatedCameraPanel(std::shared_ptr<SimulatedCameraApi> a
             settings.setValue("simulatedCamera/backlash", backlash_->value());
             emit mountChanged();
         });
-    connect(centre, &QPushButton::clicked, this, &SimulatedCameraPanel::centreRequested);
+    connect(centre_, &QPushButton::clicked, this, &SimulatedCameraPanel::centreRequested);
 }
 
 SimulatedSkySettings SimulatedCameraPanel::skySettings() const
 {
     SimulatedSkySettings sky;
+    sky.picture = static_cast<SimulatedPicture>(picture_->currentData().toInt());
     sky.apertureMm = aperture_->value();
     sky.focalLengthMm = focalLength_->value();
     sky.cameraAngleDeg = angle_->value();
@@ -142,6 +158,7 @@ SimulatedSkySettings SimulatedCameraPanel::skySettings() const
     sky.airSpeed = airSpeed_->value();
     sky.noise = noise_->value();
     sky.scatteredLight = scattered_->value();
+    sky.axis = {axisUp_->value(), axisEast_->value()};
     return sky;
 }
 
@@ -149,8 +166,9 @@ void SimulatedCameraPanel::setSkySettings(const SimulatedSkySettings& sky)
 {
     {
         std::vector<QSignalBlocker> quiet;
-        for (QObject* control : std::initializer_list<QObject*>{aperture_, focalLength_, angle_, seeing_, airSpeed_, noise_, scattered_, mirrored_, now_, age_})
+        for (QObject* control : std::initializer_list<QObject*>{picture_, aperture_, focalLength_, angle_, seeing_, airSpeed_, noise_, scattered_, axisUp_, axisEast_, mirrored_, now_, age_})
             quiet.emplace_back(control);
+        picture_->setCurrentIndex(picture_->findData(int(sky.picture)));
         aperture_->setValue(sky.apertureMm);
         focalLength_->setValue(sky.focalLengthMm);
         angle_->setValue(sky.cameraAngleDeg);
@@ -161,6 +179,8 @@ void SimulatedCameraPanel::setSkySettings(const SimulatedSkySettings& sky)
         airSpeed_->setValue(sky.airSpeed);
         noise_->setValue(sky.noise);
         scattered_->setValue(sky.scatteredLight);
+        axisUp_->setValue(sky.axis.upArcmin);
+        axisEast_->setValue(sky.axis.eastArcmin);
     }
     applySky();
 }
@@ -169,12 +189,13 @@ void SimulatedCameraPanel::applySky()
 {
     const SimulatedSkySettings sky = skySettings();
     simulated_->sky().setSettings(sky);
-    age_->setEnabled(sky.moonAgeDays.has_value());
+    showWhatCounts(sky.picture);
     const double lit = SimulatedSky::litShare(sky);
     phase_->setText(sky.moonAgeDays ? QString("%1 days after new Moon, %2 % lit").arg(*sky.moonAgeDays, 0, 'f', 1).arg(100 * lit, 0, 'f', 0)
                                     : QString("%1 % lit").arg(100 * lit, 0, 'f', 0));
     QSettings settings;
     const auto keep = [&](const char* name, double value) { settings.setValue(QString("simulatedCamera/%1").arg(name), value); };
+    keep("picture", int(sky.picture));
     keep("aperture", sky.apertureMm);
     keep("focalLength", sky.focalLengthMm);
     keep("angle", sky.cameraAngleDeg);
@@ -184,8 +205,20 @@ void SimulatedCameraPanel::applySky()
     keep("airSpeed", sky.airSpeed);
     keep("noise", sky.noise);
     keep("scattered", sky.scatteredLight);
+    keep("axisUp", sky.axis.upArcmin);
+    keep("axisEast", sky.axis.eastArcmin);
     // The window works with the scale of this telescope while the camera is chosen.
     emit availabilityChanged();
+}
+
+// The stars have no phase, no scattered light, and no drift: they stand where they are.
+// Where the mount looks among them, its crooked axis decides.
+void SimulatedCameraPanel::showWhatCounts(SimulatedPicture picture)
+{
+    const bool moon = picture == SimulatedPicture::Moon;
+    for (QWidget* control : std::initializer_list<QWidget*>{now_, scattered_, driftRa_, driftDec_, backlash_, centre_}) control->setEnabled(moon);
+    for (QWidget* control : std::initializer_list<QWidget*>{axisUp_, axisEast_}) control->setEnabled(!moon);
+    age_->setEnabled(moon && !now_->isChecked());
 }
 
 SimulatedCameraPanel::Mount SimulatedCameraPanel::mount() const { return {driftRa_->value(), driftDec_->value(), backlash_->value()}; }

@@ -12,7 +12,8 @@
 // thread of its own reads where the simulator points and works out where that leaves
 // the Moon in the picture. The place where it points at first counts as the Moon's.
 // From then on the picture follows guide pulses, slews and a tracking that is off,
-// and the Moon moves on among the stars.
+// and the Moon moves on among the stars. For a picture of the stars it says how the
+// mount stands (Feature-124).
 //
 // It connects beside the program's own mount connection and only reads. A simulator
 // that does not answer is tried again every two seconds; the picture stands still.
@@ -27,6 +28,8 @@ public:
 
     // Any thread.
     [[nodiscard]] MoonOffset offset() const;
+    // Empty until the simulator has answered, and while it does not.
+    [[nodiscard]] std::optional<MountStance> stance() const;
     // The telescope now points at the Moon.
     void centre();
     // Why it does not follow; empty while it does.
@@ -40,6 +43,7 @@ private:
     const std::optional<double> latitudeDeg_, longitudeDeg_;
     mutable std::mutex mutex_;
     MoonOffset offset_;
+    std::optional<MountStance> stance_;
     std::string problem_{"connecting"};
     bool centre_{true};
     std::jthread thread_;

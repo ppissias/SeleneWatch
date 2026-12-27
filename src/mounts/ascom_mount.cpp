@@ -455,6 +455,7 @@ struct AscomSimulatorPosition::Reader
     }
     ComApartment apartment;
     Dispatch telescope;
+    bool hasPier{true};
 };
 
 AscomSimulatorPosition::AscomSimulatorPosition(const std::string& progId)
@@ -472,7 +473,16 @@ AscomSimulatorPosition::~AscomSimulatorPosition() = default;
 
 AscomSimulatorPosition::Position AscomSimulatorPosition::read()
 {
-    return {15 * reader_->telescope.getDouble(L"RightAscension"), reader_->telescope.getDouble(L"Declination")};
+    Dispatch& telescope = reader_->telescope;
+    Position position;
+    position.siderealDeg = 15 * telescope.getDouble(L"SiderealTime");
+    position.raDeg = 15 * telescope.getDouble(L"RightAscension");
+    position.decDeg = telescope.getDouble(L"Declination");
+    // A mount without a pier does not know the question: it is asked once.
+    if (reader_->hasPier)
+        try { position.beyondPole = telescope.getInt(L"SideOfPier") == 1; }
+        catch (const std::runtime_error&) { reader_->hasPier = false; }
+    return position;
 }
 
 bool ascomAvailable()

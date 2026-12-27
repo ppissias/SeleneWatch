@@ -64,6 +64,8 @@ public:
     struct Position
     {
         double raDeg{0}, decDeg{0};
+        double siderealDeg{0}; // Of the simulator's own clock and place.
+        bool beyondPole{false}; // The other side of the pier: the tube is upside down.
     };
     explicit AscomSimulatorPosition(const std::string& progId);
     ~AscomSimulatorPosition();

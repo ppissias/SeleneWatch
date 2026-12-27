@@ -286,6 +286,8 @@ private:
     // Feature-118, in mainwindow_simulation.cpp.
     void setupSimulatedCamera();
     void followMountInSimulation();
+    void forgetTelescopeSimulator();
+    [[nodiscard]] QString starNote() const;
     // Feature-119, in mainwindow_agent.cpp.
     void setupAgent(QHBoxLayout* row);
     void askMyAgent();

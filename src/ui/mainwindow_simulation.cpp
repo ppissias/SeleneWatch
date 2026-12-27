@@ -10,7 +10,11 @@
 #include "ui/cameras/simulated_camera_panel.h"
 #include "ui/guiding_panel.h"
 
+#include <QtCore/QDir>
+#include <QtCore/QFileInfo>
 #include <QtCore/QTimer>
+
+#include <cmath>
 
 void MainWindow::setupSimulatedCamera()
 {
@@ -32,6 +36,31 @@ void MainWindow::setupSimulatedCamera()
     connect(simulatedMountTimer_, &QTimer::timeout, this, &MainWindow::followMountInSimulation);
 }
 
+// The sky holds the follower too: without this its thread would go on asking the
+// simulator while another camera is in use.
+void MainWindow::forgetTelescopeSimulator()
+{
+    simulatedCamera_->sky().setPointing({});
+    simulatedCamera_->sky().setStance({});
+    telescopeFollower_.reset();
+}
+
+// What the picture of the stars shows, or why there are none.
+QString MainWindow::starNote() const
+{
+    if (!site_.latitudeDeg || !site_.longitudeDeg) return "The picture shows sky without stars. They need your place: Settings, Site & instrument.";
+    if (const std::string problem = simulatedCamera_->sky().problem(); !problem.empty()) return QString::fromStdString(problem);
+    const auto stance = telescopeFollower_->stance();
+    if (!stance) return "The picture shows sky without stars until the simulator answers.";
+    if (!skyPose(*stance, simulatedCamera_->skySettings().axis, *site_.latitudeDeg, *site_.longitudeDeg, std::chrono::system_clock::now()))
+        return QString("%1 points below the horizon: the picture shows no stars.").arg(ascomDriver_);
+    QString note = QString("The picture shows the stars where %1 points.").arg(ascomDriver_);
+    if (simulatedCamera_->skySettings().axis != AxisError{}) note = QString("%1 stands crooked as set above. The picture shows the stars where the telescope really looks.").arg(ascomDriver_);
+    if (const double wrong = std::remainder(stance->longitudeDeg - *site_.longitudeDeg, 360.0); std::abs(wrong) > 0.25)
+        note += QString(" Its longitude or its clock differs from yours by %1°, so the right ascension that it shows is wrong by as much.").arg(std::abs(wrong), 0, 'f', 1);
+    return note;
+}
+
 // Called when a source is chosen or started, and then every second while it is the
 // simulated camera, so that a change of the mount under Guiding is followed as well.
 void MainWindow::followMountInSimulation()
@@ -39,7 +68,7 @@ void MainWindow::followMountInSimulation()
     if (selectedCamera() != simulatedCamera_)
     {
         simulatedMountTimer_->stop();
-        telescopeFollower_.reset();
+        forgetTelescopeSimulator();
         return;
     }
     if (!simulatedMountTimer_->isActive()) simulatedMountTimer_->start();
@@ -47,12 +76,19 @@ void MainWindow::followMountInSimulation()
     const std::string driver = ascom ? ascomDriver_.toStdString() : std::string();
     SimulatedSky& sky = simulatedCamera_->sky();
     sky.setPlace(site_.latitudeDeg, site_.longitudeDeg);
+    const bool stars = sky.settings().picture == SimulatedPicture::Stars;
+    if (stars) sky.setCatalogue(QFileInfo(plateSolveSettings_.astap).dir().filesystemAbsolutePath());
     if (!isAscomSimulator(driver))
     {
-        telescopeFollower_.reset();
+        forgetTelescopeSimulator();
+        if (stars)
+        {
+            simulatedCamera_->setMountNote("The picture shows sky without stars. For the stars, choose under Guiding a telescope simulator of ASCOM or EQMOD. "
+                "The simulated camera never reads a real mount.");
+            return;
+        }
         if (ascom)
         {
-            sky.setPointing({});
             simulatedCamera_->setMountNote(driver.empty() ? QString("No ASCOM driver is chosen under Guiding: the picture stands still.")
                 : QString("%1 is not a simulator that SeleneWatch knows: the picture stands still. The simulated camera never reads a real mount.").arg(ascomDriver_));
             return;
@@ -69,8 +105,14 @@ void MainWindow::followMountInSimulation()
     {
         telescopeFollower_ = std::make_shared<TelescopeFollower>(driver, site_.latitudeDeg, site_.longitudeDeg);
         sky.setPointing([follower = telescopeFollower_] { return follower->offset(); });
+        sky.setStance([follower = telescopeFollower_] { return follower->stance(); });
     }
     const std::string problem = telescopeFollower_->problem();
+    if (stars && problem.empty())
+    {
+        simulatedCamera_->setMountNote(starNote());
+        return;
+    }
     simulatedCamera_->setMountNote(problem.empty()
         ? QString("The picture follows %1. While it tracks the stars, the Moon drifts at its true speed, about half an arcsecond per second.").arg(ascomDriver_)
         : QString("The picture does not follow %1 yet: %2").arg(ascomDriver_, QString::fromStdString(problem)));

@@ -93,7 +93,7 @@ Read these before changing code: [evidence rules](PROJECT_DESCRIPTION.md#4-evide
 | Lunar Atlas and solving | `display/`, `ui/lunar_atlas_*` | [MANUAL, Lunar Atlas](MANUAL.md#lunar-atlas), [Code organization](DEVELOPER.md#10-code-organization-and-extension-boundaries) |
 | Cameras | `cameras/`, `ui/cameras/` | [Camera support](PROJECT_DESCRIPTION.md#camera-support), "A camera family" in [How to add](DEVELOPER.md#3-how-to-add) |
 | The observer's agent | `ui/live_*`, `ui/agent_dialog`, `ui/mainwindow_agent.cpp`, `remote/agent_link` | [MANUAL 1.10](MANUAL.md#110-letting-your-ai-agent-set-up-a-watch-experimental), [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch) |
-| Simulated camera | `simulation/`, `ui/cameras/simulated_camera_panel` | [MANUAL, The simulated camera](MANUAL.md#the-simulated-camera), [Feature-118](implemented%20features.md#feature-118--a-simulated-camera-with-a-real-looking-moon), [Feature-122](implemented%20features.md#feature-122--more-cameras-in-the-simulator-and-lost-frames-that-are-real) |
+| Simulated camera | `simulation/`, `ui/cameras/simulated_camera_panel` | [MANUAL, The simulated camera](MANUAL.md#the-simulated-camera), [Feature-118](implemented%20features.md#feature-118--a-simulated-camera-with-a-real-looking-moon), [Feature-122](implemented%20features.md#feature-122--more-cameras-in-the-simulator-and-lost-frames-that-are-real), [Feature-124](features.md#feature-124--a-simulated-sky-for-the-polar-alignment-assistant) (stars) |
 | Reports and saved files | `recording/` | [MANUAL section 8](MANUAL.md#8-the-report-and-the-saved-files) |
 | Batch scans | `cli/`, `ui/batch_scan_dialog` | [MANUAL, Annex B](MANUAL.md#annex-b-command-line-scanner-selenewatchcli) |
 

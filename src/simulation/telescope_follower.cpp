@@ -12,6 +12,8 @@ namespace {
 
 constexpr double kArcsec = 3600.0;
 constexpr double kRadians = std::numbers::pi / 180.0;
+// A telescope that moves farther than this has slewed. Guide pulses stay below it.
+constexpr double kSlewArcsec = 60;
 
 } // namespace
 
@@ -30,6 +32,12 @@ MoonOffset TelescopeFollower::offset() const
 {
     std::lock_guard lock(mutex_);
     return offset_;
+}
+
+std::optional<MountStance> TelescopeFollower::stance() const
+{
+    std::lock_guard lock(mutex_);
+    return stance_;
 }
 
 void TelescopeFollower::centre()
@@ -58,6 +66,8 @@ void TelescopeFollower::run(std::stop_token stop)
         return AscomSimulatorPosition::Position{seen.rightAscensionDeg, seen.declinationDeg};
     };
     AscomSimulatorPosition::Position telescopeThen{}, moonThen{};
+    const auto along = [](double from, double to) { return std::remainder(to - from, 360.0); };
+    AscomSimulatorPosition::Position stood{}; // Where the last slew ended.
     while (!stop.stop_requested())
     {
         try
@@ -65,8 +75,10 @@ void TelescopeFollower::run(std::stop_token stop)
             AscomSimulatorPosition telescope(progId_);
             while (!stop.stop_requested())
             {
+                const auto asked = std::chrono::system_clock::now();
                 const auto points = telescope.read();
                 const auto at = moon();
+                MountStance stands{points.raDeg, points.decDeg, along(greenwichSiderealDeg(asked), points.siderealDeg), points.beyondPole, std::chrono::steady_clock::now()};
                 {
                     std::lock_guard lock(mutex_);
                     if (std::exchange(centre_, false))
@@ -74,11 +86,18 @@ void TelescopeFollower::run(std::stop_token stop)
                         telescopeThen = points;
                         moonThen = at;
                     }
-                    const auto along = [](double from, double to) { return std::remainder(to - from, 360.0); };
                     offset_.east = kArcsec * (along(moonThen.raDeg, at.raDeg) * std::cos(at.decDeg * kRadians)
                         - along(telescopeThen.raDeg, points.raDeg) * std::cos(points.decDeg * kRadians));
                     offset_.north = kArcsec * ((at.decDeg - moonThen.decDeg) - (points.decDeg - telescopeThen.decDeg));
                     problem_.clear();
+
+                    const double moved = kArcsec * std::hypot(along(stood.raDeg, points.raDeg) * std::cos(points.decDeg * kRadians), points.decDeg - stood.decDeg);
+                    if (stance_ && moved < kSlewArcsec && stance_->flipped == stands.flipped) stands.since = stance_->since;
+                    else stood = points;
+                    // Its clock runs evenly, but it answers a few milliseconds sooner or later.
+                    const double step = stance_ ? along(stance_->longitudeDeg, stands.longitudeDeg) : 0;
+                    if (stance_ && std::abs(step) * kArcsec < 10) stands.longitudeDeg = stance_->longitudeDeg + 0.05 * step;
+                    stance_ = stands;
                 }
                 pause(std::chrono::milliseconds(20));
             }
@@ -88,6 +107,7 @@ void TelescopeFollower::run(std::stop_token stop)
             {
                 std::lock_guard lock(mutex_);
                 problem_ = error.what();
+                stance_.reset();
             }
             pause(std::chrono::seconds(2));
         }

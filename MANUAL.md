@@ -1683,10 +1683,11 @@ With **View → Testing tools** on, **Source** also offers **Simulated camera (t
 
 *Two simulated pictures, with an 80 mm telescope of 580 mm and an ASI120MM. Left: four days after new Moon, exposed for the dark side. Right: half Moon, exposed for the sunlit part. Both are a little brightened here. The Moon comes from NASA's maps.*
 
-The usual camera controls are in its panel. Below them, **Simulated telescope, Moon and air** holds the rest:
+The usual camera controls are in its panel. Below them, **Simulated telescope and sky** holds the rest:
 
 | Control | What it does | Starts at |
 | --- | --- | --- |
+| **Picture** | **Moon**, or **Stars** for [plate solving](#the-stars-of-the-simulated-camera) | **Moon** |
 | **Aperture**, **Focal length** | The telescope. More aperture gives more light and a sharper picture. | Your **Site & instrument** |
 | **Camera angle**, **Mirrored, as by a star diagonal** | How the camera sits. Guiding has to find it out by calibration. | 0°, off |
 | **The Moon's phase of now**, **Phase** | The real phase, or one that you choose. The side that the Moon turns to us is always the one of now. | Now |
@@ -1694,9 +1695,10 @@ The usual camera controls are in its panel. Below them, **Simulated telescope, M
 | **Noise** | 1 is the noise that light and sensor really have | 1 × |
 | **Scattered light** | The glow of the sunlit part over the dark side. Haze gives more. | 1 × |
 | **Mount drift**, **Dec backlash** | For the simulated mount: how fast the Moon moves away, and the slack in the gear | 0.10 and 0.25″/s, 0″ |
+| **Polar axis too high**, **Polar axis too far east** | For the stars only: how crooked the mount stands, in arcminutes. Negative is too low, or too far west. | 0′, 0′ |
 | **Centre the Moon** | Puts the Moon back to the middle of the sensor | |
 
-**The camera** is one of five, all mono: ASI120MM, ASI174MM, ASI178MM, ASI533MM or ASI2600MM. The ASI120MM was measured on real recordings, the others follow the maker's data. The ASI2600MM draws 26 megapixels. That needs a fast computer and much memory, and like the real camera it gives only 3.5 full frames a second. There are no colours, planets, clouds or satellites.
+**The camera** is one of five, all mono: ASI120MM, ASI174MM, ASI178MM, ASI533MM or ASI2600MM. The ASI120MM was measured on real recordings, the others follow the maker's data. The ASI2600MM draws 26 megapixels. That needs a fast computer and much memory, and like the real camera it gives only 3.5 full frames a second. There are no colours, planets, clouds or satellites, and no stars beside the Moon.
 
 **Lost frames are real.** The simulated camera does not lose frames on purpose. Like a real one, it goes on while SeleneWatch is busy, keeps a few frames, and then loses some and counts them (**SDK drops**). Many of them mean that this computer cannot keep up with these settings: use fewer pixels, a longer exposure, or switch **Enhanced flash detection (experimental)** off.
 
@@ -1706,6 +1708,21 @@ The usual camera controls are in its panel. Below them, **Simulated telescope, M
 - **Lower its guide rate.** With the usual 15″ per second, SeleneWatch refuses to calibrate at normal frame rates, because one pulse would move the picture too fast. 10″ per second worked with an 80 mm telescope of 600 mm.
 
 **How real is it?** The light and the noise of the dark side were measured on clips of two evenings in December 2026, with an 80 mm and an 8-inch telescope and an ASI120MM. Other phases, telescopes and cameras are calculated. NASA's maps have one point for about 1.3 km on the Moon, so the finest details look soft at long focal lengths.
+
+#### The stars of the simulated camera
+
+With **Picture: Stars** the camera shows the star field where a simulated telescope points, at the present time and at your place. You can then try [plate solving](#plate-solve-a-star-field) indoors, also by day. It needs three things:
+
+1. **[ASTAP](https://www.hnsky.org/astap.htm) with its star database D50,** chosen under **Settings → Configure plate solving…**. The stars come from that database on your PC. SeleneWatch does not bring one along.
+2. **Your place** under **Settings → Site & instrument…**.
+3. **A telescope simulator of ASCOM or EQMOD** under **Guiding**, with its tracking on. SeleneWatch's own **Simulated mount** is not enough, because it does not know where it points. A real mount is never read.
+
+The line below the controls says what is missing, or that the picture follows the simulator. Start **Preview**, set an exposure of about one or two seconds, and choose **Settings → Configure plate solving… → Test plate solving…**.
+
+- **The field must be large enough.** A field of 0.5° × 0.5° was always solved, and most fields of 0.3° × 0.2°. A field of 0.2° × 0.16°, an ASI120MM at 1280 mm, was not.
+- **During a slew you see the sky without stars,** and for a moment after it, until the new field is drawn. Below the horizon there are no stars at all.
+- **A crooked mount:** set **Polar axis too high** and **Polar axis too far east**. The simulator still believes that it stands perfectly, so the solved position differs from the one that it reports, as with a real mount before its polar alignment.
+- **Left out:** star trails, the Moon and the planets, and a tube that bends.
 
 Every file made with this camera says that it is test data.
 

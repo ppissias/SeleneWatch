@@ -1,6 +1,7 @@
 #include "simulation/simulated_sky.h"
 
 #include "display/local_lunar_solver.h"
+#include "simulation/star_catalogue.h"
 #include "sky/moon_position.h"
 
 #include <opencv2/core.hpp>
@@ -31,6 +32,30 @@ constexpr double kEarthlight = 0.54e-4;
 constexpr double kSky = 4.6e-5;
 struct Halo { double arcsec, share; };
 constexpr std::array<Halo, 4> kHalos{{{10, 0.0205}, {40, 0.0033}, {160, 0.0032}, {640, 0.0044}}};
+
+// The same light for a star, by its magnitude, and for the sky of an ordinary night
+// without the Moon: 20 magnitudes for each square arcsecond.
+double starLight(double magnitude) { return kFullMoon * std::pow(10.0, 0.4 * (3.4 - magnitude)); }
+constexpr double kNightSky = 20;
+
+double dot(const SkyVector& a, const SkyVector& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+double lightArea(const SimulatedSkySettings& settings) { return std::numbers::pi * std::pow(settings.apertureMm / 2000.0, 2); }
+
+// Electrons for each second on one pixel.
+double nightSky(const SimulatedSkySettings& settings, double arcsecPerPixel)
+{
+    return starLight(kNightSky) * lightArea(settings) * arcsecPerPixel * arcsecPerPixel;
+}
+
+// Whether a map of the light still holds. The rest counts for each frame.
+bool sameLight(SimulatedSkySettings a, const SimulatedSkySettings& b)
+{
+    a.airSpeed = b.airSpeed;
+    a.noise = b.noise;
+    a.axis = b.axis;
+    return a == b;
+}
 
 // How much of the Earth's light the Moon gets: the phase of a dull white ball.
 double earthPhase(double moonPhaseAngleDeg)
@@ -83,12 +108,16 @@ void SimulatedSky::setSettings(const SimulatedSkySettings& settings)
 {
     std::lock_guard lock(mutex_);
     if (settings == settings_) return;
-    SimulatedSkySettings before = settings_;
+    const bool same = sameLight(settings_, settings);
     settings_ = settings;
-    // These count for each frame, not for the light.
-    before.airSpeed = settings.airSpeed;
-    before.noise = settings.noise;
-    if (before != settings && sensor_) order(light_ ? light_->shiftX : 0, light_ ? light_->shiftY : 0);
+    if (!same) orderAsBefore();
+}
+
+void SimulatedSky::orderAsBefore()
+{
+    if (!sensor_) return;
+    if (light_) order(light_->shiftX, light_->shiftY, light_->pose);
+    else order(0, 0);
 }
 
 SimulatedSkySettings SimulatedSky::settings() const
@@ -108,6 +137,20 @@ void SimulatedSky::setPointing(std::function<MoonOffset()> pointing)
 {
     std::lock_guard lock(mutex_);
     pointing_ = std::move(pointing);
+}
+
+void SimulatedSky::setStance(std::function<std::optional<MountStance>()> stance)
+{
+    std::lock_guard lock(mutex_);
+    stance_ = std::move(stance);
+}
+
+void SimulatedSky::setCatalogue(const std::filesystem::path& folder)
+{
+    std::lock_guard lock(mutex_);
+    if (folder == catalogue_) return;
+    catalogue_ = folder;
+    if (settings_.picture == SimulatedPicture::Stars) orderAsBefore();
 }
 
 void SimulatedSky::setCamera(const SimulatedSensor& sensor, const Region& region)
@@ -132,9 +175,9 @@ std::string SimulatedSky::problem() const
     return problem_;
 }
 
-void SimulatedSky::order(double shiftX, double shiftY)
+void SimulatedSky::order(double shiftX, double shiftY, const std::optional<SkyPose>& pose)
 {
-    ordered_ = Order{settings_, latitudeDeg_, longitudeDeg_, *sensor_, region_, shiftX, shiftY, ++orders_};
+    ordered_ = Order{settings_, latitudeDeg_, longitudeDeg_, *sensor_, region_, shiftX, shiftY, pose, catalogue_, ++orders_};
     wake_.notify_all();
 }
 
@@ -160,6 +203,90 @@ std::shared_ptr<const SimulatedSky::Light> SimulatedSky::makeLight(const Order& 
 {
     const SimulatedSkySettings& s = order.settings;
     const double scale = arcsecPerPixel(s, order.sensor);
+    auto light = std::make_shared<Light>();
+    light->number = order.number;
+    light->settings = s;
+    light->shiftX = order.shiftX;
+    light->shiftY = order.shiftY;
+    light->pose = order.pose;
+    light->arcsecPerPixel = scale;
+    light->width = order.region.width + 2 * kMargin;
+    light->height = order.region.height + 2 * kMargin;
+    std::vector<float> drawn(static_cast<size_t>(light->width) * light->height);
+    if (s.picture == SimulatedPicture::Stars) drawStars(order, *light, drawn);
+    else if (!drawMoon(order, *light, drawn, problem)) return {};
+    const cv::Mat sharp(light->height, light->width, CV_32FC1, drawn.data());
+
+    // The width of the air and of the aperture itself.
+    const double aperture = 1.03 * 550e-9 / (s.apertureMm / 1000.0) / kDegrees * 3600.0;
+    const auto blurred = [&](double air) {
+        const double sigma = std::hypot(air * s.seeingArcsec, aperture) / 2.3548 / scale;
+        cv::Mat out;
+        if (sigma < 0.2) out = sharp;
+        else cv::GaussianBlur(sharp, out, {}, sigma, sigma, cv::BORDER_REPLICATE);
+        return std::vector<float>(out.begin<float>(), out.end<float>());
+    };
+    light->steady = blurred(0.8);
+    light->restless = blurred(1.25);
+    light->made = Clock::now();
+    return light;
+}
+
+void SimulatedSky::drawStars(const Order& order, const Light& light, std::vector<float>& sharp)
+{
+    const StarCatalogue catalogue(order.catalogue);
+    std::ranges::fill(sharp, static_cast<float>(nightSky(order.settings, light.arcsecPerPixel)));
+    if (!order.pose) return;
+    const CameraAxes camera = cameraAxes(*order.pose, order.settings.cameraAngleDeg, order.settings.mirrored);
+    const double pixels = 3600.0 / kDegrees / light.arcsecPerPixel; // For each radian.
+    const double axisX = 0.5 * (order.sensor.width - 1) - order.region.x + kMargin;
+    const double axisY = 0.5 * (order.sensor.height - 1) - order.region.y + kMargin;
+    const double corner = std::hypot(std::max(axisX, light.width - axisX), std::max(axisY, light.height - axisY));
+    const double area = lightArea(order.settings);
+    for (const CatalogueStar& star : catalogue.around(camera.centre, std::atan(corner / pixels) / kDegrees))
+    {
+        const double depth = dot(star.direction, camera.centre);
+        if (depth <= 0.1) continue;
+        const double x = axisX + pixels * dot(star.direction, camera.right) / depth;
+        const double y = axisY - pixels * dot(star.direction, camera.up) / depth;
+        const int left = static_cast<int>(std::floor(x)), top = static_cast<int>(std::floor(y));
+        if (left < 0 || top < 0 || left + 1 >= light.width || top + 1 >= light.height) continue;
+        // Shared among four pixels, so that the middle of its light is at the right place.
+        const double fx = x - left, fy = y - top, light_s = starLight(star.magnitude) * area;
+        float* above = &sharp[static_cast<size_t>(top) * light.width + left];
+        float* below = above + light.width;
+        above[0] += static_cast<float>(light_s * (1 - fx) * (1 - fy));
+        above[1] += static_cast<float>(light_s * fx * (1 - fy));
+        below[0] += static_cast<float>(light_s * (1 - fx) * fy);
+        below[1] += static_cast<float>(light_s * fx * fy);
+    }
+}
+
+std::optional<SimulatedSky::Place> SimulatedSky::onCanvas(const Light& light, const SkyPose& pose, const SimulatedSensor& sensor, const Region& region)
+{
+    const SimulatedSkySettings& s = light.settings;
+    const CameraAxes now = cameraAxes(pose, s.cameraAngleDeg, s.mirrored), then = cameraAxes(*light.pose, s.cameraAngleDeg, s.mirrored);
+    if (dot(now.centre, then.centre) < std::cos(5 * kDegrees)) return {};
+    const double pixels = 3600.0 / kDegrees / light.arcsecPerPixel;
+    const double axisX = 0.5 * (sensor.width - 1) - region.x, axisY = 0.5 * (sensor.height - 1) - region.y;
+    const auto place = [&](double x, double y) {
+        SkyVector ray{};
+        for (size_t i = 0; i < 3; ++i) ray[i] = now.centre[i] + (x - axisX) / pixels * now.right[i] - (y - axisY) / pixels * now.up[i];
+        const double depth = dot(ray, then.centre);
+        return cv::Vec2d(axisX + kMargin + pixels * dot(ray, then.right) / depth, axisY + kMargin - pixels * dot(ray, then.up) / depth);
+    };
+    // A shift and a turn, taken from three corners: the fourth one shows that this is enough.
+    const double width = region.width - 1, height = region.height - 1;
+    const cv::Vec2d origin = place(0, 0), alongX = (place(width, 0) - origin) / width, alongY = (place(0, height) - origin) / height;
+    for (const cv::Vec2d corner : {origin, place(width, 0), place(0, height), place(width, height)})
+        if (corner[0] < 0 || corner[1] < 0 || corner[0] > light.width - 1 || corner[1] > light.height - 1) return {};
+    return Place{alongX[0], alongY[0], origin[0], alongX[1], alongY[1], origin[1]};
+}
+
+bool SimulatedSky::drawMoon(const Order& order, const Light& light, std::vector<float>& sharp, std::string& problem) const
+{
+    const SimulatedSkySettings& s = order.settings;
+    const double scale = light.arcsecPerPixel;
     const LunarEphemeris moon = moonOf(s, order.latitudeDeg, order.longitudeDeg);
     // The Moon's own north against celestial north.
     const double axis = topocentricMoon(geocentricMoon(std::chrono::system_clock::now()),
@@ -170,21 +297,14 @@ std::shared_ptr<const SimulatedSky::Light> SimulatedSky::makeLight(const Order& 
     place.rotationDeg = s.cameraAngleDeg + axis;
     place.parity = s.mirrored ? -1 : 1;
 
-    auto light = std::make_shared<Light>();
-    light->number = order.number;
-    light->shiftX = order.shiftX;
-    light->shiftY = order.shiftY;
-    light->arcsecPerPixel = scale;
-    light->width = order.region.width + 2 * kMargin;
-    light->height = order.region.height + 2 * kMargin;
     // The middle of the sensor is the optical axis.
     place.centreX = 0.5 * order.sensor.width - order.region.x + kMargin + order.shiftX;
     place.centreY = 0.5 * order.sensor.height - order.region.y + kMargin + order.shiftY;
     MoonLight seen;
-    if (!maps_->moonLight(moon, place, light->width, light->height, seen))
+    if (!maps_->moonLight(moon, place, light.width, light.height, seen))
     {
         problem = "The simulated camera has no Moon: the lunar maps (data/lunar_atlas) could not be read.";
-        return {};
+        return false;
     }
 
     // Scattered light, for the whole Moon on a coarse grid of about 5 arcseconds.
@@ -194,7 +314,7 @@ std::shared_ptr<const SimulatedSky::Light> SimulatedSky::makeLight(const Order& 
     whole.radiusPx = place.radiusPx / coarse;
     whole.centreX = whole.centreY = 0.5 * side;
     MoonLight all;
-    if (!maps_->moonLight(moon, whole, side, side, all)) return {};
+    if (!maps_->moonLight(moon, whole, side, side, all)) return false;
     cv::Mat scattered = cv::Mat::zeros(side, side, CV_32FC1);
     {
         cv::Mat kernel = cv::Mat::zeros(side, side, CV_32FC1), sunSpectrum, kernelSpectrum, product;
@@ -216,39 +336,24 @@ std::shared_ptr<const SimulatedSky::Light> SimulatedSky::makeLight(const Order& 
         cv::dft(product, scattered, cv::DFT_INVERSE | cv::DFT_SCALE | cv::DFT_REAL_OUTPUT);
     }
 
-    const double radiusM = s.apertureMm / 2000.0;
-    const double perPixel = kFullMoon * std::numbers::pi * radiusM * radiusM * scale * scale;
+    const double perPixel = kFullMoon * lightArea(s) * scale * scale;
     const float ground = static_cast<float>(perPixel * kEarthlight * earthPhase(moon.phaseAngleDeg));
     const float sun = static_cast<float>(perPixel);
     const float sky = static_cast<float>(perPixel * kSky);
 
-    cv::Mat sharp(light->height, light->width, CV_32FC1);
-    cv::Mat halo(light->height, light->width, CV_32FC1);
+    cv::Mat halo(light.height, light.width, CV_32FC1);
     const cv::Matx23d toCoarse(1 / coarse, 0, whole.centreX - place.centreX / coarse,
         0, 1 / coarse, whole.centreY - place.centreY / coarse);
     cv::warpAffine(scattered, halo, toCoarse, halo.size(), cv::INTER_LINEAR | cv::WARP_INVERSE_MAP, cv::BORDER_REPLICATE);
-    for (int y = 0; y < sharp.rows; ++y)
+    for (int y = 0; y < light.height; ++y)
     {
-        float* row = sharp.ptr<float>(y);
+        float* row = &sharp[static_cast<size_t>(y) * light.width];
         const float* haze = halo.ptr<float>(y);
-        const float* earthlit = &seen.ground[static_cast<size_t>(y) * light->width];
-        const float* sunlit = &seen.sunlit[static_cast<size_t>(y) * light->width];
-        for (int x = 0; x < sharp.cols; ++x) row[x] = ground * earthlit[x] + sun * (sunlit[x] + std::max(0.0f, haze[x])) + sky;
+        const float* earthlit = &seen.ground[static_cast<size_t>(y) * light.width];
+        const float* sunlit = &seen.sunlit[static_cast<size_t>(y) * light.width];
+        for (int x = 0; x < light.width; ++x) row[x] = ground * earthlit[x] + sun * (sunlit[x] + std::max(0.0f, haze[x])) + sky;
     }
-
-    // The width of the air and of the aperture itself.
-    const double aperture = 1.03 * 550e-9 / (2 * radiusM) / kDegrees * 3600.0;
-    const auto blurred = [&](double air) {
-        const double sigma = std::hypot(air * s.seeingArcsec, aperture) / 2.3548 / scale;
-        cv::Mat out;
-        if (sigma < 0.2) out = sharp;
-        else cv::GaussianBlur(sharp, out, {}, sigma, sigma, cv::BORDER_REPLICATE);
-        return std::vector<float>(out.begin<float>(), out.end<float>());
-    };
-    light->steady = blurred(0.8);
-    light->restless = blurred(1.25);
-    light->made = Clock::now();
-    return light;
+    return true;
 }
 
 // The air: a shake of the whole picture, small shifts that differ from place to
@@ -284,6 +389,8 @@ void SimulatedSky::draw(std::span<uint8_t> pixels, const Exposure& exposure, Clo
     std::shared_ptr<const Light> light;
     SimulatedSkySettings settings;
     std::function<MoonOffset()> pointing;
+    std::function<std::optional<MountStance>()> stance;
+    std::optional<double> latitude, longitude;
     SimulatedSensor sensor;
     Region region;
     {
@@ -291,6 +398,9 @@ void SimulatedSky::draw(std::span<uint8_t> pixels, const Exposure& exposure, Clo
         light = light_;
         settings = settings_;
         pointing = pointing_;
+        stance = stance_;
+        latitude = latitudeDeg_;
+        longitude = longitudeDeg_;
         if (sensor_) sensor = *sensor_;
         region = region_;
     }
@@ -306,11 +416,33 @@ void SimulatedSky::draw(std::span<uint8_t> pixels, const Exposure& exposure, Clo
     double shiftX = std::cos(angle) * right + std::sin(angle) * down;
     const double shiftY = -std::sin(angle) * right + std::cos(angle) * down;
     if (settings.mirrored) shiftX = -shiftX;
-    if (std::hypot(shiftX - light->shiftX, shiftY - light->shiftY) > kRenewShift || Clock::now() - light->made > kRenewAfter)
+    bool renew = std::hypot(shiftX - light->shiftX, shiftY - light->shiftY) > kRenewShift || Clock::now() - light->made > kRenewAfter;
+    // The part of the light that falls on the frame, before the air moves it.
+    Place place{1, 0, kMargin - (shiftX - light->shiftX), 0, 1, kMargin - (shiftY - light->shiftY)};
+    std::optional<SkyPose> pose;
+    bool dark = false; // Only the sky.
+    if (settings.picture == SimulatedPicture::Stars)
+    {
+        const auto mount = stance ? stance() : std::nullopt;
+        if (mount && latitude && longitude)
+            pose = skyPose(*mount, settings.axis, *latitude, *longitude, std::chrono::system_clock::now()
+                + std::chrono::duration_cast<std::chrono::system_clock::duration>(at - Clock::now()));
+        const auto found = pose && light->pose && sameLight(light->settings, settings) ? onCanvas(*light, *pose, sensor, region) : std::nullopt;
+        if (found) place = *found;
+        // Far enough at any corner, also by a turn around the middle, as near the pole.
+        renew = pose && !found;
+        for (const double x : {0, region.width})
+            for (const double y : {0, region.height})
+                if (found) renew |= std::hypot(place[0] * x + place[1] * y + place[2] - x - kMargin, place[3] * x + place[4] * y + place[5] - y - kMargin) > kRenewShift;
+        // A slew spreads the light of the stars until nothing can be seen of them.
+        dark = !found || mount->since > at - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(exposure.seconds));
+    }
+    else dark = light->settings.picture != SimulatedPicture::Moon;
+    if (renew)
     {
         std::lock_guard lock(mutex_);
         // One order at a time: the one under way is for a place close by.
-        if (light_ == light && !ordered_ && orders_ == light->number) order(shiftX, shiftY);
+        if (light_ == light && !ordered_ && orders_ == light->number) order(shiftX, shiftY, pose);
     }
 
     const double seconds = drawn_ ? std::clamp(std::chrono::duration<double>(at - *drawn_).count(), 0.0, 10.0) : 10.0;
@@ -326,12 +458,16 @@ void SimulatedSky::draw(std::span<uint8_t> pixels, const Exposure& exposure, Clo
 
     // Which point of the light falls on each pixel.
     cv::Mat gridX(warpHeight_, warpWidth_, CV_32FC1, warpX_.data()), gridY(warpHeight_, warpWidth_, CV_32FC1, warpY_.data());
-    const float baseX = static_cast<float>(kMargin - (shiftX - light->shiftX) - sway * swayX_);
-    const float baseY = static_cast<float>(kMargin - (shiftY - light->shiftY) - sway * swayY_);
+    const float baseX = static_cast<float>(place[2] - sway * swayX_), baseY = static_cast<float>(place[5] - sway * swayY_);
+    // Beyond a plain shift: nothing for the Moon, a small turn for the stars.
+    const float turnXX = static_cast<float>(place[0] - 1), turnXY = static_cast<float>(place[1]);
+    const float turnYX = static_cast<float>(place[3]), turnYY = static_cast<float>(place[4] - 1);
+    const double onlySky = nightSky(settings, arcsecPerPixel(settings, sensor)) * bin * bin;
     const cv::Mat steadyLight(light->height, light->width, CV_32FC1, const_cast<float*>(light->steady.data()));
     const cv::Mat restlessLight(light->height, light->width, CV_32FC1, const_cast<float*>(light->restless.data()));
     // Electrons for each second on the binned pixels of the rows top to bottom.
     const auto lightOn = [&](int top, int bottom) {
+        if (dark) return cv::Mat(bottom - top, width, CV_32FC1, cv::Scalar(onlySky));
         cv::Mat mapX((bottom - top) * bin, region.width, CV_32FC1), mapY(mapX.size(), CV_32FC1);
         for (int y = top * bin; y < bottom * bin; ++y)
         {
@@ -350,8 +486,8 @@ void SimulatedSky::draw(std::span<uint8_t> pixels, const Exposure& exposure, Clo
                 for (int x = start; x < end; ++x)
                 {
                     const float fx = static_cast<float>(x - start) / kWarpCell;
-                    toX[x] = baseX + x + x0 + (x1 - x0) * fx;
-                    toY[x] = baseY + y + y0 + (y1 - y0) * fx;
+                    toX[x] = baseX + x + x0 + (x1 - x0) * fx + (turnXX * x + turnXY * y);
+                    toY[x] = baseY + y + y0 + (y1 - y0) * fx + (turnYX * x + turnYY * y);
                 }
             }
         }

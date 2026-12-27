@@ -2,10 +2,13 @@
 
 #include "core/frame.h"
 #include "simulation/simulated_sensor.h"
+#include "simulation/star_direction.h"
 
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -18,9 +21,13 @@
 
 class LocalLunarSolver;
 
+// What the simulated telescope looks at. The stars are Feature-124.
+enum class SimulatedPicture { Moon, Stars };
+
 // Feature-118: the telescope, the Moon and the air in front of the simulated camera.
 struct SimulatedSkySettings
 {
+    SimulatedPicture picture{SimulatedPicture::Moon};
     double apertureMm{200};
     double focalLengthMm{1280};
     // Celestial north in the picture, counter-clockwise from up; mirrored as by a
@@ -36,6 +43,9 @@ struct SimulatedSkySettings
     // Factors on what is calculated.
     double noise{1};
     double scatteredLight{1};
+    // How crooked the mount stands. It counts for the stars only: the Moon is followed
+    // from where the mount pointed at first.
+    AxisError axis;
     bool operator==(const SimulatedSkySettings&) const = default;
 
     static constexpr double kSynodicDays = 29.530589;
@@ -56,6 +66,10 @@ struct MoonOffset
 // settings change, when the telescope has moved towards the margin, and every few
 // minutes because the Sun moves on. Each frame then only shifts, warps and blurs it,
 // and adds the noise. Until the first light is ready, ready() is false.
+//
+// The stars take the same way, from another map of light. They stand where the mount
+// really looks (star_direction.h). While their map for that place is not ready, and
+// while the mount slews, the frames show the sky without stars, never those of before.
 class SimulatedSky
 {
 public:
@@ -91,10 +105,15 @@ public:
     // draws. Empty: it stays in the middle.
     void setPointing(std::function<MoonOffset()> pointing);
 
+    // For the stars: how the mount stands. Empty while nothing is known of it.
+    void setStance(std::function<std::optional<MountStance>()> stance);
+    // The folder of ASTAP with its star database.
+    void setCatalogue(const std::filesystem::path& folder);
+
     // Camera thread. A new sensor or region needs new light.
     void setCamera(const SimulatedSensor& sensor, const Region& region);
     [[nodiscard]] bool ready() const;
-    // Why there is no Moon, for example missing maps.
+    // Why there is no Moon or no stars, for example missing maps.
     [[nodiscard]] std::string problem() const;
     // One thread at a time. pixels is the binned region in the given format. at is the
     // end of the exposure.
@@ -115,6 +134,8 @@ private:
         SimulatedSensor sensor;
         Region region;
         double shiftX{0}, shiftY{0}; // The Moon's place that the light is centred on, pixels.
+        std::optional<SkyPose> pose; // Or that of the stars. Empty: only the sky.
+        std::filesystem::path catalogue;
         uint64_t number{0};
     };
     // Electrons for each second on every pixel, blurred by the air in a good and in
@@ -122,7 +143,9 @@ private:
     struct Light
     {
         uint64_t number{0};
+        SimulatedSkySettings settings;
         double shiftX{0}, shiftY{0};
+        std::optional<SkyPose> pose;
         double arcsecPerPixel{1};
         int width{0}, height{0};
         std::vector<float> steady, restless;
@@ -131,7 +154,16 @@ private:
 
     void work(std::stop_token stop);
     [[nodiscard]] std::shared_ptr<const Light> makeLight(const Order& order, std::string& problem) const;
-    void order(double shiftX, double shiftY); // With mutex_ held.
+    // The light before the air blurs it, on the canvas of light. False with the problem.
+    [[nodiscard]] bool drawMoon(const Order& order, const Light& light, std::vector<float>& sharp, std::string& problem) const;
+    static void drawStars(const Order& order, const Light& light, std::vector<float>& sharp);
+    // Where the frame's pixels lie on the canvas: two rows of a matrix for x, y and 1.
+    // Empty: outside of it.
+    using Place = std::array<double, 6>;
+    [[nodiscard]] static std::optional<Place> onCanvas(const Light& light, const SkyPose& pose, const SimulatedSensor& sensor, const Region& region);
+    // With mutex_ held.
+    void order(double shiftX, double shiftY, const std::optional<SkyPose>& pose = {});
+    void orderAsBefore();
     void moveAir(double seconds, double airSpeed, int width, int height);
 
     std::shared_ptr<LocalLunarSolver> maps_;
@@ -140,6 +172,8 @@ private:
     SimulatedSkySettings settings_;
     std::optional<double> latitudeDeg_, longitudeDeg_;
     std::function<MoonOffset()> pointing_;
+    std::function<std::optional<MountStance>()> stance_;
+    std::filesystem::path catalogue_;
     std::optional<SimulatedSensor> sensor_;
     Region region_;
     std::optional<Order> ordered_;

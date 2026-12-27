@@ -73,6 +73,7 @@ add_library(selenewatch_core STATIC
     src/autotune/auto_tune.cpp src/autotune/auto_tune_watch.cpp
     src/mounts/simulated_mount.cpp src/mounts/ascom_mount.cpp src/mounts/polar_turn.cpp
     src/simulation/simulated_sky.cpp src/simulation/simulated_camera.cpp src/simulation/telescope_follower.cpp
+    src/simulation/star_catalogue.cpp src/simulation/star_direction.cpp
     src/guiding/feature_lock.cpp src/guiding/lock_tracker.cpp src/guiding/guider.cpp
     src/guiding/calibrator.cpp src/guiding/guide_controller.cpp
     src/timelapse/timelapse_settings.cpp src/timelapse/fits_io.cpp src/timelapse/stack_image.cpp src/timelapse/tile_alignment.cpp src/timelapse/alignment_points.cpp src/timelapse/burst_tiles.cpp src/timelapse/stack_registration.cpp src/timelapse/raw_rebuild.cpp
@@ -482,6 +483,12 @@ selenewatch_compile_options(SeleneWatchAgentTests)
 add_test(NAME agent COMMAND SeleneWatchAgentTests -o -,tap)
 set_tests_properties(agent PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+add_executable(SeleneWatchSimulatedSkyUiTests tests/simulated_sky_ui_tests.cpp)
+target_link_libraries(SeleneWatchSimulatedSkyUiTests PRIVATE selenewatch_ui Qt6::Test)
+selenewatch_compile_options(SeleneWatchSimulatedSkyUiTests)
+add_test(NAME simulated_sky_ui COMMAND SeleneWatchSimulatedSkyUiTests -o -,tap)
+set_tests_properties(simulated_sky_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(SeleneWatchReleaseTests tests/release_checker_tests.cpp src/ui/release_checker.h src/ui/release_checker.cpp)
 target_include_directories(SeleneWatchReleaseTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(SeleneWatchReleaseTests PRIVATE Qt6::Network Qt6::Test)
@@ -559,6 +566,11 @@ add_executable(SeleneWatchSimulatedCameraTests tests/simulated_camera_tests.cpp)
 target_link_libraries(SeleneWatchSimulatedCameraTests PRIVATE selenewatch_core Qt6::Test)
 selenewatch_compile_options(SeleneWatchSimulatedCameraTests)
 add_test(NAME simulated_camera COMMAND SeleneWatchSimulatedCameraTests -o -,tap)
+
+add_executable(SeleneWatchSimulatedStarsTests tests/simulated_stars_tests.cpp)
+target_link_libraries(SeleneWatchSimulatedStarsTests PRIVATE selenewatch_core Qt6::Test)
+selenewatch_compile_options(SeleneWatchSimulatedStarsTests)
+add_test(NAME simulated_stars COMMAND SeleneWatchSimulatedStarsTests -o -,tap)
 
 add_executable(SeleneWatchGuidingTests tests/guiding_tests.cpp)
 target_link_libraries(SeleneWatchGuidingTests PRIVATE selenewatch_core Qt6::Test)

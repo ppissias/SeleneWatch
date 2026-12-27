@@ -6,8 +6,10 @@
 #include <memory>
 
 class QCheckBox;
+class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
+class QPushButton;
 class QSlider;
 
 // Feature-118: the camera panel of the simulated camera. Exposure, gain and ROI are
@@ -47,10 +49,13 @@ signals:
 
 private:
     void applySky();
+    void showWhatCounts(SimulatedPicture picture);
 
     std::shared_ptr<SimulatedCameraApi> simulated_;
+    QComboBox* picture_;
+    QPushButton* centre_;
     QDoubleSpinBox *aperture_, *focalLength_, *angle_, *seeing_, *airSpeed_, *noise_, *scattered_;
-    QDoubleSpinBox *driftRa_, *driftDec_, *backlash_;
+    QDoubleSpinBox *driftRa_, *driftDec_, *backlash_, *axisUp_, *axisEast_;
     QCheckBox *mirrored_, *now_;
     QSlider* age_;
     QLabel *phase_, *mountNote_;

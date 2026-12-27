@@ -14,7 +14,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-100 — A search for faint flashes](#feature-100--a-search-for-faint-flashes) | Built, and on by default since [Feature-112](implemented%20features.md#feature-112--three-checks-side-by-side-and-one-recording-for-each-flash): Monitoring also searches the whole picture for flashes too faint for the detection and lists them in the nightly report. Open: a whole night at the telescope, and candidates in Watch together. |
 | Future enhancements | [Feature-101 — A Python client for group watches](#feature-101--a-python-client-for-group-watches) | Built: one Python file, with examples, for people who want to take part in Watch together with their own program. Open: a first user and a real watch. |
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Built with [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch): the prompt for a question. Proposal: commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
-| Future enhancements | [Feature-124 — A simulated sky for the polar alignment assistant](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant) | Proposal: the simulated camera shows star fields that a plate solver can solve, and the mount stands crooked by a known amount, so that the whole polar alignment can be tried indoors. Two questions are open. |
+| Future enhancements | [Feature-124 — A simulated sky for the polar alignment assistant](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant) | In work, on a branch of its own: the simulated camera shows star fields that a plate solver can solve, and the mount stands crooked by a known amount. The polar alignment assistant itself follows. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1361,7 +1361,8 @@ Rows 1–18 summarize the original claims. See the comment below each problem fo
 | 5 | Colour cameras: evenly coloured planets are fine (at worst 0.12 px), a strong red spot made jumps of 1.1 px, and a planet like Mars was lost in 2 of 9 tries. The retry on every frame costs 0.4 to 1.1 ms. | Colour part after 2026.12-04, the rest not now |
 | 7 | 240 runs with bright, jumping and overexposed spots never read outside the square. | One line as a safeguard, after 2026.12-04 |
 | 11 | Needs five quick failures while the long poll stays healthy. Simplest: keep a report until the group ends. | After 2026.12-04 |
-| 13, 14, 15, 17 | Right, and small. | After 2026.12-04 |
+| 17 | Right, and small. | **Built** with [Feature-124](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant), after 2026.12-04 |
+| 13, 14, 15 | Right, and small. | After 2026.12-04 |
 | 4 | One fit takes 0.35 to 0.72 s, so the window waits less than a second, and only if a watch is started during the measurement. | Not now |
 
 **What was built**
@@ -1753,7 +1754,7 @@ These recent areas were read closely and showed no actionable observer-facing bu
 
 ## Feature-124 — A simulated sky for the polar alignment assistant
 
-**Status: proposal, 27 December 2026. Nothing is built.** Asked for by the maintainer: a simulator to validate the polar alignment assistant of [Feature-78](#feature-78--polar-alignment-and-pointing-to-the-moon). The simulated camera, the simulated mounts and the assistant exist; the camera would have to show star fields that a plate solver can solve.
+**Status: steps 1 and 2 are built on the branch `feature-124-simulated-sky` (27 December 2026), see [what was built](#what-was-built-for-steps-1-and-2).** Asked for by the maintainer: a simulator to validate the polar alignment assistant of [Feature-78](#feature-78--polar-alignment-and-pointing-to-the-moon). At the time of the proposal the simulated camera, the simulated mounts and the assistant existed; the camera had to show star fields that a plate solver can solve.
 
 ### How Feature-124 fits
 
@@ -1832,6 +1833,17 @@ Each step can be used by itself.
 3. **The assistant.** The exception, the word **Simulation** in its windows, and the knobs.
 4. **The check** of the assistant with known errors, and the documents.
 
+#### What was built for steps 1 and 2
+
+- **Picture: Moon / Stars** in the panel of the simulated camera. The drawing of the Moon is as before, and its tests pass unchanged.
+- **The stars** are read from the database of ASTAP where the observer installed it (`star_catalogue`). A map of their light is made on the worker of the Moon's, 0.3 s for an ASI533MM and 0.8 s for an ASI2600MM. Each frame then moves and turns it, blurs it and adds the noise, as for the Moon.
+- **Where the telescope looks** (`star_direction`) follows from what the simulator's axes have really turned, the crooked axis, the refraction, the time and the place. It differs from positions of ERFA by 1″ to 5″, which is the difference between two formulas for the refraction. Nutation and aberration are left out.
+- **Never an old field:** while the simulator slews, until the new map is ready and below the horizon, the camera shows sky without stars. An exposure that began before the slew ended has none either.
+- **Polar axis too high / too far east** in the panel. A line below it says what the picture follows, what is missing, and when the simulator's longitude or clock differs from the observer's.
+- **Fix 17 of [Feature-123](#feature-123--code-review-27-december-2026):** the thread that reads the simulator ends when another source is chosen. The test fails without the fix.
+
+**Measured:** ASTAP solved all seven fields of the tests: both hemispheres, turned, mirrored, and with an axis that is up to 2.5° off. The centre was within 0.2″ of the calculated direction. In the window, with the simulator of the ASCOM Platform, the solved position agreed within 1″ with a straight mount. With a mount 2.8° off it agreed within 6″, because its stars really drift by about 0.75″ a second while one solves and compares.
+
 ### When it is right
 
 - ASTAP solves the drawn fields in both hemispheres, turned and mirrored, and the direction agrees with ERFA.
@@ -1848,7 +1860,8 @@ Each step can be used by itself.
 | --- | --- |
 | Build it, and write it down first? | Yes (27 December 2026) |
 | May it run by day, without the check for darkness? | Yes, in the simulation only (proposed and agreed on 27 December 2026) |
-| One simulated camera or two? | **Open.** Recommended: one, as above |
+| One simulated camera or two? | One, as recommended (27 December 2026) |
+| When? | Now, on a branch of its own, so that 2026.12-04 can be published without it (27 December 2026) |
 | Is it part of a release, or only a tool for development? | **Open.** It is built so that one constant decides, like `kPolarAlignmentEnabled`, and it starts switched off. The packages of 2026.12-04 do not contain it |
 
 ## Ideas not yet proposed
