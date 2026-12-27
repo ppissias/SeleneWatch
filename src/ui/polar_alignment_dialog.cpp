@@ -20,6 +20,10 @@
 namespace {
 using namespace std::chrono;
 
+// The rough step is done here. The knobs can do the rest, also if the tripod
+// moves a little when it is put down.
+constexpr double kRoughGoalDegrees = 2;
+
 QString coordinates(SkyDirection v)
 {
     return QString("Az %1°   Alt %2°").arg(v.azimuth,0,'f',1).arg(v.altitude,0,'f',1);
@@ -78,9 +82,10 @@ QString stamp(const PolarSample& sample)
 
 PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vector<PolarSample> samples,
     const PolarCapture& lastCapture, QWidget* parent)
-    : QDialog(parent), plan_(std::move(plan)), input_(std::move(input)), samples_(std::move(samples))
+    : QDialog(parent), plan_(std::move(plan)), input_(std::move(input)), samples_(std::move(samples)),
+      runViews_(samples_.size()), run_(measurePolar(plan_,samples_)), rough_(run_.correction && run_.correction->rough())
 {
-    setWindowTitle(plan_.simulated ? "Polar alignment · Simulation · Adjust the knobs" : "Polar alignment · Adjust the knobs");
+    setWindowTitle(QString(plan_.simulated ? "Polar alignment · Simulation · %1" : "Polar alignment · %1").arg(rough_ ? "Turn the tripod" : "Adjust the knobs"));
     setMinimumWidth(600);
     auto* layout = new QVBoxLayout(this);
     auto label = [&](const char* name, QString text = {}) {
@@ -93,13 +98,19 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
     };
     banner_ = makePolarBanner("polarBanner");
     layout->addWidget(banner_);
-    steps_ = new QLabel(polarProgressText(int(plan_.views()),int(plan_.views())+1,true));
+    steps_ = new QLabel(rough_ ? polarStepsText({"Step 1 · Rough: turn the tripod","Step 2 · Fine: turn the knobs"},0)
+        : polarProgressText(int(plan_.views()),int(plan_.views())+1));
     steps_->setObjectName("polarSteps");
     steps_->setTextFormat(Qt::RichText);
     layout->addWidget(steps_);
-    label("polarIntro",plan_.simulated ? "Simulation · The simulated mount was measured, no real one. Turn the simulated knobs below as asked."
-        : "Measurement complete. No more slews. Sidereal tracking continues. Watch clearance. "
-          "Return to the plan for a new approved measurement.");
+    label("polarIntro",rough_ ? QString("The mount is more than %1° off, which is often more than the knobs can correct. So there are two steps. "
+          "Step 1, now: turn the whole tripod and set the altitude until less than %2° is left, and keep the tripod level. "
+          "Step 2: measure again, and the knobs do the rest. %3").arg(kPolarRoughDegrees).arg(kRoughGoalDegrees)
+          .arg(plan_.simulated ? "Simulation · The simulated knobs below turn the tripod as well."
+              : "Tracking continues, so watch the cables and that nothing touches.")
+        : plan_.simulated ? QString("Simulation · The simulated mount was measured, no real one. Turn the simulated knobs below as asked.")
+        : QString("Measurement complete. No more slews. Sidereal tracking continues. Watch clearance. "
+          "Return to the plan for a new approved measurement."));
     total_ = label("polarTotal");
     auto big = total_->font();
     big.setPointSizeF(big.pointSizeF()*2.2);
@@ -112,7 +123,10 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
     medium.setBold(true);
     knobs_->setFont(medium);
     summary_ = label("polarDone");
-    summary_->setText(plan_.simulated ? "Done · The simulated mount is within your goal. No real mount was measured."
+    summary_->setText(rough_ && plan_.simulated ? "Step 1 is done. Press Measure again for step 2, the fine alignment with the knobs."
+        : rough_ ? "Step 1 is done. Next: return the mount to pole home on the controller, then press Measure again for step 2, "
+          "the fine alignment with the knobs."
+        : plan_.simulated ? "Done · The simulated mount is within your goal. No real mount was measured."
         : "Done · The alignment is within your goal. Next: return the mount to pole home on the "
           "controller before a new run, and calibrate guiding again.");
     summary_->setStyleSheet(QString("color:%1;").arg(polarStageColour(PolarStage::Adjust).name()));
@@ -134,14 +148,10 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
     projection_->hide();
     details_ = label("polarDetails");
     details_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    nearby_ = new QCheckBox("Search within 3° of the predicted centre");
-    nearby_->setChecked(true);
-    nearby_->setToolTip("Use the previous live solve and elapsed time. "
-        "For a wider blind search, clear this if the solver cannot match the field.");
-    auto* hint = new QHBoxLayout;
-    hint->addWidget(nearby_);
-    hint->addWidget(makeHelpIcon(nearby_));
-    hint->addStretch();
+    auto* goal = new QWidget;
+    auto* goalRow = new QHBoxLayout(goal);
+    goalRow->setContentsMargins(0,0,0,0);
+    goalRow->addStretch();
     tolerance_ = new QSpinBox;
     tolerance_->setRange(1,30);
     tolerance_->setValue(3);
@@ -153,9 +163,10 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
         settled_ = 0;
         if (last_) showCorrection(*last_);
     });
-    hint->addWidget(tolerance_);
-    hint->addWidget(makeHelpIcon(tolerance_));
-    layout->addLayout(hint);
+    goalRow->addWidget(tolerance_);
+    goalRow->addWidget(makeHelpIcon(tolerance_));
+    layout->addWidget(goal);
+    goal->setVisible(!rough_);
     if (!plan_.simulated) label("polarCalibration","Calibrate guiding again after alignment.");
     auto* actions = new QHBoxLayout;
     solve_ = new QPushButton;
@@ -195,8 +206,7 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
     auto* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &PolarAlignmentDialog::updateStep);
     timer->start(1000);
-    const auto report = measurePolar(plan_,samples_);
-    if (samples_.size() != plan_.views() || !report.correction)
+    if (!run_.correction)
     {
         updateStep();
         return;
@@ -205,15 +215,15 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
     for (size_t i = 0; i < samples_.size(); ++i)
         lines << QString("View %1   ·   %2").arg(i+1).arg(stamp(samples_[i]));
     history_->setText(lines.join('\n'));
-    showCorrection(*report.correction);
-    projection_->setField(lastCapture,*report.correction);
+    showCorrection(*run_.correction);
+    if (!rough_) projection_->setField(lastCapture,*run_.correction);
     continuous_ = true;
     updateStep();
     fitContents();
     if (continuous_) refresh_->start(2000);
 }
 
-// The knobs of a real base have no scale. These turn by a known amount, so that a small
+// The knobs of a real base have no scale. These turn by a known amount, so that an
 // error can be set right without trying.
 QWidget* PolarAlignmentDialog::makeKnobs()
 {
@@ -223,9 +233,10 @@ QWidget* PolarAlignmentDialog::makeKnobs()
     const auto knob = [&](int row, const QString& name, const char* id, const QString& less, const QString& more, bool altitude) {
         grid->addWidget(new QLabel(name),row,0);
         int column = 1;
-        for (const int minutes : {-10,-1,1,10})
+        for (const int minutes : {-60,-10,-1,1,10,60})
         {
-            auto* button = new QPushButton(QString("%1 %2′").arg(minutes < 0 ? less : more).arg(std::abs(minutes)));
+            const int size = std::abs(minutes);
+            auto* button = new QPushButton((minutes < 0 ? less : more)+(size == 60 ? QString(" 1°") : QString(" %1′").arg(size)));
             button->setObjectName(QString("%1%2").arg(id).arg(minutes));
             button->setAutoDefault(false);
             button->setAutoRepeat(true);
@@ -242,7 +253,7 @@ QWidget* PolarAlignmentDialog::makeKnobs()
     auto* hidden = new QCheckBox("Hide the stars, as clouds would");
     hidden->setObjectName("simulatedClouds");
     connect(hidden,&QCheckBox::toggled,this,[this](bool on) { input_.simulation->hideStars(on); });
-    grid->addWidget(hidden,2,0,1,5);
+    grid->addWidget(hidden,2,0,1,7);
     return box;
 }
 
@@ -265,9 +276,28 @@ void PolarAlignmentDialog::pauseFeedback()
     if (busy_ && initial_) solve_->setEnabled(false);
 }
 
+// Tenths of a degree: that is what two views and one image angle can tell. Close to
+// the pole the step ends, because the mount leaves for pole home then.
+void PolarAlignmentDialog::showRough(PolarCorrection error)
+{
+    const auto degrees = [](double arcmin) { return QString("%1°").arg(arcmin/60,0,'f',1); };
+    const double change = last_ ? error.total-last_->total : 0;
+    last_ = error;
+    roughDone_ = error.total <= 60*kRoughGoalDegrees;
+    if (roughDone_) continuous_ = false;
+    total_->setText(QString("Polar error %1<span style='font-size:small; font-weight:normal'>%2</span>").arg(degrees(error.total),
+        change < -2*error.modelRms ? "  ↓ improving" : change > 2*error.modelRms ? "  ↑ getting worse" : ""));
+    auto advice = polarAdvice(error);
+    if (!advice.isEmpty()) advice[0] = advice[0].toUpper();
+    knobs_->setText(roughDone_ ? "Close enough for the knobs" : advice);
+    feedback_->setText(QString("Initial %1   ·   Improvement %2   ·   Typical uncertainty %3 for 1′ of scatter in the image angles · Systematic errors unknown")
+        .arg(degrees(initial_->total),degrees(initial_->total-error.total),degrees(std::max(6.,error.modelRms))));
+}
+
 void PolarAlignmentDialog::showCorrection(PolarCorrection error)
 {
     if (!initial_) initial_ = error;
+    if (rough_) return showRough(error);
     const double rms = error.modelRms;
     const double band = std::max(1.,2*rms);
     const double azRms = rms/std::cos(plan_.latitude*std::numbers::pi/180);
@@ -320,6 +350,14 @@ void PolarAlignmentDialog::updateStep()
         for (auto* item : {total_,knobs_,feedback_,history_,age_,target_,details_,status_}) item->hide();
         return;
     }
+    if (roughDone_)
+    {
+        showPolarStage(banner_,PolarStage::Adjust,"✓ Step 1 done · Measure again for step 2");
+        summary_->show();
+        for (QWidget* item : std::initializer_list<QWidget*>{solve_,step_,status_,target_,age_,details_}) item->hide();
+        for (auto* item : {total_,knobs_,feedback_}) item->show();
+        return;
+    }
     const auto secondsOld = duration_cast<seconds>(input_.steady()-samples_.back().steady).count();
     age_->setText(QString("Last accepted solve   %1   ·   %2 s ago").arg(stamp(samples_.back())).arg(secondsOld));
     if (secondsOld > 120) stale_ = true;
@@ -327,14 +365,15 @@ void PolarAlignmentDialog::updateStep()
     {
         feedback_->hide();
         projection_->hide();
-        if (busy_) step_->setText("Waiting for a reliable measurement. Do not adjust.");
+        if (busy_ && !rough_) step_->setText("Waiting for a reliable measurement. Do not adjust.");
     }
     for (auto* item : {total_,knobs_}) item->setVisible(!stale_);
     summary_->setVisible(settled_ >= 3 && !stale_ && !restart_);
     if (busy_) return;
     const auto now = input_.utc();
     QString reason = exposureUnknown_ ? "Exposure restoration unconfirmed. Stop and restart Preview." : input_.unavailable();
-    if (reason.isEmpty()) reason = checkPolarTarget(plan_,samples_,now);
+    // While the tripod turns, the next image itself tells whether the camera sees stars.
+    if (reason.isEmpty() && !rough_) reason = checkPolarTarget(plan_,samples_,now);
     const auto& shot = samples_.back();
     const auto elapsed = input_.steady() - shot.steady;
     if (elapsed > 120s)
@@ -351,8 +390,9 @@ void PolarAlignmentDialog::updateStep()
     }
     const QString utc = QDateTime::fromMSecsSinceEpoch(duration_cast<milliseconds>(now.time_since_epoch()).count(),
         QTimeZone::UTC).toString("yyyy-MM-dd HH:mm:ss 'UTC'");
-    target_->setText(QString("%1   ·   Tracking estimate   ·   %2").arg(utc,coordinates(nextPolarField(plan_,samples_,now))));
+    target_->setText(rough_ ? utc : QString("%1   ·   Tracking estimate   ·   %2").arg(utc,coordinates(nextPolarField(plan_,samples_,now))));
     step_->setText(restart_ ? "Stop adjusting. Return to the plan and measure again after checking the setup."
+        : rough_ ? "Turn a part of the way, let go for a few seconds and wait for the new numbers. Each solved image updates them."
         : stale_ ? "Stale estimate · Waiting for a reliable measurement. Do not adjust."
         : "Keep tracking. Turn one base knob at a time and wait for each new solve.");
     solve_->setText(continuous_ ? "Pause feedback" : "Resume feedback");
@@ -364,6 +404,8 @@ void PolarAlignmentDialog::updateStep()
         showPolarStage(banner_,PolarStage::Waiting,"Feedback paused · Do not adjust");
     else if (stale_)
         showPolarStage(banner_,PolarStage::Measuring,"Measuring · Wait for a fresh solve");
+    else if (rough_)
+        showPolarStage(banner_,PolarStage::Adjust,"Step 1 of 2 · Turn the whole tripod");
     else if (settled_ >= 3)
         showPolarStage(banner_,PolarStage::Adjust,"✓ Within goal · Three solves in a row");
     else
@@ -378,7 +420,6 @@ void PolarAlignmentDialog::refresh()
     updateStep();
     if (busy_ || !continuous_ || !solve_->isEnabled()) return;
     busy_ = true;
-    nearby_->setEnabled(false);
     showPolarStage(banner_,PolarStage::Imaging,"Taking a fresh image · Keep adjusting");
     PolarCapture capture;
     capture.simulated = plan_.simulated;
@@ -392,24 +433,27 @@ void PolarAlignmentDialog::refresh()
                 progress.contains("solving") ? "Plate solving · Keep adjusting" : "Taking a fresh image · Keep adjusting");
         return continuous_ && input_.unavailable().isEmpty();
     };
-    const auto now = input_.utc();
-    if (nearby_->isChecked()) capture.hint = polarHint(plan_, nextPolarField(plan_,samples_,now), now);
+    // The mount tracks, so the camera still looks at the last solved place, moved by
+    // what the base was turned since.
+    capture.hint = StarPosition{samples_.back().solution.raDeg,samples_.back().solution.decDeg};
+    if (!rough_) capture.searchDeg = 8;
     const auto began = steady_clock::now();
     input_.capture(capture);
     busy_ = false;
-    nearby_->setEnabled(true);
     exposureUnknown_ = capture.restorationFailed;
     if (closing_ && !exposureUnknown_) return done(measureAgain_ ? kMeasureAgain : int(QDialog::Rejected));
     closing_ = false;
     if (!continuous_) capture.sample.reset();
-    stale_ = true;
+    if (!rough_) stale_ = true;
     details_->setText(capture.message);
     error_ = input_.unavailable();
     if (exposureUnknown_ || !error_.isEmpty()) restart_ = true;
     // The stars of a new place take a moment to draw, and one can turn the simulated knobs
-    // much faster than real ones. That is no failed solve.
-    if (!capture.sample && continuous_ && !restart_ && error_.isEmpty() && knobTurned_ > began-2s)
+    // much faster than real ones. That is no failed solve. And while a whole tripod is
+    // turned, some images have no sharp stars.
+    if (!capture.sample && continuous_ && !restart_ && error_.isEmpty() && (rough_ || knobTurned_ > began-2s))
     {
+        if (rough_) error_ = "No stars matched in the last image. Hold the tripod still. The next image follows by itself.";
         refresh_->start(1000);
         return updateStep();
     }
@@ -422,10 +466,9 @@ void PolarAlignmentDialog::refresh()
             error_ = "Solve too old or clock changed. Take another exposure.";
         else
         {
-            auto proposed = samples_;
-            if (proposed.size() > plan_.views()) proposed.pop_back();
+            std::vector proposed(samples_.begin(),samples_.begin()+runViews_);
             proposed.push_back(shot);
-            const auto report = measurePolar(plan_,proposed);
+            const auto report = rough_ ? followPolar(plan_,std::span(proposed).first(runViews_),shot) : measurePolar(plan_,proposed);
             error_ = report.problem;
             if (!error_.isEmpty()) restart_ = true;
             else
@@ -433,11 +476,11 @@ void PolarAlignmentDialog::refresh()
                 samples_ = std::move(proposed);
                 stale_ = false;
                 QStringList lines = history_->text().split('\n',Qt::SkipEmptyParts);
-                if (lines.size() > int(plan_.views())) lines.removeLast();
+                if (lines.size() > int(runViews_)) lines.removeLast();
                 lines << QString("Refresh   ·   %1   ·   %2").arg(stamp(shot),coordinates(report.field));
                 history_->setText(lines.join('\n'));
                 showCorrection(*report.correction);
-                if (altitudeSign_*report.correction->raise < 0 || azimuthSign_*report.correction->east < 0)
+                if (rough_ || altitudeSign_*report.correction->raise < 0 || azimuthSign_*report.correction->east < 0)
                     projection_->hide();
                 else projection_->setField(capture,*report.correction);
                 details_->clear();

@@ -26,6 +26,7 @@ struct SolveOptions
     double heightDeg = 0;
     int timeoutMs = 90000;
     std::optional<StarPosition> centre;
+    double searchDeg = 3; // How far around the centre. Both solvers search from it outwards.
     bool fullResolution = false;
     std::optional<QString> fallbackExecutable;
 };

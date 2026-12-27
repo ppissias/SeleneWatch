@@ -3,7 +3,9 @@
 #include "mounts/polar_turn.h"
 #include "recording/event_writer.h"
 #include "session/polar_sequence.h"
+#include "crooked_mount.h"
 #include "scripted_mount.h"
+#include "simulator_place.h"
 
 #include <QtCore/QTemporaryDir>
 #include <QtTest/QTest>
@@ -52,10 +54,18 @@ struct Fixture
         guider.requestConnect([this] { return std::make_unique<TestMount>(script); });
         QTRY_VERIFY_WITH_TIMEOUT(guider.status().guide.mountConnected,3000);
     }
+    std::uint64_t connection() { return guider.status().guide.liveConnection; }
+    // origin(), as read on this connection.
+    MountPointing here()
+    {
+        auto p = origin();
+        p.setupConnection = connection();
+        return p;
+    }
 };
 } // namespace
 
-// The optional integration case can only construct the EQMOD simulator.
+// The optional integration case only opens a telescope simulator.
 // All other tests are local and independent of installed drivers.
 class SetupTest final : public QObject
 {
@@ -67,23 +77,23 @@ private slots:
         {
             Fixture f;
             f.start(fault);
-            auto result = f.guider.requestSetupTurn(origin(),15).get();
+            auto result = f.guider.requestSetupTurn(f.here(),15).get();
             QCOMPARE(result.state,State::Refused);
             QCOMPARE(f.script.sent.load(),0);
             QCOMPARE(f.script.aborted.load(),0);
         }
         Fixture f;
         f.start(Script::None);
-        auto p = origin();
+        auto p = f.here();
         for (double step : {0.,4.,46.,-90.})
             QCOMPARE(f.guider.requestSetupTurn(p,step).get().state,State::Refused);
         p.raDeg += 3;
         QCOMPARE(f.guider.requestSetupTurn(p,15).get().state,State::Refused);
-        p = origin();
+        p = f.here();
         p.utc -= 20s;
         QCOMPARE(f.guider.requestSetupTurn(p,15).get().state,State::Refused);
         f.guider.offer({},true);
-        QCOMPARE(f.guider.requestSetupTurn(origin(),15).get().state,State::Refused);
+        QCOMPARE(f.guider.requestSetupTurn(f.here(),15).get().state,State::Refused);
         QCOMPARE(f.script.sent.load(),0);
     }
 
@@ -91,7 +101,7 @@ private slots:
     {
         Fixture f;
         f.start(Script::None);
-        auto result = f.guider.requestSetupTurn(origin(),15).get();
+        auto result = f.guider.requestSetupTurn(f.here(),15).get();
         QVERIFY2(result.state == State::Arrived,result.reason.c_str());
         QVERIFY(result.position && !result.position->slewing);
         QCOMPARE(result.position->raDeg,350.);
@@ -104,7 +114,7 @@ private slots:
     {
         Fixture f;
         f.start(Script::SlowCheck);
-        auto reply = f.guider.requestSetupTurn(origin(),15);
+        auto reply = f.guider.requestSetupTurn(f.here(),15);
         QTRY_VERIFY(f.script.checking.load());
         f.guider.abortSetupTurn();
         QCOMPARE(reply.get().state,State::Refused);
@@ -119,7 +129,7 @@ private slots:
     {
         Fixture f;
         f.start(Script::None);
-        auto p = origin();
+        auto p = f.here();
         p.utc -= 2s; // Valid (<5 s) at submission, but >5 s old once preflight finishes.
         f.script.preflightReadDelay = 1150ms;
         const auto result = f.guider.requestSetupTurn(p,15).get();
@@ -132,7 +142,7 @@ private slots:
         Fixture g;
         g.start(Script::None);
         g.script.preflightReadDelay = 1150ms;
-        auto reply = g.guider.requestSetupTurn(origin(),15);
+        auto reply = g.guider.requestSetupTurn(g.here(),15);
         QTest::qWait(300);
         g.guider.abortSetupTurn();
         QCOMPARE(reply.get().state,State::Refused);
@@ -145,9 +155,9 @@ private slots:
         {
             Fixture f;
             f.start(Script::Moving);
-            auto reply = f.guider.requestSetupTurn(origin(),15);
+            auto reply = f.guider.requestSetupTurn(f.here(),15);
             QTRY_VERIFY(f.guider.status().guide.setupPosition && f.guider.status().guide.mount.slewing);
-            QCOMPARE(f.guider.requestSetupTurn(origin(),15).get().state,State::Refused);
+            QCOMPARE(f.guider.requestSetupTurn(f.here(),15).get().state,State::Refused);
             if (action == 0) f.guider.abortSetupTurn();
             if (action == 1) f.guider.requestDisconnect();
             if (action == 2) f.guider.shutdown();
@@ -170,53 +180,20 @@ private slots:
         {
             Fixture f;
             f.start(fault);
-            auto reply = f.guider.requestSetupTurn(origin(),15);
+            auto reply = f.guider.requestSetupTurn(f.here(),15);
             QTRY_VERIFY(f.script.sent.load());
             if (fault == Script::StuckAbort) f.guider.abortSetupTurn();
             const auto outcome = reply.get();
             if (fault == Script::Dropped || fault == Script::StuckAbort)
             {
                 QCOMPARE(outcome.state,State::Unknown);
-                QCOMPARE(f.guider.requestSetupTurn(origin(),15).get().state,State::Refused);
+                QCOMPARE(f.guider.requestSetupTurn(f.here(),15).get().state,State::Refused);
             }
             else
                 QVERIFY2(outcome.state == State::Stopped,outcome.reason.c_str());
             QCOMPARE(f.script.aborted.load(),1);
             QCOMPARE(f.script.sent.load(),1);
         }
-    }
-
-    void simulatorConnection()
-    {
-        Fixture f;
-        auto create = [&f]{ return std::make_unique<TestMount>(f.script); };
-        f.script.fault = Script::Sequence;
-        f.guider.offer({},true);
-        QVERIFY(!f.guider.requestSimulatorLink(create).get().isEmpty());
-        f.guider.endGuiding("Stream stopped.");
-        // A read on the guide thread drains the stream-end request first.
-        f.guider.requestPointing().wait();
-        QVERIFY(f.guider.requestSimulatorLink(create).get().isEmpty());
-        const auto first = f.guider.status().guide.setupConnection;
-        QVERIFY(first);
-        QVERIFY(!f.guider.requestSimulatorLink(create).get().isEmpty());
-        QCOMPARE(f.script.disconnected.load(),0);
-        QVERIFY(f.guider.requestSimulatorLink({},first).get().isEmpty());
-        QCOMPARE(f.script.disconnected.load(),1);
-        QVERIFY(f.guider.requestSimulatorLink(create).get().isEmpty());
-        QVERIFY(f.guider.requestSimulatorLink({},first).get().isEmpty());
-        QCOMPARE(f.script.disconnected.load(),1);
-        const auto second = f.guider.status().guide.setupConnection;
-        QVERIFY(second && first != second);
-        QVERIFY(f.guider.requestSimulatorLink({},second).get().isEmpty());
-        f.script.fault = Script::NoAccess;
-        QVERIFY(!f.guider.requestSimulatorLink(create).get().isEmpty());
-        QVERIFY(!f.guider.status().guide.mountConnected);
-        f.start(Script::NoAccess);
-        QVERIFY(!f.guider.requestSimulatorLink(create).get().isEmpty());
-        QVERIFY(f.guider.status().guide.mountConnected);
-        QCOMPARE(f.script.disconnected.load(),2);
-        QCOMPARE(f.script.sent.load(),0);
     }
 
     void homeRoute()
@@ -253,7 +230,7 @@ private slots:
         auto p = f.guider.requestPointing().get();
         p.decDeg = 80;
         QCOMPARE(f.guider.requestSetupDeparture(p,20,50).get().state,State::Refused);
-        PolarSequence blocked(f.guider,low);
+        PolarSequence blocked(f.guider,low,f.connection());
         blocked.approve();
         QTRY_VERIFY((blocked.poll(),blocked.state() == Phase::Failed));
         QVERIFY(!blocked.message().isEmpty());
@@ -265,7 +242,7 @@ private slots:
         Fixture f;
         f.start(Script::Sequence);
         auto plan = sequencePlan(f.script.longitude);
-        PolarSequence run(f.guider,plan);
+        PolarSequence run(f.guider,plan,f.connection());
         for (int i = 0; i < 3; ++i)
         {
             QCOMPARE(run.state(),Phase::Approval);
@@ -298,7 +275,7 @@ private slots:
         Fixture f;
         f.start(Script::Sequence);
         auto plan = sequencePlan(f.script.longitude);
-        PolarSequence run(f.guider,plan);
+        PolarSequence run(f.guider,plan,f.connection());
         run.approve();
         QTRY_VERIFY_WITH_TIMEOUT((run.poll(),run.state() == Phase::Solve),8000);
         run.solved(run.attempt(),syntheticSolve(plan,*run.field()));
@@ -317,7 +294,7 @@ private slots:
         Fixture f;
         f.start(Script::LeavingHome);
         const auto plan = sequencePlan(f.script.longitude);
-        PolarSequence run(f.guider,plan,false);
+        PolarSequence run(f.guider,plan,f.connection());
         run.approve();
         QTRY_VERIFY((run.poll(),f.guider.status().guide.mount.slewing));
         run.stop();
@@ -334,7 +311,7 @@ private slots:
         Fixture f;
         f.start(Script::Sequence);
         auto plan = sequencePlan(f.script.longitude);
-        PolarSequence run(f.guider,plan,false);
+        PolarSequence run(f.guider,plan,f.connection());
         const auto old = syntheticSolve(plan,f.guider.requestPointing().get());
         run.approve();
         QTRY_VERIFY_WITH_TIMEOUT((run.poll(),run.state() == Phase::Solve),8000);
@@ -344,22 +321,24 @@ private slots:
         QVERIFY(run.samples().empty());
     }
 
-    // A driver chosen in Guiding exposes only the live capability. Every
-    // command must name the current live connection.
+    // Every command must name the connection that is open now.
     void liveConnection()
     {
         Fixture f;
-        f.script.live = true;
         f.start(Script::None);
-        const auto guide = f.guider.status().guide;
-        QVERIFY(guide.liveConnection && !guide.setupConnection);
+        const auto connection = f.connection();
+        QVERIFY(connection);
         const auto p = f.guider.requestPointing().get();
-        QCOMPARE(p.setupConnection,guide.liveConnection);
+        QCOMPARE(p.setupConnection,connection);
         QVERIFY(!p.hourAngleDeg); // A relative turn needs no hour angle.
-        QCOMPARE(f.guider.requestSetupTurn(p,15).get().state,State::Refused);
-        QCOMPARE(f.guider.requestSetupTurn(p,15,guide.liveConnection+1).get().state,State::Refused);
+        for (const auto other : {std::uint64_t{0},connection+1})
+        {
+            auto stale = p;
+            stale.setupConnection = other;
+            QCOMPARE(f.guider.requestSetupTurn(stale,15).get().state,State::Refused);
+        }
         QCOMPARE(f.script.sent.load(),0);
-        const auto result = f.guider.requestSetupTurn(p,15,guide.liveConnection).get();
+        const auto result = f.guider.requestSetupTurn(p,15).get();
         QVERIFY2(result.state == State::Arrived,result.reason.c_str());
         QCOMPARE(result.position->raDeg,350.);
         QCOMPARE(f.script.sent.load(),1);
@@ -368,37 +347,24 @@ private slots:
         f.guider.requestDisconnect();
         QTRY_VERIFY(!f.guider.status().guide.mountConnected);
         f.start(Script::None);
-        const auto again = f.guider.status().guide.liveConnection;
-        QVERIFY(again && again != guide.liveConnection);
-        QCOMPARE(f.guider.requestSetupTurn(*result.position,15,guide.liveConnection).get().state,State::Refused);
+        QVERIFY(f.connection() && f.connection() != connection);
+        QCOMPARE(f.guider.requestSetupTurn(*result.position,15).get().state,State::Refused);
         QCOMPARE(f.script.sent.load(),1);
-        // A live approval cannot drive the simulator capability.
-        Fixture simulator;
-        simulator.start(Script::None);
-        QVERIFY(!simulator.guider.status().guide.liveConnection);
-        QCOMPARE(simulator.guider.requestSetupTurn(origin(),15,1).get().state,State::Refused);
-        QCOMPARE(simulator.script.sent.load(),0);
+        // A driver without these commands has no such connection.
+        Fixture none;
+        none.start(Script::NoAccess);
+        QCOMPARE(none.connection(),std::uint64_t{0});
     }
 
-    // Leaving pole home needs the driver's hour angle. A simulator-mode
-    // plan cannot command a live driver.
+    // Leaving pole home needs the driver's hour angle.
     void liveHomeDeparture()
     {
         for (bool hourAngle : {true,false})
         {
             Fixture f;
-            f.script.live = true;
             f.script.noHourAngle = !hourAngle;
             f.start(Script::Sequence);
-            const auto plan = sequencePlan(f.script.longitude);
-            if (hourAngle)
-            {
-                PolarSequence simulatorPlan(f.guider,plan,false);
-                simulatorPlan.approve();
-                QTRY_VERIFY_WITH_TIMEOUT((simulatorPlan.poll(),simulatorPlan.state() == Phase::Failed),8000);
-                QCOMPARE(f.script.sent.load(),0);
-            }
-            PolarSequence run(f.guider,plan,false,f.guider.status().guide.liveConnection);
+            PolarSequence run(f.guider,sequencePlan(f.script.longitude),f.connection());
             run.approve();
             QTRY_VERIFY_WITH_TIMEOUT((run.poll(),run.state() == Phase::Solve || run.state() == Phase::Failed),8000);
             QVERIFY2(run.state() == (hourAngle ? Phase::Solve : Phase::Failed),qPrintable(run.message()));
@@ -410,7 +376,6 @@ private slots:
     void previewNeverMoves()
     {
         Fixture f;
-        f.script.live = true;
         f.start(Script::Sequence);
         const auto plan = sequencePlan(f.script.longitude);
         const auto p = f.guider.requestPointing().get();
@@ -429,7 +394,7 @@ private slots:
         QCOMPARE(f.script.sent.load(),0);
         QCOMPARE(f.script.pulses.load(),0);
         f.script.flipAt = f.script.checking.load()+1; // Prediction changed after the plan was reviewed.
-        const auto blocked = f.guider.requestSetupDeparture(p,departure.westDeg,departure.decDeg,p.setupConnection).get();
+        const auto blocked = f.guider.requestSetupDeparture(p,departure.westDeg,departure.decDeg).get();
         QCOMPARE(blocked.state,State::Refused);
         QCOMPARE(f.script.sent.load(),0);
     }
@@ -437,11 +402,11 @@ private slots:
     void liveSequenceHiddenHome()
     {
         Fixture f;
-        f.script.live = f.script.polarMount = true;
+        f.script.polarMount = true;
         f.start(Script::Sequence);
         auto plan = sequencePlan(f.script.longitude);
         plan.horizon.sectors.push_back({355,5});
-        PolarSequence run(f.guider,plan,false,f.guider.status().guide.liveConnection);
+        PolarSequence run(f.guider,plan,f.connection());
         for (int i = 0; i < 3; ++i)
         {
             QCOMPARE(run.state(),Phase::Approval);
@@ -596,12 +561,9 @@ private slots:
     void liveDepartureAfterDrift()
     {
         Fixture f;
-        f.script.live = true;
         f.script.driftDeg = 2.5;
         f.start(Script::Sequence);
         auto plan = sequencePlan(f.script.longitude);
-        const auto guide = f.guider.status().guide;
-        QVERIFY(guide.liveConnection);
         const auto p = f.guider.requestPointing().get();
         QVERIFY(p.hourAngleDeg && std::abs(*p.hourAngleDeg+87.5) < 1e-9);
         const auto now = system_clock::now();
@@ -613,12 +575,12 @@ private slots:
         QVERIFY2(departure.problem.isEmpty(), qPrintable(departure.problem));
         QVERIFY(departure.homeTracked);
         // Without the verified home reading the sequence refuses to move.
-        PolarSequence refused(f.guider,plan,false,guide.liveConnection);
+        PolarSequence refused(f.guider,plan,f.connection());
         refused.approve();
         QTRY_VERIFY_WITH_TIMEOUT((refused.poll(),refused.state() == Phase::Failed),8000);
         QVERIFY2(refused.message().contains("outside −91° to −89° or +89° to +91°"),qPrintable(refused.message()));
         QCOMPARE(f.script.sent.load(),0);
-        PolarSequence run(f.guider,plan,false,guide.liveConnection,home);
+        PolarSequence run(f.guider,plan,f.connection(),home);
         for (int i = 0; i < 3; ++i)
         {
             QCOMPARE(run.state(),Phase::Approval);
@@ -634,100 +596,74 @@ private slots:
         QCOMPARE(f.script.pulses.load(),0);
     }
 
-    // Issue 1.1: a rough-aligned un-synced mount (2.1° polar error + 1.4° View 1
-    // offset) completes all three views and recovers the axis, while a wildly
-    // wrong solve (> 8° from the mount) is still rejected.
+    void roughAlignmentSequence_data()
+    {
+        // The axis too high and too far east, in degrees, and where the run ends.
+        QTest::addColumn<double>("up");
+        QTest::addColumn<double>("east");
+        QTest::addColumn<int>("views");
+        QTest::addColumn<QString>("problem");
+        QTest::newRow("for the knobs") << 1.5 << 2.0 << 3 << QString();
+        QTest::newRow("for the tripod") << -9.0 << -15.0 << 2 << QString();
+        QTest::newRow("too much") << 12.0 << 18.0 << 2 << "The assistant helps up to 15°. First turn the tripod 18.0° west and lower the axis 12.0°";
+    }
+
+    // Issue 1.1 and Feature-125: a mount that was never synchronised, with a crooked axis
+    // and a home that is 1° off. Up to 5° the run takes all views; above it ends after the
+    // second one, because the tripod has to be turned first.
     void roughAlignmentSequence()
     {
-        constexpr double rad = 3.14159265358979323846 / 180.0;
-        struct Vec { double x, y, z; };
-        const auto dot = [](Vec a, Vec b) { return a.x*b.x + a.y*b.y + a.z*b.z; };
-        const auto cross = [](Vec a, Vec b) { return Vec{a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x}; };
-        const auto rot = [&](Vec v, Vec axis, double deg) {
-            const double c = std::cos(deg*rad), s = std::sin(deg*rad), k = dot(axis,v)*(1-c);
-            const Vec cr = cross(axis,v);
-            return Vec{v.x*c + cr.x*s + axis.x*k, v.y*c + cr.y*s + axis.y*k, v.z*c + cr.z*s + axis.z*k};
-        };
-        const auto enu = [&](SkyDirection d) {
-            const double az = d.azimuth*rad, alt = d.altitude*rad;
-            return Vec{std::cos(alt)*std::sin(az), std::cos(alt)*std::cos(az), std::sin(alt)};
-        };
-        const auto dir = [&](Vec v) {
-            double az = std::fmod(std::atan2(v.x,v.y)/rad + 360., 360.);
-            return SkyDirection{az, std::atan2(v.z, std::hypot(v.x,v.y))/rad};
-        };
-        const auto toJ2000 = [&](const PolarPlan& plan, Vec v, system_clock::time_point utc) {
-            const auto pos = polarHint(plan, dir(v), utc);
-            const double a = pos.raDeg*rad, d = pos.decDeg*rad;
-            return Vec{std::cos(d)*std::cos(a), std::cos(d)*std::sin(a), std::sin(d)};
-        };
-
+        QFETCH(double, up);
+        QFETCH(double, east);
+        QFETCH(int, views);
+        QFETCH(QString, problem);
         Fixture f;
-        f.script.live = true;
         f.start(Script::Sequence);
         auto plan = sequencePlan(f.script.longitude);
         plan.air.pressureHpa = 0; // Geometric sky for exact comparison.
-        const auto guide = f.guider.status().guide;
-
-        // Misaligned mechanical axis: +1.5° too high, +2.0° east (~2.14° total).
-        const Vec pole = enu({0, plan.latitude});
-        const Vec axis = enu({2.0, plan.latitude + 1.5});
-        const double expectedTotalArcmin = 60.0 * std::atan2(std::sqrt(dot(cross(axis,pole),cross(axis,pole))), dot(axis,pole)) / rad;
-        // View 1 true sky is ~1.5° away from the un-synced mount's planned View 1.
-        const Vec v0 = enu({plan.first.azimuth + 1.4, plan.first.altitude + 0.8});
-        const Vec up0Raw = cross(v0, Vec{0,0,1});
-        const double up0Len = std::sqrt(dot(up0Raw,up0Raw));
-        const Vec up0{up0Raw.x/up0Len, up0Raw.y/up0Len, up0Raw.z/up0Len};
-
-        PolarSequence run(f.guider, plan, false, guide.liveConnection);
-        system_clock::time_point t0{};
-        for (int i = 0; i < 3; ++i)
+        crooked::Mount mount(plan, up, east, 1);
+        PolarSequence run(f.guider, plan, f.connection());
+        for (int i = 0; i < views; ++i)
         {
             QCOMPARE(run.state(), Phase::Approval);
             run.approve();
             QTRY_VERIFY_WITH_TIMEOUT((run.poll(), run.state() == Phase::Solve || run.state() == Phase::Failed), 8000);
             QVERIFY2(run.state() == Phase::Solve, qPrintable(run.message()));
             QTest::qWait(100);
-            const auto utc = system_clock::now();
-            const auto mid = utc - 40ms;
-            if (i == 0) t0 = mid;
-            const double sidereal = duration<double>(mid - t0).count() * 360.0 / 86164.09;
-            const double angle = i * plan.step + sidereal;
-            const Vec vi = rot(v0, axis, -angle);
-            const Vec upi = rot(up0, axis, -angle);
-            const auto centrePos = polarHint(plan, dir(vi), mid);
-            const Vec jc = toJ2000(plan, vi, mid);
-            const Vec jStep = toJ2000(plan, {vi.x + 1e-4*upi.x, vi.y + 1e-4*upi.y, vi.z + 1e-4*upi.z}, mid);
-            const Vec jUp{jStep.x - jc.x, jStep.y - jc.y, jStep.z - jc.z};
-            const double a = centrePos.raDeg*rad;
-            const Vec jEast{-std::sin(a), std::cos(a), 0};
-            const Vec jNorth = cross(jc, jEast);
-            const double upAngle = std::atan2(dot(jUp, jEast), dot(jUp, jNorth)) / rad;
-            const PolarSample shot{{centrePos.raDeg, centrePos.decDeg, 1.0, upAngle, false}, utc, steady_clock::now(), 0.08};
-            run.solved(run.attempt(), shot);
+            run.solved(run.attempt(), mount.shot(i * plan.step, system_clock::now(), steady_clock::now(), 0.08));
             QTRY_VERIFY((run.poll(), run.state() != Phase::Checking));
-            QVERIFY2(run.state() != Phase::Failed, qPrintable(run.message()));
+            if (i + 1 < views) QVERIFY2(run.state() == Phase::Approval, qPrintable(run.message()));
         }
-        QCOMPARE(run.state(), Phase::Complete);
-        QVERIFY(run.report().correction);
-        QVERIFY2(std::abs(run.report().correction->total - expectedTotalArcmin) < 0.5,
-            qPrintable(QString("expected %1', got %2'").arg(expectedTotalArcmin).arg(run.report().correction->total)));
+        QCOMPARE(f.script.sent.load(), views);
+        if (!problem.isEmpty())
+        {
+            QCOMPARE(run.state(), Phase::Failed);
+            QVERIFY2(run.message().contains(problem), qPrintable(run.message()));
+            return;
+        }
+        QVERIFY2(run.state() == Phase::Complete, qPrintable(run.message()));
+        const auto& found = *run.report().correction;
+        QCOMPARE(found.rough(), views == 2);
+        QVERIFY2(std::abs(found.total - 60 * mount.error()[0]) < 0.5 && std::abs(found.raise + 60 * up) < 0.5 && std::abs(found.east + 60 * east) < 0.5,
+            qPrintable(QString("expected %1', got %2', raise %3', east %4'").arg(60 * mount.error()[0]).arg(found.total).arg(found.raise).arg(found.east)));
+    }
 
-        // A wildly bogus solve (> 8° from the mount) is still refused.
-        Fixture bad;
-        bad.script.live = true;
-        bad.start(Script::Sequence);
-        auto badPlan = sequencePlan(bad.script.longitude);
-        badPlan.air.pressureHpa = 0;
-        PolarSequence rejected(bad.guider, badPlan, false, bad.guider.status().guide.liveConnection);
-        rejected.approve();
-        QTRY_VERIFY_WITH_TIMEOUT((rejected.poll(), rejected.state() == Phase::Solve), 8000);
+    // A solve that no crooked mount can explain ends the run.
+    void bogusSolve()
+    {
+        Fixture f;
+        f.start(Script::Sequence);
+        auto plan = sequencePlan(f.script.longitude);
+        plan.air.pressureHpa = 0;
+        PolarSequence run(f.guider, plan, f.connection());
+        run.approve();
+        QTRY_VERIFY_WITH_TIMEOUT((run.poll(), run.state() == Phase::Solve), 8000);
         QTest::qWait(100);
         const auto utc = system_clock::now();
-        const auto farPos = polarHint(badPlan, {badPlan.first.azimuth + 12.0, badPlan.first.altitude}, utc - 40ms);
-        rejected.solved(rejected.attempt(), PolarSample{{farPos.raDeg, farPos.decDeg, 1, 0, false}, utc, steady_clock::now(), 0.08});
-        QTRY_VERIFY((rejected.poll(), rejected.state() == Phase::Failed));
-        QVERIFY2(rejected.message().contains("8°"), qPrintable(rejected.message()));
+        const auto far = polarHint(plan, {plan.first.azimuth + 80, plan.first.altitude}, utc - 40ms);
+        run.solved(run.attempt(), PolarSample{{far.raDeg, far.decDeg, 1, 0, false}, utc, steady_clock::now(), 0.08});
+        QTRY_VERIFY((run.poll(), run.state() == Phase::Failed));
+        QVERIFY2(run.message().contains("from the plan"), qPrintable(run.message()));
     }
 
     void departureDiagnostics()
@@ -825,7 +761,7 @@ private slots:
         g.start(Script::Sequence);
         auto targetPlan = sequencePlan(g.script.longitude);
         targetPlan.horizon.sectors.push_back({targetPlan.first.azimuth-2,targetPlan.first.azimuth+2});
-        PolarSequence blockedRun(g.guider,targetPlan,false);
+        PolarSequence blockedRun(g.guider,targetPlan,g.connection());
         blockedRun.approve();
         QTRY_VERIFY((blockedRun.poll(),blockedRun.state() == Phase::Failed));
         QVERIFY2(blockedRun.message().contains("Blocked sector"),qPrintable(blockedRun.message()));
@@ -838,7 +774,7 @@ private slots:
             h.start(fault);
             auto runPlan = sequencePlan(h.script.longitude);
             runPlan.horizon.sectors.push_back({355,5});
-            PolarSequence run(h.guider,runPlan,false);
+            PolarSequence run(h.guider,runPlan,h.connection());
             run.approve();
             if (fault == Script::LeavingHome)
             {
@@ -857,83 +793,32 @@ private slots:
         }
     }
 
-    void eqmodSequence()
+    // The commands with a telescope simulator of ASCOM or EQMOD. The practice in the
+    // simulated_sky_ui suite drives the same simulator through whole alignments.
+    void telescopeSimulator()
     {
-        const auto mode = qEnvironmentVariable("SELENEWATCH_EQMOD_SEQUENCE_TEST");
-        if (mode != "1" && mode != "stop")
-            QSKIP("Optional isolated EQMOD sequence from simulator home");
+        const auto simulator = qEnvironmentVariable("SELENEWATCH_TEST_ASCOM_SIM");
+        if (!isAscomSimulator(simulator.toStdString())) QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM to a telescope simulator");
+        const SimulatorPlace putBack(simulator);
+        auto plan = sequencePlan(-30); // Invented: a place in the Atlantic Ocean.
+        plan.simulated = true;
+        AscomSimulator(simulator.toStdString()).toPoleHome(plan.latitude,plan.longitude);
         Fixture f;
         auto& guider = f.guider;
-        guider.requestConnect(&AscomMount::setupSimulator);
+        guider.requestConnect([&simulator] { return std::make_unique<AscomMount>(simulator.toStdString()); });
         QTRY_VERIFY_WITH_TIMEOUT(guider.status().guide.mountConnected || !guider.status().guide.mountError.empty(),10000);
         QVERIFY2(guider.status().guide.mountConnected,guider.status().guide.mountError.c_str());
-        const auto plan = sequencePlan(0);
-        PolarSequence run(guider,plan,false);
-        const auto start = steady_clock::now();
-        run.approve();
-        if (mode == "stop")
-        {
-            QTRY_VERIFY_WITH_TIMEOUT((run.poll(),guider.status().guide.mount.slewing ||
-                run.state() == Phase::Failed),10000);
-            QVERIFY2(run.state() == Phase::Moving,qPrintable(run.message()));
-            run.stop();
-            QTRY_VERIFY_WITH_TIMEOUT((run.poll(),run.state() != Phase::Stopping),10000);
-            QVERIFY2(run.state() == Phase::Stopped,qPrintable(run.message()));
-            QVERIFY(!guider.status().guide.mount.slewing);
-            QVERIFY(guider.status().guide.mount.tracking);
-            QCOMPARE(run.attempt(),0u);
-            qInfo() << "EQMOD departure cancelled" << run.message();
-            return;
-        }
-        int moves = 0;
-        bool retry = false;
-        while (true)
-        {
-            const auto prior = run.state();
-            run.poll();
-            if (prior != Phase::Moving && run.state() == Phase::Moving) ++moves;
-            if (run.state() == Phase::Solve)
-            {
-                QVERIFY(run.field() && !run.field()->slewing);
-                qInfo() << "EQMOD settled field" << run.samples().size()+1
-                        << duration_cast<milliseconds>(steady_clock::now()-start).count() << "ms";
-                if (!retry && run.samples().size() == 1)
-                {
-                    retry = true;
-                    run.solved(run.attempt(),{});
-                    QCOMPARE(run.state(),Phase::Retry);
-                    run.retry();
-                }
-                else run.solved(run.attempt(),syntheticSolve(plan,*run.field()));
-            }
-            if (run.state() != Phase::Moving && run.state() != Phase::Checking && run.state() != Phase::Stopping)
-                break;
-            if (steady_clock::now()-start > 120s) run.stop();
-            QTest::qWait(40);
-        }
-        QVERIFY2(run.state() == Phase::Complete,qPrintable(run.message()));
-        QCOMPARE(moves,3);
-        QCOMPARE(run.samples().size(),size_t(3));
-        QCOMPARE(run.attempt(),4u);
-        QVERIFY(run.report().correction);
-        QCOMPARE(guider.status().guide.pulses,0);
-        QVERIFY(guider.status().guide.mount.tracking);
-    }
-
-    void eqmod()
-    {
-        if (qEnvironmentVariable("SELENEWATCH_EQMOD_TURN_TEST") != "1")
-            QSKIP("Optional EQMOD simulator only");
-        Fixture f;
-        auto& guider = f.guider;
-        guider.requestConnect(&AscomMount::setupSimulator);
-        QTRY_VERIFY_WITH_TIMEOUT(guider.status().guide.mountConnected || !guider.status().guide.mountError.empty(),10000);
-        QVERIFY2(guider.status().guide.mountConnected,guider.status().guide.mountError.c_str());
+        MountPointing home{};
+        PolarDeparture leave;
+        QTRY_VERIFY2_WITH_TIMEOUT((home = guider.requestPointing().get(),
+            leave = checkedPolarDeparture(plan,home,system_clock::now()),leave.problem.isEmpty() && !home.slewing),
+            qPrintable(leave.problem),60000);
+        const auto first = guider.requestSetupDeparture(home,leave.westDeg,leave.decDeg).get();
+        QVERIFY2(first.state == State::Arrived,first.reason.c_str());
         const auto initial = guider.requestPointing().get();
         QCOMPARE(guider.requestSetupTurn(initial,46).get().state,State::Refused);
         const auto unchanged = guider.requestPointing().get();
         QVERIFY(!unchanged.slewing && std::abs(std::remainder(unchanged.raDeg-initial.raDeg,360.)) < 0.02);
-        qInfo() << "EQMOD 46 degree request refused before movement";
         for (int i = 0; i < 3; ++i)
         {
             const auto p = guider.requestPointing().get();
@@ -955,7 +840,7 @@ private slots:
                 if (steady_clock::now()-start > 40s) guider.abortSetupTurn();
             }
             const auto result = reply.get();
-            qInfo() << "EQMOD" << (i == 0 ? "arrival" : i == 1 ? "abort" : "disconnect")
+            qInfo() << (i == 0 ? "arrival" : i == 1 ? "abort" : "disconnect")
                     << step << "degree command" << result.reason.c_str()
                     << duration_cast<milliseconds>(steady_clock::now()-(i ? stopRequested : start)).count() << "ms";
             QVERIFY2(result.state == (i == 0 ? State::Arrived : State::Stopped),result.reason.c_str());

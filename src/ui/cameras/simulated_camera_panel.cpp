@@ -91,9 +91,9 @@ SimulatedCameraPanel::SimulatedCameraPanel(std::shared_ptr<SimulatedCameraApi> a
     driftDec_ = number("Mount drift, Dec:", "simulatedDriftDec", -5, 5, 2, "″/s", "How fast the Moon moves away while the simulated mount is connected.");
     backlash_ = number("Dec backlash:", "simulatedBacklash", 0, 60, 1, "″", "Slack in the simulated mount's declination gear after each change of direction.");
 
-    axisUp_ = number("Polar axis too high:", "simulatedAxisUp", -600, 600, 1, "′", "How crooked the mount stands, for the stars only: the pole of the mount above the true pole, in arcminutes. "
+    axisUp_ = number("Polar axis too high:", "simulatedAxisUp", -900, 900, 1, "′", "How crooked the mount stands, for the stars only: the pole of the mount above the true pole, in arcminutes. "
         "Negative is too low. The mount knows nothing of it, so the telescope looks beside the place that the mount reports.");
-    axisEast_ = number("Polar axis too far east:", "simulatedAxisEast", -600, 600, 1, "′", "The same to the side: how far the base is turned, in arcminutes. Negative is too far west.");
+    axisEast_ = number("Polar axis too far east:", "simulatedAxisEast", -1800, 1800, 1, "′", "The same to the side: how far the base is turned, in arcminutes. Negative is too far west.");
     for (QDoubleSpinBox* box : {axisUp_, axisEast_}) box->setSingleStep(10);
 
     centre_ = new QPushButton("Centre the Moon", section);

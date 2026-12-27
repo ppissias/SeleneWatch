@@ -270,7 +270,7 @@ const std::vector<StartupTip>& allStartupTips()
             "Practise a polar alignment at your desk",
             "Set <b>Picture</b> of the simulated camera to <b>Stars</b> and choose a telescope simulator under "
             "<b>Guiding</b>. <b>Polar alignment</b> then opens as a simulation, also by day: you set how crooked the "
-            "mount stands, and turn simulated knobs until it is straight. It needs the free program ASTAP with its "
+            "mount stands, up to 15°, and turn simulated knobs until it is straight. It needs the free program ASTAP with its "
             "star database. For real mounts the assistant is still under test and switched off.",
             kSectionPolarPractice
         },

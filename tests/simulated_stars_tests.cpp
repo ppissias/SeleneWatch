@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <numbers>
 
 namespace {
@@ -287,7 +288,8 @@ void SimulatedStarsTest::theAssistantFindsTheErrorThatWasSet_data()
     QTest::addColumn<double>("east");
     for (const double latitude : {50.0, 28.0, -35.0})
         for (const bool five : {false, true})
-            for (const auto [up, east] : {std::pair{0.0, 0.0}, {4.0, -3.0}, {30.0, 45.0}, {-30.0, 45.0}, {30.0, -45.0}, {-30.0, -45.0}, {150.0, -170.0}, {-120.0, 200.0}})
+            for (const auto [up, east] : {std::pair{0.0, 0.0}, {4.0, -3.0}, {30.0, 45.0}, {-30.0, 45.0}, {30.0, -45.0}, {-30.0, -45.0}, {150.0, -170.0}, {-120.0, 200.0}, {-240.0, 180.0},
+                    {-300.0, -450.0}, {420.0, 700.0}, {-600.0, 750.0}, {500.0, -780.0}})
                 QTest::addRow("latitude %g, %d views, %g up, %g east", latitude, five ? 5 : 3, up, east) << latitude << five << up << east;
 }
 
@@ -304,10 +306,13 @@ void SimulatedStarsTest::theAssistantFindsTheErrorThatWasSet()
     const system_clock::time_point start = sys_days{2026y / December / 27}; // Night at 30 degrees west.
     PolarPlan plan{latitude, kLongitude, {}, 15, 2min, 5min, {}};
     plan.extraChecks = five;
-    const PolarChoices choices = recommendedPolarViews(plan, start);
+    // The plans do not depend on the error, and to find them takes seconds.
+    static std::map<std::pair<double, bool>, PolarChoices> found;
+    PolarChoices& choices = found[{latitude, five}];
+    if (choices.views.empty()) choices = recommendedPolarViews(plan, start);
     QVERIFY2(!choices.views.empty(), qPrintable(choices.problem));
     double worst = 0, left = 0, wrong = 1e9;
-    int measured = 0;
+    int rough = 0;
     for (const PolarChoice& choice : choices.views)
     {
         plan.first = choice.first;
@@ -329,21 +334,32 @@ void SimulatedStarsTest::theAssistantFindsTheErrorThatWasSet()
         };
         const AxisError error{up, east};
         std::vector<PolarSample> samples;
-        for (size_t view = 0; view < plan.views(); ++view)
+        PolarReport report;
+        for (size_t view = 0; view < plan.views() && !report.correction; ++view)
         {
             if (view) stance.raDeg -= plan.step; // It tracks between the turns.
             samples.push_back(shot(error, view * plan.interval));
+            report = measurePolar(plan, samples);
+            QVERIFY2(report.problem.isEmpty(), qPrintable(report.problem));
         }
-        const PolarReport report = measurePolar(plan, samples);
-        // With a very crooked mount a view can end up lower than planned, or so close to the
-        // pole that the turn looks wrong. Then it gives no result.
-        if (std::hypot(up, east) > 200 && (report.problem.contains("15° above the horizon") || report.problem.contains("does not match the plan"))) continue;
-        QVERIFY2(report.correction, qPrintable(report.problem));
-        ++measured;
+        QVERIFY(report.correction);
+        QCOMPARE(samples.size() == 2, report.correction->rough());
         worst = std::max({worst, std::abs(report.correction->raise + up), std::abs(report.correction->east + east) * std::cos(lat)});
 
         // Turn the knobs as asked, and look again.
         const auto adjusted = plan.views() * plan.interval;
+        if (report.correction->rough()) // The whole tripod: first a part of the way.
+        {
+            ++rough;
+            for (const double part : {0.5, 1.0})
+            {
+                const AxisError now{up + part * report.correction->raise, east + part * report.correction->east};
+                const PolarReport after = followPolar(plan, samples, shot(now, adjusted + seconds(int(100 * part))));
+                QVERIFY2(after.correction, qPrintable(after.problem));
+                left = std::max({left, std::abs(after.correction->raise + now.upArcmin), std::abs(after.correction->east + now.eastArcmin) * std::cos(lat)});
+            }
+            continue;
+        }
         samples.push_back(shot({up + report.correction->raise, east + report.correction->east}, adjusted));
         const PolarReport after = measurePolar(plan, samples);
         QVERIFY2(after.correction, qPrintable(after.problem));
@@ -358,8 +374,7 @@ void SimulatedStarsTest::theAssistantFindsTheErrorThatWasSet()
             wrong = std::min(wrong, worse.correction->total);
         }
     }
-    QVERIFY(measured >= 3);
-    qInfo("%d of %d plans: error found within %.2f', %.2f' left after the knobs", measured, int(choices.views.size()), worst, left);
+    qInfo("%d plans, %d with the rough step: error found within %.2f', %.2f' left afterwards", int(choices.views.size()), rough, worst, left);
     QVERIFY(worst < 1);
     QVERIFY(left < 1);
     QVERIFY(wrong > 30);

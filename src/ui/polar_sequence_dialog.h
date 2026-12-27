@@ -10,17 +10,15 @@ class QPlainTextEdit;
 class QPushButton;
 class QTimer;
 
-// One run on the live connection in Guiding. The dedicated EQMOD simulator
-// path has no button: only the automated tests open it. The owner keeps the
-// callbacks alive through exec(). The guide thread owns the driver. Only
-// the live capture path may return an adjustment result.
+// One run on the live connection in Guiding, with a real mount or for practice
+// with a telescope simulator (PolarPlan::simulated). The owner keeps the
+// callbacks alive through exec(). The guide thread owns the driver.
 class PolarSequenceDialog final : public QDialog
 {
 public:
-    PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider::MountFactory simulator,
-        std::function<QString()> unavailable, QWidget* parent = nullptr,
-        std::optional<PolarAlignmentDialog::Input> live = {},
-        std::optional<MountPointing> verifiedHome = {});
+    // unavailable also allows a mount that moves; live.unavailable asks for standstill.
+    PolarSequenceDialog(PolarPlan plan, Guider& guider, std::function<QString()> unavailable,
+        PolarAlignmentDialog::Input live, std::optional<MountPointing> verifiedHome = {}, QWidget* parent = nullptr);
     void reject() override;
     [[nodiscard]] bool completed() const;
     [[nodiscard]] const std::vector<PolarSample>& samples() const { return run_->samples(); }
@@ -34,7 +32,6 @@ private:
     void captureLive();
     void stop();
     void finish(QString text, bool unknown = false);
-    void release();
     void record(const QString& text);
     void describe(const MountPointing& p);
     // The solved centre, its distance from where the mount pointed, and a thumbnail.
@@ -42,30 +39,28 @@ private:
     void showResult(size_t index, const PolarSample& sample, StarPosition expected, const QImage& image);
     const PolarPlan plan_;
     Guider& guider_;
-    Guider::MountFactory simulator_;
     std::function<QString()> unavailable_;
-    std::optional<PolarAlignmentDialog::Input> live_;
+    PolarAlignmentDialog::Input live_;
     PolarCapture capture_;
     bool capturing_ = false, cancelCapture_ = false;
     QString failure_;
     std::optional<PolarSequence> run_;
     std::optional<PolarSequence::State> last_;
-    std::future<QString> link_;
     std::future<MountPointing> reading_;
     std::optional<SetupPrediction> prediction_;
     std::optional<MountPointing> goodHome_;
     bool discardReading_ = false, loggedHome_ = false, loggedDrift_ = false, predicted_ = false;
-    std::uint64_t connection_ = 0;
-    bool closing_ = false, releasing_ = false, ready_ = false, done_ = false;
-    std::chrono::steady_clock::time_point nextRead_{}, exposure_{};
+    const std::uint64_t connection_;
+    bool closing_ = false, ready_ = false, done_ = false;
+    std::chrono::steady_clock::time_point nextRead_{};
     QLabel *status_, *position_, *tracking_, *clock_, *banner_, *steps_;
     std::vector<QLabel*> rows_, thumbs_, results_;
     QPlainTextEdit* log_;
     QPushButton *action_, *stop_, *back_;
-    QCheckBox *confirm_, *each_, *miss_;
-    QCheckBox* blindRetry_ = nullptr;
-    QPushButton* recheck_ = nullptr;
+    QCheckBox *confirm_, *homeConfirm_;
+    QPushButton* recheck_;
+    QList<QWidget*> checklist_; // Only before the run. Then the views need the room.
     QPushButton* prepare_ = nullptr; // Practice only.
-    QCheckBox* homeConfirm_ = nullptr;
+    QCheckBox* miss_ = nullptr;      // Practice only.
     QTimer* timer_;
 };

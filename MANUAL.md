@@ -257,14 +257,14 @@ The numbers **1, 2 and 3** on the chart mark the centres of the three camera vie
 
 It works with an ASCOM equatorial mount connected in **Guiding**: a German equatorial mount (such as an EQ6 on EQMOD) or a fork or wedge. The driver must support slewing while the program waits and sidereal tracking. A German mount must report its pier side and predict the pier side of each destination. The assistant refuses a move that would change sides, so plan all views on one side of the meridian.
 
-1. At night, roughly aim the polar axis at the pole and set its altitude near your latitude. Focus on stars, start **Preview** with a live camera and [test the solver](#plate-solve-a-star-field). Use an exposure of 30 seconds or less.
+1. At night, aim the polar axis at the pole by eye or with a compass and set its altitude near your latitude. Up to 15° off is enough; a compass that shows magnetic north, or iron nearby, already takes some of that. If you are more than 5° off, the alignment has [two steps](#if-the-mount-is-more-than-5-off-two-steps). Focus on stars, start **Preview** with a live camera and [test the solver](#plate-solve-a-star-field). Use an exposure of 30 seconds or less.
 2. In **Guiding**, choose **ASCOM telescope**, select your driver and click **Connect**. Leave guiding and calibration off. Unpark the mount and start sidereal tracking. Check the site, the PC date and UTC.
 3. Put the mount at **pole home**: the counterweight bar hangs straight down and the telescope points along the polar axis at the celestial pole. The assistant always makes the first slew from home to view 1. If the mount is not at home, the window gives the reading and asks you to return it there. There is no start from a field you chose yourself. A wall that hides the pole is no problem for the assistant. Check that the telescope has room on its way to view 1.
 4. [Plan the views](#plan-three-views-from-your-site). Recommended views are suggested for you; check the chart and table. Press **Check home and review slews**. Opening the run window does not move the telescope.
 5. Read the checks, the table of views and the current mount position. The safety acknowledgement unlocks once the home, site, UTC, standstill, motion and planned-view checks pass. Tick it and the pole-home confirmation once you have checked each one. At home, compare your mount with the picture: it shows pole home seen from the side, for your hemisphere. If you correct the mount, press **Check home again** for fresh readings; ticking the confirmation also reads them again. While the mount waits at home, the hour angle may keep pace with sidereal tracking; the window accepts that and says so.
 6. Press **Slew from home to View 1**. It approves the move from home to view 1. Starting clears any guide lock and calibration.
-7. After each solve the window waits. Check that the tube, counterweights and cables have room, then press **Approve slew to view 2** (and then view 3). Each slew needs its own approval. If a solve fails, **Retry solve** takes a new exposure without moving; on a failed live solve you can tick **Search blind on retry** if rough polar alignment is more than 3° off.
-8. After the last solve the knob adjustment opens. No more slews follow. [Adjust the knobs](#adjust-the-knobs). When the alignment is within your goal the window says so and what comes next. **Measure again** closes the window and opens a new supervised run with the same plan; return the mount to pole home on the controller first. Calibrate guiding again before you use it.
+7. After each solve the window waits. Check that the tube, counterweights and cables have room, then press **Approve slew to view 2** (and then view 3). Each slew needs its own approval. If a solve fails, **Retry solve** takes a new exposure without moving. The solver starts at the expected place and searches up to 30° around it, so a crooked mount needs no setting. Before view 2 the window may add that the camera may see no stars there: with a crooked mount the view lies beside the plan. You can go on, and if the solve fails, choose another plan.
+8. After the last solve the knob adjustment opens. No more slews follow. [Adjust the knobs](#adjust-the-knobs). If the mount is more than 5° off, the run ends after view 2 already, and you [turn the tripod first](#if-the-mount-is-more-than-5-off-two-steps). When the alignment is within your goal the window says so and what comes next. **Measure again** closes the window and opens a new supervised run with the same plan; return the mount to pole home on the controller first. Calibrate guiding again before you use it.
 
 **Reading the run window.** A large coloured banner shows what is happening now. The same colours appear in **How it works**.
 
@@ -280,9 +280,9 @@ It works with an ASCOM equatorial mount connected in **Guiding**: a German equat
 
 The strip under the banner, **Home → View 1 → View 2 → View 3 → Adjust**, ticks each finished step. The table lists each **Planned view**, its move and progress. After each solve, the **Camera solve** column shows the solved centre, how far it is from where the mount reported pointing, and a small copy of the image. **Details** opens the time-stamped log.
 
-![The run window after a complete run on the test-only simulator path](docs/images/manual-polar-run.png)
+![The run window before the slew to view 3](docs/images/manual-polar-run.png)
 
-*Automated test of the run window with a scripted mount and synthetic solves on the simulator path, which has no button in the program. A real run shows **Live run** in the title and real images in the **Result** column.*
+*A [practised alignment](#practise-a-polar-alignment) with drawn stars, ASTAP and the ASCOM telescope simulator, at an invented place. A real run shows **Live run** in the title.*
 
 **STOP** cancels the run. During a slew it asks the driver to stop and waits for fresh, unchanging positions. If the mount keeps moving, the driver stops answering or the connection drops, stop it at the mount at once. A reconnect in Guiding ends the run. Start a new plan after any stop.
 
@@ -290,12 +290,33 @@ The strip under the banner, **Home → View 1 → View 2 → View 3 → Adjust**
 |---|---|---|
 | **Check home again** | On request | Reads the mount again and repeats the home, site, UTC and planned-view checks. It sends no movement and changes no coordinates. |
 | **The mount is physically at pole home, as in the picture.** | Off | Your check of pole home by eye. Ticking it also reads the mount again. |
-| **I checked the full travel of both axes, the clearance to stop, the independent stop and the active mount limits. I will supervise.** | Off | Your check of the whole route and of the mount's own safety. The sky chart checks only what the camera can see. The telescope may pass behind marked obstructions. The chart cannot see cables, the tripod, the pier or how far the mount travels while stopping. It unlocks once the live checks pass. |
+| **I checked the full travel of both axes, the clearance to stop, the independent stop and the active mount limits. I will supervise.** | Off | Your check of the whole route and of the mount's own safety. Both boxes disappear when the run starts. The sky chart checks only what the camera can see. The telescope may pass behind marked obstructions. The chart cannot see cables, the tripod, the pier or how far the mount travels while stopping. It unlocks once the live checks pass. |
 | **STOP** | — | Cancels pending steps, or aborts a slew and waits for standstill. |
 
 **Between solves** is a planning estimate. Before each turn the assistant checks the predicted route for at least three minutes of sky rotation, even if you expect to finish sooner. It checks again from the current position when you approve the next turn.
 
-The assistant requests a stop if the move from home exceeds one minute or a later turn exceeds three minutes. These limits include the mount checks and settling. It also stops the sequence if the run exceeds 30 minutes, if the mount settles more than 1° from its commanded position, or if a camera solve differs from the mount's reported position by more than 8°. It sends no Sync and no slew back to home. **Tested** with a scripted mount in the automated tests and with EQMOD Simulator. **It has not yet been run on a physical mount.** Watch the first runs closely.
+The assistant requests a stop if the move from home exceeds one minute or a later turn exceeds three minutes. These limits include the mount checks and settling. It also stops the sequence if the run exceeds 30 minutes, if the mount settles more than 1° from its commanded position, if the solved views do not fit a turn in right ascension alone, or if the axis is more than 15° from the pole. It sends no Sync and no slew back to home. **Tested** with a scripted mount in the automated tests, and with the ASCOM telescope simulator and drawn stars. **It has not yet been run on a physical mount.** Watch the first runs closely.
+
+#### If the mount is more than 5° off: two steps
+
+The knobs of many mounts reach only a few degrees. So a large error is corrected in two steps, and the run window says so as well.
+
+| Your mount is off by | What happens |
+|---|---|
+| **up to 5°** | The run takes all views, and you [adjust the knobs](#adjust-the-knobs). |
+| **5° to 15°** | **Step 1, rough:** the run ends after view 2, and you turn the whole tripod. **Step 2, fine:** you measure again and adjust the knobs. |
+| **more than 15°** | The run ends after view 2 and says how far off the mount is and which way to turn it. Turn it, and start again at pole home. |
+
+After view 2 the window **Polar alignment · Turn the tripod** opens for step 1.
+
+1. Read the large lines, for example **Polar error 11.6°** and **Turn the tripod 11.0° west and raise the axis 6.0°**. East and west describe where to turn the polar end of the axis. The error is given in tenths of a degree, because two views cannot tell more.
+2. Turn the whole tripod a part of the way. Set the altitude with the mount's own adjuster. Watch the cables, and keep the tripod level.
+3. Let go for a few seconds and wait for the new numbers. SeleneWatch takes and solves one image after the other. An image without sharp stars does no harm: the next one follows by itself.
+4. When less than 2° is left, the banner says **✓ Step 1 done**, and the window takes no more images. Return the mount to pole home on the controller and press **Measure again**. That is step 2: a new run with the same plan, all views, and then the knobs.
+
+![Step 1: the window asks to turn the whole tripod](docs/images/manual-polar-tripod.png)
+
+*A [practised alignment](#practise-a-polar-alignment) with drawn stars, ASTAP and the ASCOM telescope simulator, at an invented place. With a real mount the window has no simulated knobs.*
 
 #### Adjust the knobs
 
@@ -316,13 +337,12 @@ After the last view the window **Polar alignment · Adjust the knobs** opens. Th
 
 | Control | Starting value | When to use it |
 |---|---|---|
-| **Search within 3° of the predicted centre** | On | Uses the previous solve and elapsed time. Clear it to try a blind search. |
 | **Pause feedback** | Updates every solve | Stop capturing and hide directions. **Resume feedback** waits for a new image. Neither button changes tracking. |
 | **Goal** | 3′ | Choose a total error from 1′ to 30′. Three consecutive estimates must fit the goal including the model allowance. |
 | **Measure again** | — | Close the adjustment and start a new supervised run with the same plan. Return the mount to pole home on the controller first. |
 | **Back to plan** | — | Close the adjustment and return to the assistant. |
 
-**When to choose another plan.** This first version supports sites from 1° to 85° north or south, turns of 10° to 45° for three views or 5° to 22.5° for five, centres at least 5° apart and at least 15° above the horizon. Keep to one side of the meridian and allow at most 30 minutes for the sequence. A final view near due east, due west or overhead can make the adjustments hard to distinguish. If the measured axis is more than 5° from the pole, check your rough alignment and repeat.
+**When to choose another plan.** This first version supports sites from 1° to 85° north or south, turns of 10° to 45° for three views or 5° to 22.5° for five, centres at least 5° apart and at least 15° above the horizon. Keep to one side of the meridian and allow at most 30 minutes for the sequence. A final view near due east, due west or overhead can make the adjustments hard to distinguish. The axis may be up to 15° from the pole; from 5° on there are [two steps](#if-the-mount-is-more-than-5-off-two-steps).
 
 **If feedback goes stale**, stop adjusting. The window shows the age of the last accepted solve and hides directions after a failed refresh or two minutes without a fresh measurement. Check tracking and measure again if anything moved unexpectedly. A clock jump, changed image scale or inconsistent rotation can invalidate the measurement. If camera exposure restoration is unconfirmed, stop and restart Preview.
 
@@ -1737,8 +1757,9 @@ With the simulated stars and a telescope simulator you can go through the whole 
 2. Set **Polar axis too high** and **Polar axis too far east**, for example 30′ and −45′. Start **Preview** with an exposure of about one second.
 3. Press **Polar alignment** in the **Tools** bar. The window says **Simulation**. Press **Connect**, then **Prepare the simulator**. That gives the simulator your place, switches its tracking on and turns it to pole home. The simulator keeps your place afterwards.
 4. Press **Check home and review slews** and go on as with a real mount: confirm, approve each slew, and wait for the three solves.
-5. In the last window, turn the **Simulated knobs** as the assistant asks. Each press moves the axis by 1′ or 10′, and a button that you hold down repeats. The two values in the camera's panel change with them: when both are near 0, the simulated mount stands straight.
+5. In the last window, turn the **Simulated knobs** as the assistant asks. Each press moves the axis by 1′, 10′ or 1°, and a button that you hold down repeats. The two values in the camera's panel change with them: when both are near 0, the simulated mount stands straight.
 
+- **To practise the two steps** of a [very crooked mount](#if-the-mount-is-more-than-5-off-two-steps), set for example 300′ too high and 600′ too far east. The simulated knobs then turn the whole tripod. After step 1 press **Measure again**, and **Prepare the simulator** in the run window.
 - **To see a failed solve,** tick **Hide the stars, as clouds would**, in the run or beside the knobs. Clear it, and retry.
 - **For a new run,** press **Measure again** and there **Prepare the simulator**.
 - **To practise guiding afterwards,** first point the simulator away from the pole. There a pulse in right ascension hardly moves the picture, so **Calibrate** says that the mount does not respond.
@@ -1783,7 +1804,7 @@ Every file made with this camera says that it is test data.
 | **Impact flashes** | Automated tests, test flashes added to real lunar recordings to measure the faintest caught, and NASA MSFC's public-domain 17 March 2013 Mare Imbrium lunar impact flash recording replayed through the flashes watch (detected across 12 frames, 81.3 σ). Used on two real earthshine watches, with telescopes of 80 mm and 8 inches. [What was measured](FLASH_DETECTION.md#what-was-measured). **Waiting for a flash confirmed by two telescopes** |
 | **Watch lunar flashes together (experimental)** | Go server conformance tests (7 golden vectors, stale-notice quota isolation, TTL clamping, `410 Gone` cursor expiry, revocation, unpruned audit export), local 6-node `SeleneWatchTestNode.exe` simulator fleet, live notice-burst simulation, C++ `collab_cache/` scratch disk-hold & 4-guard recovery check on synthetic drifting frames (raw SER round-trip, faint Gaussian recovery, quiet negative, 1-px cosmic-ray and hot-pixel rejection), and end-to-end Host/Client/nightly report generation with zero leaked bearer tokens. **Waiting for a real multi-site night at separate telescopes** |
 | **Lunar Atlas** | Automated tests of offline NASA LRO/LOLA plate solving, libration/ephemeris projection, phase-correlation live drift tracking, LOLA elevation profiles, camera-framing/guiding-lock integration, and packaged `--check-lunar-maps` verification; tested on real lunar recordings (a close-up of the Alps, full-disk lunar captures) |
-| **Polar alignment** | Automated tests of visibility planning, refraction, five-view checks, knob feedback, live preflight/checklists, rough-start 8° checks, slow serial preflight, and supervised moves with a scripted mount and EQMOD Simulator. Whole alignments with drawn stars, ASTAP and the ASCOM telescope simulator, in both hemispheres: every error that was set was found within 1′ and corrected. **Switched off in this release: waiting for a physical mount** |
+| **Polar alignment** | Automated tests of visibility planning, refraction, five-view checks, knob feedback, live preflight/checklists, mounts up to 15° off, slow serial preflight, and supervised moves with a scripted mount. Whole alignments with drawn stars, ASTAP and the ASCOM telescope simulator, in both hemispheres and up to 14° off: every error that was set was found and corrected. **Switched off in this release: waiting for a physical mount** |
 | **Guiding** | Automated tests with a simulated mount, drift followed on lunar recordings, and the ASCOM simulator. **Waiting for a whole night of guiding under the Moon** |
 | **Cameras** | ZWO ASI120MM Mini on the bench (8 and 16 bit, half-hour runs) and outdoors; QHYCCD 5L-II colour and ToupTek cameras tested on hardware. Player One with automated tests and its library found on Windows; **waiting for a real camera** |
 | **Measure** | Automated tests with known pixel values, a recorded crescent and simulated lunar edges |

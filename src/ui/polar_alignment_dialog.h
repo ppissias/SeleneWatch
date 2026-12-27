@@ -7,9 +7,11 @@
 class QSpinBox;
 class PolarProjection;
 
-// The knob adjustment after a completed automatic run. It keeps taking and
+// The adjustment after a completed automatic run. It keeps taking and
 // solving fresh images of the last view while the observer turns the
-// altitude and azimuth knobs. The owner checks the original Preview and
+// altitude and azimuth knobs. If the run ended with a rough error, the whole
+// tripod is turned instead, and Measure again leads to the knobs
+// (Feature-125). The owner checks the original Preview and
 // provides one blocking capture on the GUI thread. The projection keeps a
 // reduced display copy. There is no mount command interface.
 class PolarAlignmentDialog final : public QDialog
@@ -44,11 +46,16 @@ private:
     void refresh();
     void pauseFeedback();
     void showCorrection(PolarCorrection error);
+    void showRough(PolarCorrection error);
     void fitContents();
     [[nodiscard]] QWidget* makeKnobs();
     PolarPlan plan_;
     Input input_;
     std::vector<PolarSample> samples_;
+    const size_t runViews_; // Of samples_. One more is the latest image after the run.
+    const PolarReport run_;
+    const bool rough_;
+    bool roughDone_ = false;
     std::optional<PolarCorrection> initial_, last_;
     double altitudeSign_ = 0, azimuthSign_ = 0;
     int settled_ = 0;
@@ -57,7 +64,6 @@ private:
     PolarProjection* projection_;
     QLabel *banner_, *steps_, *total_, *knobs_, *summary_;
     QLabel *step_, *target_, *history_, *status_, *feedback_, *details_, *age_;
-    QCheckBox* nearby_;
     QPushButton *solve_, *again_;
     bool busy_ = false, stale_ = false;
     bool continuous_ = false, closing_ = false, restart_ = false;

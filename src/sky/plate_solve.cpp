@@ -204,7 +204,7 @@ SolveResult runSolver(const QTemporaryDir& directory, const SolveOptions& option
     QStringList args;
     if (astap)
     {
-        args = {"-f", image, "-fov", QString::number(height), "-r", centre ? "3" : "180", "-wcs"};
+        args = {"-f", image, "-fov", QString::number(height), "-r", centre ? QString::number(options.searchDeg) : "180", "-wcs"};
         if (centre) args << "-ra" << QString::number(centre->raDeg / 15, 'f', 8)
                          << "-spd" << QString::number(centre->decDeg + 90, 'f', 8);
         if (options.fullResolution) args << "-z" << "1";
@@ -214,7 +214,7 @@ SolveResult runSolver(const QTemporaryDir& directory, const SolveOptions& option
         args = {centre ? "nearby" : "blind", "--image", image, "--out", json, "--out-format", "json", "--wcs", wcs};
         if (centre) args << "--manual" << "--ra" << QString::number(centre->raDeg, 'f', 8)
                          << "--dec" << QString::number(centre->decDeg, 'f', 8)
-                         << "--field-radius" << QString::number(radius) << "--search-radius" << "3";
+                         << "--field-radius" << QString::number(radius) << "--search-radius" << QString::number(options.searchDeg);
         else if (height) args << "--min-radius" << QString::number(std::max(0.1, radius * 0.75))
                          << "--max-radius" << QString::number(std::min(16.0, radius * 1.25));
     }
@@ -264,10 +264,10 @@ SolveResult runSolver(const QTemporaryDir& directory, const SolveOptions& option
         const double a = qDegreesToRadians(centre->decDeg), b = qDegreesToRadians(solution.decDeg);
         const double cosine = std::sin(a)*std::sin(b)
             + std::cos(a)*std::cos(b)*std::cos(qDegreesToRadians(solution.raDeg - centre->raDeg));
-        if (cosine < std::cos(qDegreesToRadians(3.0)))
+        if (cosine < std::cos(qDegreesToRadians(options.searchDeg)))
         {
             result.solution.reset();
-            return fail("The match is outside the 3° search area. Check the approximate centre.");
+            return fail(QString("The match is outside the %1° search area. Check the approximate centre.").arg(options.searchDeg));
         }
     }
     result.message = warning.trimmed();

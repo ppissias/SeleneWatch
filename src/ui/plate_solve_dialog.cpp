@@ -231,7 +231,11 @@ void PlateSolveDialog::start()
     options_.fullResolution = full_->isChecked();
     options_.centre.reset();
     if (nearby_->isChecked()) options_.centre = StarPosition{ra_->value(), dec_->value()};
-    if (input_.polar) options_.centre = input_.polar->hint;
+    if (input_.polar)
+    {
+        options_.centre = input_.polar->hint;
+        options_.searchDeg = input_.polar->searchDeg;
+    }
     trial_ = input_.exposure;
     trial_.maximum = automatic_->isChecked() ? std::min(limit_->value(), trial_.maximum) : 0;
     if (automatic_->isChecked() && trial_.maximum < trial_.minimum)

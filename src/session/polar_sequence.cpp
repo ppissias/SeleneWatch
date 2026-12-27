@@ -33,10 +33,8 @@ SetupPrediction polarPrediction(const PolarPlan& plan, const MountPointing& p, c
     return {p.setupConnection,*p.hourAngleDeg+departure.westDeg,departure.decDeg,plan.step,int(plan.views())};
 }
 
-PolarSequence::PolarSequence(Guider& guider, PolarPlan plan, bool askEach, std::uint64_t liveConnection,
-    std::optional<MountPointing> verifiedHome)
-    : guider_(guider), plan_(std::move(plan)), askEach_(askEach || liveConnection),
-      liveConnection_(liveConnection), verifiedHome_(std::move(verifiedHome)), connection_(liveConnection)
+PolarSequence::PolarSequence(Guider& guider, PolarPlan plan, std::uint64_t connection, std::optional<MountPointing> verifiedHome)
+    : guider_(guider), plan_(std::move(plan)), connection_(connection), verifiedHome_(std::move(verifiedHome))
 {
 }
 
@@ -118,9 +116,8 @@ void PolarSequence::checked(const MountPointing& p)
     const auto now = system_clock::now();
     if (const auto issue = pointingProblem(p,plan_.latitude,plan_.longitude,now); !issue.isEmpty())
         return fail(issue);
-    if (!p.setupConnection || (connection_ && p.setupConnection != connection_))
+    if (!p.setupConnection || p.setupConnection != connection_)
         return fail("Mount connection changed. Approve a new plan.");
-    connection_ = p.setupConnection;
     if (p.slewing || p.pier == PierSide::Unknown || !p.canSlewAsync ||
         steady_clock::now()-started_ > 30min)
         return fail("Check mount readiness, pier side and plan duration.");
@@ -141,14 +138,13 @@ void PolarSequence::checked(const MountPointing& p)
         {
             samples_.push_back(*pending_);
             pending_.reset();
-            auto report = measurePolar(plan_,samples_);
-            const auto elapsed = duration_cast<seconds>(now-samples_.back().utc +
-                duration<double>(samples_.back().exposureSeconds/2));
-            if (!report.problem.isEmpty() || polarFieldDistance(direction(p),
-                trialField(report.field,plan_.latitude,0,elapsed)) > 8)
+            // The mount itself was within 1° of the plan on arrival. So this
+            // comparison of the sky with the plan also covers the mount.
+            const auto report = measurePolar(plan_,samples_);
+            if (!report.problem.isEmpty())
             {
                 samples_.pop_back();
-                return fail(report.problem.isEmpty() ? "Solved field differs from the reported position by more than 8°." : report.problem);
+                return fail(report.problem);
             }
             if (report.correction)
             {
@@ -159,11 +155,8 @@ void PolarSequence::checked(const MountPointing& p)
                 return;
             }
             report_ = report;
-            if (askEach_)
-            {
-                state_ = State::Approval;
-                return;
-            }
+            state_ = State::Approval;
+            return;
         }
     }
 
@@ -174,14 +167,16 @@ void PolarSequence::checked(const MountPointing& p)
     {
         const auto approach = checkedPolarDeparture(plan_,p,now,verifiedHome_ ? &*verifiedHome_ : nullptr);
         if (!approach.problem.isEmpty()) return fail(approach.problem);
-        move_ = guider_.requestSetupDeparture(p,approach.westDeg,approach.decDeg,liveConnection_,verifiedHome_);
+        move_ = guider_.requestSetupDeparture(p,approach.westDeg,approach.decDeg,verifiedHome_);
     }
     else
     {
-        if (auto issue = checkPolarTarget(plan_,samples_,now); !issue.isEmpty()) return fail(issue);
+        // One view cannot tell how crooked the mount stands, so where the
+        // second one lies in the sky is only a guess. The window mentions it.
+        if (auto issue = checkPolarTarget(plan_,samples_,now); !issue.isEmpty() && samples_.size() > 1) return fail(issue);
         if (auto issue = checkPolarArc(plan_,direction(p),plan_.step,now,plan_.interval); !issue.isEmpty())
             return fail(issue);
-        move_ = guider_.requestSetupTurn(p,plan_.step,liveConnection_);
+        move_ = guider_.requestSetupTurn(p,plan_.step);
     }
     approvedUtc_ = now;
     origin_ = p;

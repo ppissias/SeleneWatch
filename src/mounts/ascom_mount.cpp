@@ -107,7 +107,6 @@ public:
         HRESULT result = CLSIDFromProgID(wide(progId).c_str(), &id);
         if (FAILED(result))
             throw std::runtime_error(std::format("{} '{}' is not registered on this computer ({}).", what, progId, hresultText(result)));
-        classId_ = id;
         result = CoCreateInstance(id, nullptr, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER, IID_IDispatch,
             reinterpret_cast<void**>(&object_));
         if (FAILED(result))
@@ -123,12 +122,6 @@ public:
     }
     Dispatch(const Dispatch&) = delete;
     Dispatch& operator=(const Dispatch&) = delete;
-
-    [[nodiscard]] bool isEqmodSimulator() const
-    {
-        constexpr CLSID simulator{0x10619dac,0x3698,0x46c3,{0x89,0xf6,0xd4,0x0a,0x9b,0xae,0xea,0x3c}};
-        return IsEqualCLSID(classId_,simulator);
-    }
 
     void get(const wchar_t* name, Variant& result)
     {
@@ -224,7 +217,6 @@ private:
     }
 
     IDispatch* object_{nullptr};
-    CLSID classId_{};
     std::map<std::wstring, DISPID> ids_;
 };
 
@@ -286,7 +278,6 @@ struct AscomMount::Driver final : SetupMotion
     Dispatch telescope;
     // Read once at connect: a capability does not change while connected.
     bool canSetTracking{false};
-    bool simulatorSetup{false};
     int alignmentMode = -1;
 
     PierSide destinationSide(double raDeg, double decDeg) override
@@ -322,24 +313,9 @@ AscomMount::~AscomMount() = default;
 
 bool AscomMount::simulator() const { return isAscomSimulator(progId_); }
 
-std::unique_ptr<AscomMount> AscomMount::setupSimulator()
-{
-    auto mount = std::make_unique<AscomMount>("EQMOD_SIM.Telescope");
-    if (!mount->driver_->telescope.isEqmodSimulator())
-        throw std::runtime_error("Unrecognised EQMOD simulator class. Setup disabled.");
-    mount->driver_->simulatorSetup = true;
-    return mount;
-}
-
-SetupMotion* AscomMount::setupMotion()
-{
-    return driver_->simulatorSetup ? driver_.get() : nullptr;
-}
-
 SetupMotion* AscomMount::liveMotion()
 {
-    return !driver_->simulatorSetup && (driver_->alignmentMode == 1 || driver_->alignmentMode == 2)
-        ? driver_.get() : nullptr;
+    return driver_->alignmentMode == 1 || driver_->alignmentMode == 2 ? driver_.get() : nullptr;
 }
 
 void AscomMount::connect()
@@ -430,7 +406,7 @@ std::optional<MountPointing> AscomMount::pointing()
         telescope.getInt(L"TrackingRate") == 0, telescope.getBool(L"CanSlewAsync"),
         15*telescope.getDouble(L"RightAscension"), telescope.getDouble(L"Declination"),
         telescope.getInt(L"EquatorialSystem"), PierSide::Unknown, false};
-    if (driver_->simulatorSetup || liveMotion())
+    if (liveMotion())
     {
         try { position.hourAngleDeg = std::remainder(15*telescope.getDouble(L"SiderealTime")-position.raDeg,360.); }
         catch (const std::runtime_error&) {} // A relative turn from view 1 needs no hour angle.
@@ -554,11 +530,6 @@ AscomMount::AscomMount(std::string progId)
 
 AscomMount::~AscomMount() = default;
 void AscomMount::connect() {}
-std::unique_ptr<AscomMount> AscomMount::setupSimulator()
-{
-    throw std::runtime_error("This build has no ASCOM simulator support.");
-}
-SetupMotion* AscomMount::setupMotion() { return nullptr; }
 SetupMotion* AscomMount::liveMotion() { return nullptr; }
 void AscomMount::disconnect() {}
 MountState AscomMount::state() { return {}; }

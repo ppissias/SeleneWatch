@@ -13,13 +13,15 @@
     const PolarDeparture& departure);
 
 // One immutable polar plan. The caller owns the Guider and polls on
-// one thread. approve() starts one move or approves the whole remaining
-// plan. Supply one fresh exposure per solve request, in degrees and UTC.
+// one thread. approve() starts one move, and only on the named connection.
+// Supply one fresh exposure per solve request, in degrees and UTC. The run
+// is complete after the last view, or after the second one if that already
+// shows an error for the rough step (PolarCorrection::rough).
 class PolarSequence
 {
 public:
     enum class State { Approval, Checking, Moving, Solve, Retry, Complete, Stopping, Stopped, Failed, Unknown };
-    PolarSequence(Guider& guider, PolarPlan plan, bool askEach = true, std::uint64_t liveConnection = 0,
+    PolarSequence(Guider& guider, PolarPlan plan, std::uint64_t connection,
         std::optional<MountPointing> verifiedHome = {});
     ~PolarSequence();
     void approve();
@@ -42,8 +44,7 @@ private:
     void requestSolve();
     Guider& guider_;
     const PolarPlan plan_;
-    const bool askEach_;
-    const std::uint64_t liveConnection_;
+    const std::uint64_t connection_;
     const std::optional<MountPointing> verifiedHome_;
     State state_ = State::Approval;
     QString message_;
@@ -56,7 +57,6 @@ private:
     PolarReport report_;
     bool retrying_ = false;
     unsigned attempt_ = 0;
-    std::uint64_t connection_ = 0;
     std::chrono::steady_clock::time_point started_{}, exposureAfter_{};
     std::chrono::system_clock::time_point approvedUtc_{};
     SkyDirection destination_{};

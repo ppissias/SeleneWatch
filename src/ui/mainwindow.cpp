@@ -3095,7 +3095,7 @@ void MainWindow::runPolarAlignment(const PolarPlan& plan, QWidget* parent, std::
     };
     for (;;)
     {
-        PolarSequenceDialog sequence(plan,session_->guider(),{},unavailable,parent,input,verifiedHome);
+        PolarSequenceDialog sequence(plan,session_->guider(),unavailable,input,verifiedHome,parent);
         verifiedHome.reset(); // Measure again requires a fresh pole-home check after returning manually.
         polar_ = &sequence;
         const int result = sequence.exec();

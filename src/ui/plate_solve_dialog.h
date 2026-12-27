@@ -20,6 +20,8 @@ class QTimer;
 struct PolarCapture
 {
     std::optional<StarPosition> hint;
+    // From the hint outwards. A mount up to 15° off can look much farther than that from it.
+    double searchDeg = 30;
     std::optional<PolarSample> sample;
     QString message;
     std::function<QString()> unavailable;

@@ -42,9 +42,8 @@ struct Script
     // Choose local midnight so scripted tests work in daylight too.
     double longitude = std::remainder(-duration<double>(system_clock::now().time_since_epoch()).count()/240,360.);
     bool sequence() const { return fault == Sequence || fault == LeavingHome; }
-    // A physical driver chosen in Guiding: live setup access only. A polar
-    // (fork or wedge) mount reports no German pier side. Set before connect.
-    bool live = false, polarMount = false, noHourAngle = false;
+    // A polar (fork or wedge) mount reports no German pier side. Set before connect.
+    bool polarMount = false, noHourAngle = false;
     // Sequence home and field geometry with a fault other than the two above.
     bool sequenceFields = false;
     // The driver cannot predict destination pier sides at all.
@@ -66,11 +65,7 @@ public:
     void disconnect() override { ++script_.disconnected; }
     void pulseGuide(GuideDirection,int) override { ++script_.pulses; }
     void stopTracking() override { throw std::runtime_error("Unexpected tracking change."); }
-    SetupMotion* setupMotion() override
-    {
-        return script_.live || script_.fault == Script::NoAccess ? nullptr : this;
-    }
-    SetupMotion* liveMotion() override { return script_.live ? this : nullptr; }
+    SetupMotion* liveMotion() override { return script_.fault == Script::NoAccess ? nullptr : this; }
     PierSide destinationSide(double,double) override
     {
         const int check = ++script_.checking;

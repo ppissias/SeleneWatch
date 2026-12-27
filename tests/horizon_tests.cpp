@@ -374,7 +374,6 @@ private slots:
         Guider guider(writer,{});
         scripted::Script script;
         script.fault = scripted::Script::Sequence;
-        script.live = true;
         guider.requestConnect([&script] { return std::make_unique<scripted::TestMount>(script); });
         QTRY_VERIFY_WITH_TIMEOUT(guider.status().guide.mountConnected,3000);
         ObservingSite mismatch = site;

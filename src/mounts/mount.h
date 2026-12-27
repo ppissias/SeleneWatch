@@ -76,8 +76,8 @@ struct MountPointing
     bool slewing;
     // ASCOM setup only. Local sidereal angle minus RA, in degrees.
     std::optional<double> hourAngleDeg{};
-    // Set by the guide thread. A replacement connection invalidates a plan
-    // even if the simulator reports exactly the same coordinates.
+    // Set by the guide thread, for a mount that can be aligned. A replacement
+    // connection invalidates a plan even if it reports exactly the same coordinates.
     std::uint64_t setupConnection = 0;
 };
 
@@ -94,7 +94,6 @@ public:
 
 // A mount that can be connected, asked for its state, and sent guide pulses.
 // The session can also stop tracking at an automatic end (Feature-32).
-// Simulator and physical setup commands are separate capabilities.
 //
 // Two implementations: SimulatedMount for tests and the synthetic source,
 // and AscomMount for real drivers. All calls are made on the guide thread.
@@ -112,7 +111,7 @@ public:
     virtual void disconnect() = 0;
     [[nodiscard]] virtual MountState state() = 0;
     [[nodiscard]] virtual std::optional<MountPointing> pointing() { return {}; }
-    [[nodiscard]] virtual SetupMotion* setupMotion() { return nullptr; }
+    // Empty for a mount that cannot take the slews of a polar alignment.
     [[nodiscard]] virtual SetupMotion* liveMotion() { return nullptr; }
     // May return before the pulse ends; state().pulseGuiding tells when it has.
     virtual void pulseGuide(GuideDirection direction, int milliseconds) = 0;

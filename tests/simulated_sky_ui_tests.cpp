@@ -5,8 +5,8 @@
 // simulator. Its tracking must be on, and it must point above the horizon. The practice
 // of the polar alignment gives the simulator an invented place, and puts its own back.
 
-#include "mounts/ascom_mount.h"
 #include "simulation/star_direction.h"
+#include "simulator_place.h"
 #include "ui/cameras/simulated_camera_panel.h"
 #include "ui/mainwindow.h"
 
@@ -125,7 +125,8 @@ public:
     // What to do instead at some moment; true when it was done.
     std::function<bool(QWidget* window)> trouble;
     QStringList story;      // What the windows said, for a failed test.
-    QString measured;       // The correction of the first measurement.
+    QString measured;       // The correction of the first measurement, after a rough step of that of the next run.
+    QString tripod;         // What the rough step asked for first.
     QString lastWords;      // The status of a run that ended.
     int knobTurns{0}, retries{0}, pauses{0};
     bool done{false}, fiveViews{false};
@@ -148,7 +149,11 @@ private:
         if (const QString folder = qEnvironmentVariable("SELENEWATCH_SIMULATED_PICTURES"); !folder.isEmpty())
         {
             const auto* knobs = open->findChild<QLabel*>("polarKnobs");
-            const QString name = !knobs ? open->findChild<QLabel*>("sequenceStatus") ? "polar-run" : "polar-plan" : knobs->isVisible() && !knobs->text().contains("Both") ? "polar-knobs" : "polar-done";
+            const bool tripodStep = knobs && open->windowTitle().contains("tripod");
+            const auto* next = open->findChild<QPushButton*>("sequenceAction");
+            const QString asks = next && next->text().startsWith("Approve slew") ? "-asks-" + next->text().right(1) : QString();
+            const QString name = tripodStep ? open->findChild<QLabel*>("polarDone")->isVisible() ? "polar-tripod-done" : "polar-tripod"
+                : !knobs ? open->findChild<QLabel*>("sequenceStatus") ? "polar-run" + asks : "polar-plan" : knobs->isVisible() && !knobs->text().contains("Both") ? "polar-knobs" : "polar-done";
             open->grab().save(folder + "/" + name + ".png");
         }
         if (limit_.hasExpired() && !leaving_) // What it was waiting for.
@@ -170,6 +175,11 @@ private:
     {
         say(status);
         auto* action = open->findChild<QPushButton*>("sequenceAction");
+        if (homeAgain_)
+        {
+            homeAgain_ = !press(open, "prepareSimulator");
+            return;
+        }
         for (const char* name : {"sequenceHomeConfirm", "sequenceConfirm"})
             if (auto* box = open->findChild<QCheckBox*>(name); box->isEnabled() && !box->isChecked()) return box->setChecked(true);
         if (action->isHidden()) // The run has ended.
@@ -189,8 +199,15 @@ private:
     // Turns the knobs after each new solve, exactly as the window says.
     void adjust(QWidget* open, const QString& knobs, const QString& history, const QString& correction)
     {
-        if (open->findChild<QLabel*>("polarDone")->isVisible()) { done = leaving_ = true; return; }
-        if (measured.isEmpty()) measured = correction;
+        const bool rough = open->windowTitle().contains("tripod");
+        if (open->findChild<QLabel*>("polarDone")->isVisible())
+        {
+            if (!rough) done = leaving_ = true;
+            else homeAgain_ = press(open, "measureAgain"); // And then the fine step.
+            return;
+        }
+        if (rough && tripod.isEmpty()) tripod = knobs;
+        if (!rough && measured.isEmpty()) measured = correction;
         if (auto* feedback = open->findChild<QPushButton*>("measurePolar"); feedback->text() == "Resume feedback" && press(open, "measurePolar"))
         {
             ++pauses;
@@ -199,6 +216,14 @@ private:
         if (!open->findChild<QLabel*>("polarKnobs")->isVisible() || history == solved_) return;
         solved_ = history;
         say(knobs);
+        // Nobody turns a tripod to a tenth of a degree.
+        for (const auto& [words, knob, sign] : {std::tuple{"raise the axis ([\\d.]+)°", "knobAltitude", 1}, {"lower the axis ([\\d.]+)°", "knobAltitude", -1},
+                {"tripod ([\\d.]+)° east", "knobAzimuth", 1}, {"tripod ([\\d.]+)° west", "knobAzimuth", -1}})
+        {
+            const auto asked = QRegularExpression(words, QRegularExpression::CaseInsensitiveOption).match(knobs);
+            const int degrees = rough && asked.hasMatch() ? static_cast<int>(asked.captured(1).toDouble()) : 0;
+            for (int i = 0; i < degrees; ++i) turn(open, knob, sign * 60);
+        }
         for (const auto& [words, knob, sign] : {std::tuple{"Raise", "knobAltitude", 1}, {"Lower", "knobAltitude", -1}, {"Turn east", "knobAzimuth", 1}, {"Turn west", "knobAzimuth", -1}})
         {
             const auto asked = QRegularExpression(QString("%1 (\\d+)′").arg(words)).match(knobs);
@@ -239,27 +264,7 @@ private:
     QTimer look_;
     QDeadlineTimer limit_;
     QString solved_;
-    bool pending_{false}, leaving_{false}, prepared_{false};
-};
-
-// The simulator's own place, given back at the end.
-class SimulatorPlace
-{
-public:
-    explicit SimulatorPlace(const QString& progId) : progId_(progId.toStdString())
-    {
-        AscomSimulator reader(progId_);
-        if (const auto points = AscomMount(progId_).pointing()) place_ = {points->latitude, points->longitude};
-    }
-    ~SimulatorPlace()
-    {
-        try { AscomSimulator(progId_).toPoleHome(place_.first, place_.second); }
-        catch (const std::exception& e) { qWarning("The place of the simulator was not put back: %s", e.what()); }
-    }
-
-private:
-    const std::string progId_;
-    std::pair<double, double> place_{};
+    bool pending_{false}, leaving_{false}, prepared_{false}, homeAgain_{false};
 };
 
 } // namespace
@@ -436,10 +441,13 @@ void SimulatedSkyUiTest::practisesTheWholeAlignment_data()
     QTest::newRow("south, too low and too far east") << -35.0 << -33.0 << 47.0 << false;
     QTest::newRow("straight") << 50.0 << 0.0 << 0.0 << false;
     QTest::newRow("three degrees off, five views") << 50.0 << 100.0 << -150.0 << true;
+    QTest::newRow("north, seven degrees off") << 50.0 << -300.0 << 450.0 << false;
+    QTest::newRow("south, fifteen degrees off") << -35.0 << 520.0 << -850.0 << false;
 }
 
 // Everything that an observer does, in the real windows: prepare the simulator, plan,
-// three slews and solves, and the knobs until the assistant is satisfied.
+// three slews and solves, and the knobs until the assistant is satisfied. With a mount
+// more than 5 degrees off first two slews and the whole tripod.
 void SimulatedSkyUiTest::practisesTheWholeAlignment()
 {
     QFETCH(double, latitude);
@@ -454,13 +462,30 @@ void SimulatedSkyUiTest::practisesTheWholeAlignment()
     QTRY_VERIFY(dome.assistant()->isEnabled());
     Observer observer;
     observer.fiveViews = five;
-    observer.practise(dome, std::chrono::seconds(120));
+    AxisError start{up, east};
+    const double total = std::hypot(up, east * std::cos(latitude * std::numbers::pi / 180)) / 60;
+    observer.trouble = [&](QWidget* open) {
+        if (open->windowTitle().contains("tripod")) start = dome.panel->skySettings().axis; // What it leaves for the knobs.
+        return false;
+    };
+    observer.practise(dome, std::chrono::seconds(total > 5 ? 160 : 120));
     const AxisError left = dome.panel->skySettings().axis;
-    qInfo().noquote() << "left" << left.upArcmin << left.eastArcmin << "after" << observer.knobTurns << "turns," << observer.retries << "retries," << observer.pauses << "pauses\n" << observer.measured;
+    qInfo().noquote() << "left" << left.upArcmin << left.eastArcmin << "after" << observer.knobTurns << "turns," << observer.retries << "retries," << observer.pauses << "pauses\n" << observer.tripod << "\n" << observer.measured;
     QVERIFY2(observer.done, qPrintable(observer.story.join("\n")));
     const auto found = [&](const char* axis) { return QRegularExpression(QString("%1\\s+Start ([+-]?\\d+)′").arg(axis)).match(observer.measured).captured(1).toDouble(); };
-    QVERIFY(std::abs(found("Altitude \\(\\+ up\\)") + up) <= 1);
-    QVERIFY(std::abs(found("Azimuth \\(\\+ east\\)") + east) <= 1);
+    QVERIFY(std::abs(found("Altitude \\(\\+ up\\)") + start.upArcmin) <= 1);
+    QVERIFY(std::abs(found("Azimuth \\(\\+ east\\)") + start.eastArcmin) <= 1);
+    QCOMPARE(!observer.tripod.isEmpty(), total > 5);
+    if (total > 5)
+    {
+        const auto asked = QRegularExpression("tripod ([\\d.]+)° (east|west) and (raise|lower) the axis ([\\d.]+)°").match(observer.tripod);
+        QVERIFY2(asked.hasMatch(), qPrintable(observer.tripod));
+        QCOMPARE(asked.captured(2) == "west", east > 0);
+        QCOMPARE(asked.captured(3) == "lower", up > 0);
+        QVERIFY(std::abs(asked.captured(1).toDouble() - std::abs(east) / 60) < 0.5);
+        QVERIFY(std::abs(asked.captured(4).toDouble() - std::abs(up) / 60) < 0.5);
+        QVERIFY(std::hypot(start.upArcmin, start.eastArcmin) < 120);
+    }
     QCOMPARE(observer.retries + observer.pauses, 0);
     QVERIFY(std::hypot(left.upArcmin, left.eastArcmin * std::cos(latitude * std::numbers::pi / 180)) < 2);
 }
@@ -500,19 +525,24 @@ void SimulatedSkyUiTest::clouds()
 void SimulatedSkyUiTest::endsWhenSomethingGoesWrong_data()
 {
     QTest::addColumn<QString>("words");
-    QTest::newRow("STOP during a slew") << "Sequence stopped";
-    QTest::newRow("the simulator is disconnected during a slew") << "onnect";
-    QTest::newRow("another picture during a slew") << "The simulation needs";
+    QTest::addColumn<double>("up");
+    QTest::addColumn<double>("east");
+    QTest::newRow("STOP during a slew") << "Sequence stopped" << 12.0 << -9.0;
+    QTest::newRow("the simulator is disconnected during a slew") << "onnect" << 12.0 << -9.0;
+    QTest::newRow("another picture during a slew") << "The simulation needs" << 12.0 << -9.0;
+    QTest::newRow("eighteen degrees off") << "The assistant helps up to 15°" << 700.0 << 1500.0;
 }
 
 void SimulatedSkyUiTest::endsWhenSomethingGoesWrong()
 {
     QFETCH(QString, words);
+    QFETCH(double, up);
+    QFETCH(double, east);
     const QString simulator = qEnvironmentVariable("SELENEWATCH_TEST_ASCOM_SIM");
     if (simulator.isEmpty() || astap().isEmpty()) QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM, and install ASTAP with D50");
     const SimulatorPlace putBack(simulator);
     const Dome dome(simulator, kLatitude, noon());
-    dome.look(12, -9);
+    dome.look(up, east);
     QTRY_VERIFY(dome.assistant()->isEnabled());
     Observer observer;
     bool happened = false;
@@ -521,6 +551,7 @@ void SimulatedSkyUiTest::endsWhenSomethingGoesWrong()
         if (happened || !status || !status->text().contains("Moving to the field")) return false;
         happened = true;
         const QString what = QTest::currentDataTag();
+        if (what.startsWith("eighteen")) return false;
         if (what.startsWith("STOP")) open->findChild<QPushButton*>("sequenceStop")->click();
         else if (what.startsWith("another")) dome.panel->findChild<QComboBox*>("simulatedPicture")->setCurrentIndex(0);
         else dome.window->findChild<QPushButton*>("disconnectMountButton")->click();

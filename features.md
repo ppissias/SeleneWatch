@@ -14,7 +14,8 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-100 — A search for faint flashes](#feature-100--a-search-for-faint-flashes) | Built, and on by default since [Feature-112](implemented%20features.md#feature-112--three-checks-side-by-side-and-one-recording-for-each-flash): Monitoring also searches the whole picture for flashes too faint for the detection and lists them in the nightly report. Open: a whole night at the telescope, and candidates in Watch together. |
 | Future enhancements | [Feature-101 — A Python client for group watches](#feature-101--a-python-client-for-group-watches) | Built: one Python file, with examples, for people who want to take part in Watch together with their own program. Open: a first user and a real watch. |
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Built with [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch): the prompt for a question. Proposal: commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
-| Future enhancements | [Feature-124 — A simulated sky for the polar alignment assistant](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant) | **Built**, and part of 2026.12-04: the whole polar alignment can be practised with drawn stars and a telescope simulator. Two small questions about the assistant are open. |
+| Future enhancements | [Feature-124 — A simulated sky for the polar alignment assistant](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant) | **Built**, and part of 2026.12-04: the whole polar alignment can be practised with drawn stars and a telescope simulator. |
+| Future enhancements | [Feature-125 — Polar errors up to 15°, in two steps](#feature-125--polar-errors-up-to-15-in-two-steps) | **Built**, and part of 2026.12-04: a rough step with the whole tripod before the knobs, and the end of the old simulator path. |
 | Future enhancements | [Feature-126 — Faint finds like all other finds](#feature-126--faint-finds-like-all-other-finds) | **Built**, and part of 2026.12-04: every find of the faint search gets a full clip, and a group hears of it. Open: a whole night at the telescope. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -1754,7 +1755,7 @@ These recent areas were read closely and showed no actionable observer-facing bu
 
 ## Feature-124 — A simulated sky for the polar alignment assistant
 
-**Status: all four steps are built (27 December 2026), see [steps 1 and 2](#what-was-built-for-steps-1-and-2) and [steps 3 and 4](#what-was-built-for-steps-3-and-4). The work was done on the branch `feature-124-simulated-sky` and is now part of 2026.12-04. Two small questions are open: the misleading message, and the older path with invented solutions. Both are under [steps 3 and 4](#what-was-built-for-steps-3-and-4).** Asked for by the maintainer: a simulator to validate the polar alignment assistant of [Feature-78](#feature-78--polar-alignment-and-pointing-to-the-moon). At the time of the proposal the simulated camera, the simulated mounts and the assistant existed; the camera had to show star fields that a plate solver can solve.
+**Status: all four steps are built (27 December 2026), see [steps 1 and 2](#what-was-built-for-steps-1-and-2) and [steps 3 and 4](#what-was-built-for-steps-3-and-4). The work was done on the branch `feature-124-simulated-sky` and is now part of 2026.12-04. The two questions that were left, the misleading message and the older path with invented solutions, are answered by [Feature-125](#feature-125--polar-errors-up-to-15-in-two-steps).** Asked for by the maintainer: a simulator to validate the polar alignment assistant of [Feature-78](#feature-78--polar-alignment-and-pointing-to-the-moon). At the time of the proposal the simulated camera, the simulated mounts and the assistant existed; the camera had to show star fields that a plate solver can solve.
 
 ### How Feature-124 fits
 
@@ -1879,10 +1880,10 @@ The window shows whole arcminutes and the knobs turn by whole arcminutes, so 0�
 
 **Findings in the assistant:**
 
-1. **A misleading message with a very crooked mount.** With an axis almost 4° off and a view near the pole, the assistant refuses with "The measured turn does not match the plan. Check the RA direction and step." It measures the turn around the true pole, which is not good enough there. Refusing is right, but the message should also name the rough alignment. It happened in 2 of the 288 calculated plans, both at 28° north. In 6 others a view ended up lower than 15°, and there the message was right. Not changed.
+1. **A misleading message with a very crooked mount.** With an axis almost 4° off and a view near the pole, the assistant refuses with "The measured turn does not match the plan. Check the RA direction and step." It measures the turn around the true pole, which is not good enough there. Refusing is right, but the message should also name the rough alignment. It happened in 2 of the 288 calculated plans, both at 28° north. In 6 others a view ended up lower than 15°, and there the message was right. Changed by [Feature-125](#feature-125--polar-errors-up-to-15-in-two-steps): all these plans now give a result.
 2. **A field at the limit.** With an ASI120MM at 600 mm (0.46° × 0.34°), ASTAP once did not solve a frame with 13 stars. The run then waits for a retry, as it should.
 
-**A proposal to make it simpler:** the run window still has an older path, "EQMOD simulator", with invented solutions. It has no button, and only tests open it. The practice does the same with real solutions, so the older path could go.
+**A proposal to make it simpler:** the run window still has an older path, "EQMOD simulator", with invented solutions. It has no button, and only tests open it. The practice does the same with real solutions, so the older path could go. Removed with [Feature-125](#feature-125--polar-errors-up-to-15-in-two-steps).
 
 ### When it is right
 
@@ -1903,6 +1904,90 @@ The window shows whole arcminutes and the knobs turn by whole arcminutes, so 0�
 | One simulated camera or two? | One, as recommended (27 December 2026) |
 | When? | Now, on a branch of its own, so that 2026.12-04 can be published without it (27 December 2026) |
 | Is it part of a release, or only a tool for development? | Part of 2026.12-04: merged into `main` before the release, and all tests run again (27 December 2026, later the same day). It needs the testing tools. One constant, `kPolarSimulationEnabled`, can take it out |
+| Remove the old "EQMOD simulator" path of the run window? | Yes, and its tests move to the practice (28 December 2026, [Feature-125](#feature-125--polar-errors-up-to-15-in-two-steps)) |
+
+## Feature-125 — Polar errors up to 15°, in two steps
+
+**Status: built (28 December 2026), part of 2026.12-04, see [what was built](#what-was-built-for-feature-125).** Asked for by the maintainer after [Feature-124](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant): the assistant refused a mount that is more than about 4° to 5° off, partly with a misleading message. In the same change the old "EQMOD simulator" path of the run window goes.
+
+### How Feature-125 fits
+
+**1. What the observer gets.** A mount that was only roughly put down, up to 15° off, is no longer refused. After two views the window says how to turn the whole tripod, for example *Turn the tripod 11.8° west · Raise the axis 3.1°*, and the numbers follow while the tripod is turned. That is the rough step. **Measure again** then starts the fine step with the knobs, as today.
+
+**2. Where it joins the picture.** In the assistant only: `polar_alignment` (the calculation), `PolarSequence` (the run) and the two windows. No new class, no new window and no new thread.
+
+| Part | Exists already | New |
+| --- | --- | --- |
+| Axis from the views | Three centres give the circle around the axis | Two solved views with their image angles give the axis as well: the turn from one to the other is a turn around it |
+| Check of the turn | Measured around the true pole, which is wrong for a crooked mount | Measured around the mount's own axis |
+| Rough step | — | The axis is fixed as seen from the camera, whatever the tripod does. One solve after two views therefore gives the axis again |
+| Solver | Searches within 3°, and blind if the observer ticks a box | Searches from the expected place outwards, by itself, and both boxes go |
+| Windows | Run window and adjustment window | The adjustment window has the two steps |
+| Practice | Error up to 10° | Error up to 15°, and knobs that turn by 1° as well |
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | The window shows the rough error in tenths of a degree and not in arcminutes: with 1′ of noise in the image angle, two views give the axis within 9′ in 95% of the cases, and 23′ in the worst one. |
+| **Safety** (not in the list) | The checks of each slew stay as they are: they use the position of the mount, which a crooked tripod does not change. Only checks that compare the sky with a perfect mount become wider. The assistant for real mounts stays switched off. |
+| Time | As before: exposures with UTC, 30 minutes for the whole run. |
+| Ending | The rough step ends like the adjustment: **Measure again**, **Back to plan**, a disconnected mount or another camera. |
+| Settings | None. The saved error of the simulated mount may be larger. |
+| Simpler | The run window loses its second path with invented solutions, the guider its second way to a mount, and the windows two tick boxes. |
+
+The rows on test flashes, modes and watches, the three checks, place, clips, colour, frame path, memory, more than one, group watch, output and privacy do not apply or stay as they are.
+
+**4. What could be left out.** The live numbers of the rough step: the window could say *turn by 12°* once, and the observer would measure again. They are kept because they come from the loop that exists, and because nobody can turn a tripod by 12° by eye.
+
+### Decisions to note
+
+- **The rough step needs only two views.** The third slew is saved. With a crooked mount its real view may lie behind a wall or too low: with 15° of error, one of the three views was below 15° in 21% of the calculated plans.
+- **5° is the border between the two steps.** The knobs of a base often reach only a few degrees. Up to 5° nothing changes for the observer.
+- **Above 15° the run ends,** and the message says by how much and in which direction. The method itself would still work, but the planned views would lie more and more often behind an obstruction or too low.
+- **The solver searches within 30°, not the whole sky.** Tried with ASTAP and drawn stars: with a good hint 30° is as fast as 3°, with a hint 20° off it needs about 1 s, and when there is nothing to find 2 s to 4 s. The whole sky needed up to 50 s, and once it found a field that was not there.
+
+### Where the old limits were
+
+| Limit | Before | Now |
+| --- | --- | --- |
+| Turn from view to view | Around the true pole, within 3° or a quarter of the turn. Refused 10% of the plans at 4°, 44% at 7°, 85% at 15° | The same tolerance around the mount's own axis |
+| First view against the plan | 8° | 45° at once, and 8° as soon as the axis is known |
+| Axis from the pole | 5° | 15° |
+| Solved view | At least 15° high and in open sky | At least 5° high. A field that was solved was visible |
+| Next view, predicted from the sky | Refused if too low, hidden or beyond the meridian | View 2: only a note, because the error is not known yet. Later views as before, around the measured axis |
+
+The percentages come from a calculation of 96 plans for each size of the error, at 28° and 50° north, with 1″ of noise in the centres and 1′ in the image angles.
+
+### What was built for Feature-125
+
+- **The rough step.** With more than 5° the run ends after view 2, and the adjustment window opens with **Step 1 · Rough: turn the tripod**. It shows the error and the turn in tenths of a degree, and each solved image renews them. Below 2° the step ends by itself, no more images are taken, and **Measure again** starts the fine step.
+- **The run window says it before the start:** up to 5° the knobs, up to 15° two steps. The assistant's explanation, the MANUAL and the tips say the same.
+- **Above 15°** the run ends, for example with *The mount's axis is about 18° from the pole. The assistant helps up to 15°. First turn the tripod 25.2° west and lower the axis 11.7°. Then start again at pole home.*
+- **More room in the run window.** The checklist of the start is hidden while the run goes on.
+- **The solver searches from the expected place outwards:** 30° in the run and the rough step, 8° in the fine step. The boxes **Search blind on retry** and **Search within 3°…** are gone.
+- **The simulated mount** can be set up to 15° off, and its knobs also turn by 1°.
+- **The old "EQMOD simulator" path is gone,** with the guider's second way to a mount. Its tests now run on the path that the observer uses. The checks of the slew commands with the ASCOM telescope simulator stayed.
+
+**Measured with calculated views,** without camera and solver: three latitudes (50° and 28° north, 35° south), three and five views, thirteen errors up to 14.9°, six plans each. The assistant found each error within 0.05′, and at most 0.04′ was left.
+
+**Measured in the real windows,** with ASTAP and the simulator of the ASCOM Platform:
+
+| Set: too high, too far east | Place | Away from the pole | The rough step said | Left after the fine step |
+| --- | --- | --- | --- | --- |
+| −300′, 450′ | 50° north | 6.9° | 7.5° west, raise 5.0° | 0′, 0′ |
+| 520′, −850′ | 35° south | 13.9° | 14.2° east, lower 8.7° | 0′, 0′ |
+| 700′, 1500′ | 50° north | about 18° | Refused, with the message above | — |
+
+Both rough steps named the error that was set, to a tenth of a degree. The six alignments of [Feature-124](#what-was-built-for-steps-3-and-4), up to 3° off, still work with one step.
+
+### Decisions of the maintainer on Feature-125
+
+| Question | Answer |
+| --- | --- |
+| Remove the old "EQMOD simulator" path? | Yes, now, and its tests move to the new path (28 December 2026) |
+| Support larger errors? | Yes, up to 15°, in two steps for large errors. The documentation and the window say so (28 December 2026) |
+| When? | In 2026.12-04 (28 December 2026) |
 
 ## Feature-126 — Faint finds like all other finds
 

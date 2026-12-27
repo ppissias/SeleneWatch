@@ -28,10 +28,12 @@ enum class PolarStage
 [[nodiscard]] QLabel* makePolarBanner(const char* objectName);
 void showPolarStage(QLabel* banner, PolarStage stage, const QString& text);
 
+// Step names in a row. Those before current get a tick, and current is bold.
+[[nodiscard]] QString polarStepsText(const QStringList& names, int current);
+
 // Home → View 1 … View n → Adjust. Steps before current get a tick;
 // current is 0 for Home, 1..views for a view and views+1 for Adjust.
-// Home shows as skipped when the run starts at view 1.
-[[nodiscard]] QString polarProgressText(int views, int current, bool fromHome);
+[[nodiscard]] QString polarProgressText(int views, int current);
 
 // Side view of pole home: counterweight bar down and the tube along the
 // polar axis, raised by the site latitude toward the visible celestial

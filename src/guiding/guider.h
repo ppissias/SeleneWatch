@@ -73,9 +73,8 @@ struct GuideStatus
     bool mountNotResponding{false};
     // Last fresh position during a setup turn, cleared on exit.
     std::optional<MountPointing> setupPosition;
-    // Nonzero only for a connected setup simulator. Never a chosen driver.
-    std::uint64_t setupConnection = 0;
-    // Separate identity for live ASCOM approval, invalidated on reconnect.
+    // Nonzero only for a mount that can take the slews of a polar alignment.
+    // Another number after each reconnect, which ends every approval.
     std::uint64_t liveConnection = 0;
 
     GuideMode mode{GuideMode::Idle};
@@ -173,22 +172,17 @@ public:
     // Any thread. The factory runs on the guide thread.
     void requestConnect(MountFactory factory);
     void requestDisconnect();
-    // An empty factory releases only the specified simulator connection.
-    // Opening never replaces another connection. An empty reply means success.
-    [[nodiscard]] std::future<QString> requestSimulatorLink(MountFactory open, std::uint64_t release = 0);
     // One idle, read-only snapshot on the owning thread. Poll the future
     // without blocking the GUI. A failed driver read rethrows on get().
     [[nodiscard]] std::future<MountPointing> requestPointing(std::optional<SetupPrediction> prediction = {});
-    // One relative RA turn in degrees, west positive. A zero connection
-    // number can only command a simulator. No queue or implicit retry.
-    [[nodiscard]] std::future<SetupResult> requestSetupTurn(MountPointing approved, double westDeg,
-        std::uint64_t liveConnection = 0);
+    // One relative RA turn in degrees, west positive. The approved reading
+    // names the connection that may move. No queue or implicit retry.
+    [[nodiscard]] std::future<SetupResult> requestSetupTurn(MountPointing approved, double westDeg);
     // Only the first move from pole home may change declination. With an
     // earlier verified home reading, an hour angle that followed sidereal
     // tracking since then is accepted at home.
     [[nodiscard]] std::future<SetupResult> requestSetupDeparture(MountPointing home,
-        double westDeg, double targetDecDeg, std::uint64_t liveConnection = 0,
-        std::optional<MountPointing> verifiedHome = {});
+        double westDeg, double targetDecDeg, std::optional<MountPointing> verifiedHome = {});
     void abortSetupTurn();
     // Feature-121: without a lock, it first takes the automatic one from the next frame.
     void requestCalibration();
@@ -227,19 +221,9 @@ private:
         MountPointing approved;
         double westDeg;
         std::optional<double> departureDec;
-        std::uint64_t liveConnection;
         std::optional<MountPointing> verifiedHome;
         std::chrono::steady_clock::time_point submitted;
         std::promise<SetupResult> reply;
-    };
-
-    // One asynchronous simulator connect or conditional disconnect on the
-    // guide thread. Opening and releasing are mutually exclusive.
-    struct SimulatorLink
-    {
-        MountFactory open;
-        std::uint64_t release;
-        std::promise<QString> reply;
     };
 
     struct Requests
@@ -253,7 +237,6 @@ private:
         std::optional<std::promise<MountPointing>> pointing;
         std::optional<SetupPrediction> prediction;
         std::optional<SetupRequest> setup;
-        std::optional<SimulatorLink> simulator;
         bool calibrate{false};
         bool discardCalibration{false};
         std::optional<bool> guide;

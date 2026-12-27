@@ -43,17 +43,12 @@ void showPolarStage(QLabel* banner, PolarStage stage, const QString& text)
     banner->setProperty("stage",int(stage));
 }
 
-QString polarProgressText(int views, int current, bool fromHome)
+QString polarStepsText(const QStringList& names, int current)
 {
-    QStringList names{"Home"};
-    for (int i = 1; i <= views; ++i) names << QString("View %1").arg(i);
-    names << "Adjust";
     QStringList parts;
     for (int i = 0; i < int(names.size()); ++i)
     {
-        if (i == 0 && !fromHome)
-            parts << "<span style='color:#8a94a3'><s>Home</s></span>";
-        else if (i < current)
+        if (i < current)
             parts << QString("<span style='color:%1'>✓ %2</span>").arg(polarStageColour(PolarStage::Adjust).name(),names[i]);
         else if (i == current)
             parts << QString("<b>▶ %1</b>").arg(names[i]);
@@ -61,6 +56,13 @@ QString polarProgressText(int views, int current, bool fromHome)
             parts << QString("<span style='color:#8a94a3'>%1</span>").arg(names[i]);
     }
     return parts.join("&nbsp;&nbsp;→&nbsp;&nbsp;");
+}
+
+QString polarProgressText(int views, int current)
+{
+    QStringList names{"Home"};
+    for (int i = 1; i <= views; ++i) names << QString("View %1").arg(i);
+    return polarStepsText(names << "Adjust",current);
 }
 
 PoleHomePicture::PoleHomePicture(double latitude, QWidget* parent) : QWidget(parent), latitude_(latitude)

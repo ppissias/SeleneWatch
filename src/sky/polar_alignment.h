@@ -32,19 +32,30 @@ struct PolarSample
     double exposureSeconds;
 };
 
+// Feature-125. Up to here the knobs set the error right (the fine step). Above it
+// the whole tripod is turned first (the rough step), and then measured again.
+constexpr double kPolarRoughDegrees = 5;
+// The most that the assistant helps with.
+constexpr double kPolarLargestDegrees = 15;
+
 // Degrees of knob movement converted to arcminutes, positive up and east
 // at the visible pole. Total is the angular distance between the axes.
 struct PolarCorrection
 {
     double total, raise, east;
     // Linearised axis RMS in arcminutes for independent 1″ centre scatter
-    // per tangent coordinate. Excludes systematic errors.
+    // per tangent coordinate. Excludes systematic errors. In the rough step
+    // for 1′ scatter of the image angles instead.
     double modelRms;
     double middleSensitivity; // arcminutes per arcminute across the arc
+    [[nodiscard]] bool rough() const { return total > 60*kPolarRoughDegrees; }
 };
+// The same in words and degrees, for the rough step: "turn the tripod 11.8° west and raise the axis 3.1°".
+[[nodiscard]] QString polarAdvice(const PolarCorrection& correction);
 
 // A failed check never returns a correction. With one or two accepted
-// views only the latest local centre is available.
+// views only the latest local centre is available, unless the second one
+// already shows an error for the rough step.
 struct PolarReport
 {
     QString problem;
@@ -65,6 +76,10 @@ struct PolarPath
 // First, middle and last define the axis. Optional intervening views
 // check that circle. One more solve refreshes relative to the final view.
 [[nodiscard]] PolarReport measurePolar(const PolarPlan& plan, std::span<const PolarSample> samples);
+// The rough step: the error now, from one solve after the views of the run. The
+// mount only tracks, so its axis is fixed as seen from the camera. The base may
+// turn and tilt in any way.
+[[nodiscard]] PolarReport followPolar(const PolarPlan& plan, std::span<const PolarSample> views, const PolarSample& latest);
 // Approximate amplification of a transverse offset in the middle view.
 [[nodiscard]] double polarSensitivity(const PolarPlan& plan);
 [[nodiscard]] QString checkPolarPlan(const PolarPlan& plan, std::chrono::system_clock::time_point start);
@@ -116,6 +131,7 @@ struct PolarChoices
     std::chrono::system_clock::time_point at);
 [[nodiscard]] StarPosition polarHint(const PolarPlan& plan, SkyDirection field,
     std::chrono::system_clock::time_point at);
-// Recheck the next move from the solved view, including tracking drift.
+// Recheck the next view from the solved ones, including tracking drift. After one
+// view this is only a guess: the error of the axis is not known yet.
 [[nodiscard]] QString checkPolarTarget(const PolarPlan& plan, std::span<const PolarSample> samples,
     std::chrono::system_clock::time_point at);

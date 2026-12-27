@@ -104,13 +104,23 @@ bool acrossMeridian(Vector a, Vector b)
     return a.x*b.x <= 0;
 }
 
+// A mount that turns only in RA carries the first camera pose into the second by
+// one rotation. Its axis is that of the mount, toward the north celestial pole.
+Vector axisBetween(const Pose& a, const Pose& b, Vector pole)
+{
+    // The antisymmetric part of B·Aᵀ is the sum of a × b over the three camera axes.
+    const Vector axis = cross(a.centre,b.centre) + cross(a.up,b.up)
+        + cross(cross(a.centre,a.up),cross(b.centre,b.up));
+    return axis*((dot(axis,pole) < 0 ? -1 : 1)/length(axis));
+}
+
 QString checkSpacing(const PolarPlan& plan, Vector a, Vector b, Vector axis, double tracking)
 {
-    if (acrossMeridian(a,b)) return "The views cross the meridian. Choose a different start or direction.";
     if (separation(a,b) < 5) return "The centres are too close. Use a larger turn or start farther from the pole.";
     const double actual = turn(a,b,axis) - tracking;
     if (actual*plan.step <= 0 || std::abs(actual-plan.step) > std::max(3., std::abs(plan.step)*0.25))
-        return "The measured turn does not match the plan. Check the RA direction and step.";
+        return QString("The mount turned by %1° %2 and not by %3° %4 as planned. Check the RA direction and that only RA moved.")
+            .arg(std::abs(actual),0,'f',1).arg(actual > 0 ? "west" : "east").arg(std::abs(plan.step),0,'f',1).arg(plan.step > 0 ? "west" : "east");
     return {};
 }
 
@@ -128,7 +138,55 @@ Vector adjust(Vector v, Vector before, Vector after)
     v = rotate(v, {1,0,0}, newAxis.altitude - oldAxis.altitude);
     return rotate(v, {0,0,1}, -newAxis.azimuth);
 }
+
+// The knobs to turn for an axis given by its north end.
+PolarCorrection correctionFor(const PolarPlan& plan, Vector axis, double rms, double middle)
+{
+    const double hemisphere = plan.latitude > 0 ? 1 : -1;
+    const auto visible = direction(axis*hemisphere);
+    const double eastOffset = hemisphere * std::remainder(visible.azimuth - (hemisphere > 0 ? 0 : 180),360);
+    return {60*separation(axis,local({0,plan.latitude})), 60*(std::abs(plan.latitude)-visible.altitude),
+        -60*eastOffset,rms,middle};
+}
+
+// RMS in arcminutes of an axis from two camera poses, for 1′ scatter of each image angle.
+double roughRms(double turnDegrees)
+{
+    return std::numbers::sqrt2/(2*std::sin(std::abs(turnDegrees)*rad/2));
+}
+
+QString sampleProblem(const PolarSample& shot, const PolarSample& first)
+{
+    const auto& s = shot.solution;
+    if (!(s.raDeg >= 0 && s.raDeg < 360 && std::abs(s.decDeg) <= 90 && std::isfinite(s.upAngleDeg)
+        && std::isfinite(s.arcsecPerPixel) && s.arcsecPerPixel > 0
+        && shot.exposureSeconds > 0 && shot.exposureSeconds <= 30))
+        return "Invalid field, scale or exposure.";
+    if (s.mirrored != first.solution.mirrored || std::abs(s.arcsecPerPixel/first.solution.arcsecPerPixel - 1) > 0.02)
+        return "Camera parity or scale changed. Check the optics and restart.";
+    return {};
+}
+
+QString orderProblem(const PolarSample& shot, const PolarSample& before, const PolarSample& first)
+{
+    const auto dt = shot.utc - before.utc;
+    const auto elapsed = shot.steady - before.steady;
+    if (dt <= 0s || elapsed <= 0s || shot.utc-first.utc > 30min || abs(dt-elapsed) > 500ms || midpoint(shot) <= midpoint(before))
+        return "Exposure times are inconsistent or too far apart. Check the PC clock and start again.";
+    return {};
+}
 } // namespace
+
+QString polarAdvice(const PolarCorrection& correction)
+{
+    QStringList parts;
+    const auto part = [&](double arcmin, const char* positive, const char* negative) {
+        if (std::abs(arcmin) >= 30) parts << QString(arcmin > 0 ? positive : negative).arg(std::abs(arcmin)/60,0,'f',1);
+    };
+    part(correction.east,"turn the tripod %1° east","turn the tripod %1° west");
+    part(correction.raise,"raise the axis %1°","lower the axis %1°");
+    return parts.join(" and ");
+}
 
 std::optional<PolarPath> polarPath(const PolarPlan& plan, const PolarSample& shot,
     const PolarCorrection& correction, QPointF star)
@@ -173,13 +231,31 @@ SkyDirection nextPolarField(const PolarPlan& plan, std::span<const PolarSample> 
 {
     if (samples.empty()) return plan.first;
     const auto& shot = samples.back();
-    const auto elapsed = duration_cast<seconds>(at - midpoint(shot));
-    return trialField(direction(pose(plan,shot).centre), plan.latitude, samples.size() < plan.views() ? plan.step : 0, elapsed);
+    const auto latest = pose(plan,shot);
+    const bool turning = samples.size() < plan.views();
+    // Two views show the mount's own axis. Before that only the pole can be assumed.
+    const Vector pole = local({0,plan.latitude});
+    const Vector axis = turning && samples.size() > 1 ? axisBetween(pose(plan,samples.front()),latest,pole) : pole;
+    return direction(rotate(latest.centre,axis,-(turning ? plan.step : 0)-drift(at,midpoint(shot))));
+}
+
+static QString sunProblem(const PolarPlan& plan, Time at)
+{
+    if (!plan.simulated && sunAltitudeDegrees(plan.latitude,plan.longitude,at) >= 0) return "The Sun is above the horizon. Wait for night.";
+    return {};
+}
+
+// A field that was solved was visible, whatever the map says. Only the refraction
+// close to the horizon is not known well enough.
+static QString solvedFieldProblem(const PolarPlan& plan, SkyDirection field, Time at)
+{
+    if (field.altitude < 5) return "The camera looks less than 5° above the horizon. Choose views higher in the sky.";
+    return sunProblem(plan,at);
 }
 
 static QString polarFieldProblem(const PolarPlan& plan, SkyDirection field, Time at)
 {
-    if (!plan.simulated && sunAltitudeDegrees(plan.latitude,plan.longitude,at) >= 0) return "The Sun is above the horizon. Wait for night.";
+    if (auto issue = sunProblem(plan,at); !issue.isEmpty()) return issue;
     if (field.altitude < 15) return "Choose a view at least 15° above the horizon.";
     return plan.horizon.opening(field.azimuth, plan.horizon.margin).obstruction(field.altitude);
 }
@@ -189,7 +265,8 @@ QString checkPolarTarget(const PolarPlan& plan, std::span<const PolarSample> sam
     if (samples.empty()) return checkPolarPlan(plan,at);
     const auto target = nextPolarField(plan,samples,at);
     if (auto issue = polarFieldProblem(plan,target,at); !issue.isEmpty()) return issue;
-    if (acrossMeridian(pose(plan,samples.back()).centre,local(target)))
+    // Before a slew the run checks the meridian with the position of the mount itself.
+    if (samples.size() >= plan.views() && acrossMeridian(pose(plan,samples.back()).centre,local(target)))
         return "The predicted view crosses the meridian. Return to the plan.";
     if (samples.size()+1 >= plan.views() && poorFinalView(local(target)))
         return "The final view is now too close to due east, due west or overhead. Replan.";
@@ -467,6 +544,14 @@ std::optional<double> suggestedPolarStep(PolarPlan plan, Time start)
     return {};
 }
 
+// A degree of allowance, so that 15° as set or read from a compass is not refused.
+static QString tooFar(const PolarCorrection& error)
+{
+    if (error.total <= 60*(kPolarLargestDegrees+1)) return {};
+    return QString("The mount's axis is about %1° from the pole. The assistant helps up to %2°. First %3. Then start again at pole home.")
+        .arg(error.total/60,0,'f',0).arg(kPolarLargestDegrees).arg(polarAdvice(error));
+}
+
 PolarReport measurePolar(const PolarPlan& plan, std::span<const PolarSample> samples)
 {
     auto fail = [](QString issue) { return PolarReport{issue, {}, {}}; };
@@ -479,30 +564,28 @@ PolarReport measurePolar(const PolarPlan& plan, std::span<const PolarSample> sam
     for (size_t i = 0; i < samples.size(); ++i)
     {
         const auto& shot = samples[i];
-        const auto& s = shot.solution;
-        if (!(s.raDeg >= 0 && s.raDeg < 360 && std::abs(s.decDeg) <= 90 && std::isfinite(s.upAngleDeg)
-            && std::isfinite(s.arcsecPerPixel) && s.arcsecPerPixel > 0
-            && shot.exposureSeconds > 0 && shot.exposureSeconds <= 30))
-            return fail("Invalid field, scale or exposure.");
-        if (i)
-        {
-            const auto dt = shot.utc - samples[i-1].utc;
-            const auto elapsed = shot.steady - samples[i-1].steady;
-            if (dt <= 0s || elapsed <= 0s || shot.utc-samples.front().utc > 30min || abs(dt-elapsed) > 500ms
-                || midpoint(shot) <= midpoint(samples[i-1]))
-                return fail("Exposure times are inconsistent or too far apart. Check the PC clock and start again.");
-            const auto& first = samples[0].solution;
-            if (s.mirrored != first.mirrored || std::abs(s.arcsecPerPixel/first.arcsecPerPixel - 1) > 0.02)
-                return fail("Camera parity or scale changed. Check the optics and restart.");
-        }
+        if (const auto issue = sampleProblem(shot,samples[0]); !issue.isEmpty()) return fail(issue);
+        if (const auto issue = i ? orderProblem(shot,samples[i-1],samples[0]) : QString{}; !issue.isEmpty()) return fail(issue);
         views[i] = pose(plan,shot);
         const auto v = views[i].centre;
-        if (auto issue = polarFieldProblem(plan,direction(v),midpoint(shot)); !issue.isEmpty()) return fail(issue);
-        if (!i && separation(v,local(plan.first)) > 8) return fail("First view is over 8° from the plan. Check site, time and pointing.");
+        if (auto issue = solvedFieldProblem(plan,direction(v),midpoint(shot)); !issue.isEmpty()) return fail(issue);
+        if (!i && separation(v,local(plan.first)) > 45)
+            return fail(QString("The first view is %1° from the plan. Check site, time, pole home and where the tripod points.")
+                .arg(separation(v,local(plan.first)),0,'f',0));
         if (i && i < count)
         {
-            const auto problem = checkSpacing(plan,views[i-1].centre,v,pole,drift(midpoint(shot),midpoint(samples[i-1])));
-            if (!problem.isEmpty()) return fail(problem);
+            const Vector own = axisBetween(views[i-1],views[i],pole);
+            const double tracking = drift(midpoint(shot),midpoint(samples[i-1]));
+            if (const auto problem = checkSpacing(plan,views[i-1].centre,v,own,tracking); !problem.isEmpty()) return fail(problem);
+            if (i == 1)
+            {
+                const auto estimate = correctionFor(plan,own,roughRms(plan.step+tracking),0);
+                if (const auto problem = tooFar(estimate); !problem.isEmpty()) return fail(problem);
+                // The base stands crooked by that much. What is left is the start position or the clock.
+                const double off = separation(adjust(local(plan.first),pole*hemisphere,own*hemisphere),views[0].centre);
+                if (off > 8) return fail(QString("The first view is %1° from where this mount should look. Check site, time and pole home.").arg(off,0,'f',0));
+                if (estimate.rough()) return {{},direction(v),estimate};
+            }
         }
         if (i+1 >= count && poorFinalView(v)) return fail("Choose a final view farther from due east, due west or overhead.");
     }
@@ -516,7 +599,7 @@ PolarReport measurePolar(const PolarPlan& plan, std::span<const PolarSample> sam
     const double area = length(axis);
     if (area < 0.001) return fail("The measured arc is too short or flat. Increase the RA step.");
     axis = axis*((dot(axis,pole) < 0 ? -1 : 1)/area);
-    if (separation(axis,pole) > 5) return fail("Check rough polar alignment and fixed declination. Axis is over 5° from the pole.");
+    if (const auto problem = tooFar(correctionFor(plan,axis,0,0)); !problem.isEmpty()) return fail(problem);
     // Held-out measurements must trace the same small circle. Do not
     // tighten the model RMS just because two additional centres agree.
     for (size_t i = 1; plan.extraChecks && i < count; i += 2)
@@ -563,14 +646,26 @@ PolarReport measurePolar(const PolarPlan& plan, std::span<const PolarSample> sam
         const auto expected = [&](Vector v) {
             return adjust(rotate(v,axis,spin),axis*hemisphere,updated*hemisphere);
         };
-        if (acrossMeridian(c,after.centre) || separation(updated,pole) > 5
-            || separation(expected(c),after.centre) > 0.15 || separation(expected(before.up),after.up) > 0.15)
+        if (separation(updated,pole) > kPolarLargestDegrees || separation(expected(c),after.centre) > 0.15 || separation(expected(before.up),after.up) > 0.15)
             return fail("Motion is inconsistent with tracking and base adjustment. Repeat all measurements.");
         axis = updated;
     }
-    const auto visible = direction(axis*hemisphere);
-    const double eastOffset = hemisphere * std::remainder(visible.azimuth - (hemisphere > 0 ? 0 : 180),360);
-    report.correction = PolarCorrection{60*separation(axis,pole), 60*(std::abs(plan.latitude)-visible.altitude),
-        -60*eastOffset,rms,middle};
+    report.correction = correctionFor(plan,axis,rms,middle);
     return report;
+}
+
+PolarReport followPolar(const PolarPlan& plan, std::span<const PolarSample> views, const PolarSample& latest)
+{
+    if (views.size() < 2) return {"Two solved views are needed first.",{},{}};
+    if (const auto issue = sampleProblem(latest,views.front()); !issue.isEmpty()) return {issue,{},{}};
+    if (const auto issue = orderProblem(latest,views.back(),views.front()); !issue.isEmpty()) return {issue,{},{}};
+    const Vector pole = local({0,plan.latitude});
+    const Pose before = pose(plan,views.back()), now = pose(plan,latest);
+    if (const auto issue = solvedFieldProblem(plan,direction(now.centre),midpoint(latest)); !issue.isEmpty()) return {issue,{},{}};
+    const Vector then = axisBetween(pose(plan,views.front()),before,pole);
+    // The same place in the camera's own axes, before and now.
+    const Vector axis = now.centre*dot(then,before.centre) + now.up*dot(then,before.up)
+        + cross(now.centre,now.up)*dot(then,cross(before.centre,before.up));
+    const double turned = double(views.size()-1)*plan.step + drift(midpoint(views.back()),midpoint(views.front()));
+    return {{},direction(now.centre),correctionFor(plan,axis,roughRms(turned),0)};
 }

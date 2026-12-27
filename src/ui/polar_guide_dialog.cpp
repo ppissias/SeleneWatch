@@ -26,7 +26,7 @@ struct GuideStep
 constexpr std::array<GuideStep,PolarGuideDialog::kSteps> kGuide{{
     {"1 · Start at home",
      "Set the counterweight bar hanging straight down with the telescope pointing at the %1 celestial pole. "
-     "Rough alignment by eye is enough. SeleneWatch checks this position before the first move, and you approve it."},
+     "Rough alignment by eye is enough: up to 15° off. SeleneWatch checks this position before the first move, and you approve it."},
     {"2 · Turn in RA only, to views 1, 2 and 3",
      "The mount moves from home to view 1. It then turns only the right ascension (RA) axis, by the same angle each "
      "time, to views 2 and 3. Declination stays fixed, so the three views lie on a circle around the mount's axis. "
@@ -40,7 +40,9 @@ constexpr std::array<GuideStep,PolarGuideDialog::kSteps> kGuide{{
      "(left or right)."},
     {"5 · Turn the knobs until it says Within goal",
      "No more slews. Turn the altitude and azimuth knobs on the mount base, one at a time. SeleneWatch keeps taking "
-     "and solving images, so the gap and the numbers shrink as you turn. Stop when the window shows Within goal in green."},
+     "and solving images, so the gap and the numbers shrink as you turn. Stop when the window shows Within goal in green. "
+     "If the mount is more than 5° off, there is a step before this one: after view 2 the window tells you how to turn the "
+     "whole tripod. Then you measure again."},
 }};
 
 QPointF along(QPointF centre, double radius, double degrees)
