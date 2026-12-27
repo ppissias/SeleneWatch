@@ -78,6 +78,7 @@ private slots:
     void deliversFramesThroughTheRealSource();
     void onlyALateProgramLosesFrames();
     void sensorsFollowTheirData();
+    void automaticBoxIsRightWhileTheMoonMoves_data();
     void automaticBoxIsRightWhileTheMoonMoves();
     void refusesRealMounts();
     void guidingFindsTheCameraAndHoldsTheMoon_data();
@@ -95,6 +96,14 @@ private:
     const SimulatedSky::Exposure exposure_{0.033, 82, 8, 1, PixelFormat::Mono16};
 };
 
+namespace {
+
+// The Moon turns to us by up to 8 degrees and changes its size, so each day another ground
+// lies in a small picture. With a fixed day the tests see the same one every time.
+std::chrono::system_clock::time_point evening(std::chrono::year_month_day day) { return std::chrono::sys_days{day} + std::chrono::hours(21); }
+
+} // namespace
+
 void SimulatedCameraTest::initTestCase()
 {
     maps_ = std::make_shared<LocalLunarSolver>();
@@ -102,7 +111,8 @@ void SimulatedCameraTest::initTestCase()
     evening_.apertureMm = 80;
     evening_.focalLengthMm = 580;
     // The Moon's axis then lay at -128 degrees in the picture; its angle to north changes.
-    evening_.cameraAngleDeg = -128.3 - topocentricMoon(geocentricMoon(std::chrono::system_clock::now()), 0, 0).northAngleDeg;
+    evening_.moonMoment = evening(std::chrono::year{2026} / 12 / 13);
+    evening_.cameraAngleDeg = -128.3 - topocentricMoon(geocentricMoon(*evening_.moonMoment), 0, 0).northAngleDeg;
     evening_.moonAgeDays = 4.24;
 }
 
@@ -379,8 +389,18 @@ void SimulatedCameraTest::sensorsFollowTheirData()
 // The automatic box works with coarse pixels. What it loses between them must not add up
 // when the picture moves fast and the box is taken anew on the way. Still air, so that
 // only the box itself can be wrong.
+void SimulatedCameraTest::automaticBoxIsRightWhileTheMoonMoves_data()
+{
+    // The best and the worst of 28 days in a row, and one between them.
+    QTest::addColumn<int>("day");
+    QTest::newRow("much detail") << 4;
+    QTest::newRow("in between") << 15;
+    QTest::newRow("little detail") << 20;
+}
+
 void SimulatedCameraTest::automaticBoxIsRightWhileTheMoonMoves()
 {
+    QFETCH(int, day);
     const SimulatedSensor sensor = simulatedAsi120();
     SimulatedSkySettings settings = evening_;
     settings.apertureMm = 200;
@@ -388,6 +408,7 @@ void SimulatedCameraTest::automaticBoxIsRightWhileTheMoonMoves()
     settings.cameraAngleDeg = 25;
     settings.seeingArcsec = 0;
     settings.moonAgeDays = 8;
+    *settings.moonMoment += std::chrono::days(day);
     const double scale = SimulatedSky::arcsecPerPixel(settings, sensor), angle = settings.cameraAngleDeg * std::numbers::pi / 180;
     SimulatedSky made(maps_);
     made.setSettings(settings);
@@ -427,7 +448,7 @@ void SimulatedCameraTest::automaticBoxIsRightWhileTheMoonMoves()
     }
     qInfo("%d new templates; at most %.2f px wrong, and %.2f px after the last movement", tracker.status().templateRefreshes, moving, resting);
     QVERIFY(tracker.status().templateRefreshes >= 1);
-    QVERIFY(moving < 2.5 && resting < 1);
+    QVERIFY(moving < 2.5 && resting < 1.5);
 }
 
 void SimulatedCameraTest::refusesRealMounts()
@@ -527,7 +548,8 @@ void SimulatedCameraTest::guidingFindsTheCameraAndHoldsTheMoon()
     source.start(feed);
     QTRY_VERIFY_WITH_TIMEOUT(feed.newest(), 10000);
 
-    // The box with the most structure that is not burnt out.
+    // The box with the most structure that is not burnt out. The lock refuses one with half
+    // of it burnt out, and near that the noise of a single frame would decide.
     std::optional<LockRegion> best;
     double contrast = 0;
     for (int y = 64; y + 128 < 420; y += 32)
@@ -535,14 +557,14 @@ void SimulatedCameraTest::guidingFindsTheCameraAndHoldsTheMoon()
         {
             std::string refusal;
             const auto lock = FeatureLock::take(*feed.newest(), {x, y, 128, 128}, refusal);
-            if (!lock || lock->quality().contrast * lock->quality().structureRatio <= contrast) continue;
+            if (!lock || lock->quality().saturatedFraction > 0.2 || lock->quality().contrast * lock->quality().structureRatio <= contrast) continue;
             contrast = lock->quality().contrast * lock->quality().structureRatio;
             best = LockRegion{x, y, 128, 128};
         }
     QVERIFY(best);
     if (automatic) guider.requestAutomaticLock();
     else guider.requestLock(*best);
-    QTRY_VERIFY_WITH_TIMEOUT(guider.status().lock.state == LockState::Locked, 10000);
+    QTRY_VERIFY2_WITH_TIMEOUT(guider.status().lock.state == LockState::Locked, guider.status().lock.message.c_str(), 10000);
     guider.requestCalibration();
     QTRY_VERIFY2_WITH_TIMEOUT(guider.status().guide.mode == GuideMode::Calibrating, guider.status().guide.message.c_str(), 5000);
     QElapsedTimer took;
@@ -587,10 +609,10 @@ void SimulatedCameraTest::guidingFindsTheCameraAndHoldsTheMoon()
         const auto status = guider.status();
         QVERIFY2(status.guide.mode == GuideMode::Guiding, status.guide.message.c_str());
         // The Moon drifted away during the calibration, by 60 pixels and more. First it is
-        // brought back, which takes a few pulses; from then on it is held.
+        // brought back clearly inside the limits, which takes a few pulses; from then on it is held.
         if (back == 0)
         {
-            if (i >= 20 && std::abs(status.guide.raErrorPixels) < raLimit && std::abs(status.guide.decErrorPixels) < decLimit) back = i / 10.0;
+            if (i >= 20 && std::abs(status.guide.raErrorPixels) < 0.9 * raLimit && std::abs(status.guide.decErrorPixels) < 0.9 * decLimit) back = i / 10.0;
             QVERIFY2(back > 0 || i < 180, "The Moon was not brought back within 18 seconds");
             continue;
         }

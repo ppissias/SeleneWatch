@@ -38,6 +38,9 @@ struct SimulatedSkySettings
     // Days since new Moon. Empty: the real phase of now. The face that the Moon
     // turns to us is always the one of now, so coordinates stay right.
     std::optional<double> moonAgeDays;
+    // For tests: the Moon's face, size and axis of this moment and not of now, so that
+    // a test sees the same ground every day. The stars do not follow it.
+    std::optional<std::chrono::system_clock::time_point> moonMoment;
     // The width of a point of light (FWHM), and how fast the air moves.
     double seeingArcsec{3};
     double airSpeed{1};

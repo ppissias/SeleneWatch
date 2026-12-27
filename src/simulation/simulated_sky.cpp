@@ -64,10 +64,15 @@ double earthPhase(double moonPhaseAngleDeg)
     return (std::sin(angle) + (std::numbers::pi - angle) * std::cos(angle)) / std::numbers::pi;
 }
 
+std::chrono::system_clock::time_point momentOf(const SimulatedSkySettings& settings)
+{
+    return settings.moonMoment.value_or(std::chrono::system_clock::now());
+}
+
 // The Moon of now, lit from where the Sun stands at the chosen age.
 LunarEphemeris moonOf(const SimulatedSkySettings& settings, std::optional<double> latitude, std::optional<double> longitude)
 {
-    LunarEphemeris moon = computeLunarEphemeris(std::chrono::system_clock::now(), latitude, longitude);
+    LunarEphemeris moon = computeLunarEphemeris(momentOf(settings), latitude, longitude);
     if (!settings.moonAgeDays) return moon;
     const double age = std::fmod(*settings.moonAgeDays, SimulatedSkySettings::kSynodicDays) / SimulatedSkySettings::kSynodicDays;
     moon.sunLonDeg = std::remainder(180.0 - 360.0 * age, 360.0);
@@ -289,7 +294,7 @@ bool SimulatedSky::drawMoon(const Order& order, const Light& light, std::vector<
     const double scale = light.arcsecPerPixel;
     const LunarEphemeris moon = moonOf(s, order.latitudeDeg, order.longitudeDeg);
     // The Moon's own north against celestial north.
-    const double axis = topocentricMoon(geocentricMoon(std::chrono::system_clock::now()),
+    const double axis = topocentricMoon(geocentricMoon(momentOf(s)),
         order.latitudeDeg.value_or(0), order.longitudeDeg.value_or(0)).northAngleDeg;
 
     MoonPlacement place;

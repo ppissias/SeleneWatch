@@ -8174,6 +8174,8 @@ Measured on 27 December 2026 with the simulated ASI120MM at 1280 mm, 640 × 480 
 | 0.7″ | mean 0.85, at most 3.4 px | mean 0.72, at most 2.9 px | mean 0.36, at most 0.9 px |
 | 3″ | mean 2.11, at most 5.8 px | mean 1.88, at most 5.3 px | mean 2.06, at most 4.7 px |
 
+**Addition of 28 December 2026.** These numbers are for the ground that lay in the picture on 27 December. The Moon turns to us by up to 8° in a month, so the simulated camera shows another ground each day, and the box is not equally exact on all of it. Measured without air on 28 days in a row, the largest error of a day was 1.8 px on average and 3.4 px at most while the picture moved, and 1.0 and 2.2 px at rest. `LockTracker` now ends its looks only when the last one moved the result by less than 0.1 px, before 0.5 px. There are still three at most. The same 28 days then gave 1.5 and 2.2 px while the picture moved, and 0.8 and 1.3 px at rest. More than three looks add nothing. The tests of the simulated camera now use fixed days.
+
 In air of 0.7″, seven calibrations with the automatic box were 0.967 to 1.061 of the true speed and up to 2.7° off; two with a small box 0.995 to 1.004 and up to 0.5°. Guiding held the Moon in the same way with both. One measurement of a whole frame of 26 megapixels takes about 0.1 s while the picture moves, on the guide thread.
 
 ### The text for an agent

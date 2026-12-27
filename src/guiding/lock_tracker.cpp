@@ -124,9 +124,11 @@ LockMatch LockTracker::measure(const Frame& frame, int radius) const
     double fromX = status_.foundDx - anchorDx_, fromY = status_.foundDy - anchorDy_;
     LockMatch match = lock_->find(frame, fromX, fromY, radius);
     // Between the template's coarse pixels a match is up to a few pixels wrong. Another
-    // look with the coarse pixels laid where the last one ended has them in place.
+    // look with the coarse pixels laid where the last one ended has them in place. How far
+    // the first look is wrong depends on the ground, so it ends only when nothing moves.
     constexpr int looks = 3;
-    for (int i = 0; i < looks && match.valid && lock_->binning() > 1 && std::max(std::abs(match.dx - fromX), std::abs(match.dy - fromY)) > 0.5; ++i)
+    constexpr double still = 0.1;
+    for (int i = 0; i < looks && match.valid && lock_->binning() > 1 && std::max(std::abs(match.dx - fromX), std::abs(match.dy - fromY)) > still; ++i)
     {
         fromX = match.dx;
         fromY = match.dy;
