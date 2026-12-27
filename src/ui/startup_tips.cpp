@@ -13,16 +13,24 @@ constexpr auto kSectionPhone = "19-checking-on-selenewatch-from-your-phone";
 constexpr auto kSectionGuides = "6-feature-lock-and-guiding";
 constexpr auto kSectionRecording = "7-recording-every-frame";
 constexpr auto kSectionLunar = "5-impact-flashes-on-the-moons-dark-side";
+constexpr auto kSectionFollowMoon = "following-the-moon";
+constexpr auto kSectionNoiseLevel = "setting-k-close-to-the-noise";
+constexpr auto kSectionFaintSearch = "possible-faint-flashes-experimental";
+constexpr auto kSectionCoordinates = "lunar-coordinates";
+constexpr auto kSectionTogether = "watch-lunar-flashes-together-experimental";
 constexpr auto kSectionLunarAtlas = "lunar-atlas";
 constexpr auto kSectionTransits = "4-shadows-crossing-the-moon";
+constexpr auto kSectionShadowControls = "shadows-controls";
 constexpr auto kSectionTimelapse = "3-time-lapses-of-the-moon-and-the-planets";
 constexpr auto kSectionTimelapseImprove = "improving-it-afterwards";
 constexpr auto kSectionTimelapseTransits = "watching-for-transits-during-a-moon-time-lapse";
 constexpr auto kSectionSky = "2-watching-the-sky";
 constexpr auto kSectionReport = "the-nightly-report";
 constexpr auto kSectionOutputs = "8-the-report-and-the-saved-files";
+constexpr auto kSectionViewer = "the-recording-viewer";
 constexpr auto kSectionTestSignals = "9-test-signals";
 constexpr auto kSectionBatchScan = "batch-scanning-in-the-desktop-app";
+constexpr auto kSectionNoVideos = "evidence-without-videos";
 constexpr auto kSectionCli = "annex-b-command-line-scanner-selenewatchcli";
 }
 
@@ -131,6 +139,60 @@ const std::vector<StartupTip>& allStartupTips()
             "own mask, and <code>event.ser</code> stays whole.",
             "masking-sensor-defects"
         },
+        {
+            "Flashes too faint for the standard detection",
+            "<b>Faint search (experimental)</b> adds up the light of a whole spot, so it finds flashes in which no "
+            "single pixel stands out. It is on from the start in <b>Flashes</b> and needs a mono camera. It saves a "
+            "clip of each find at a new place, and the nightly report lists them under <b>Possible faint flashes</b>. "
+            "Expect false finds: only a second telescope can confirm a flash.",
+            kSectionFaintSearch
+        },
+        {
+            "Set K just above tonight's noise",
+            "In <b>Preview</b>, click <b>Measure noise level</b> and wait about 20 seconds. The shaded part of the K "
+            "bars then shows how high the noise reaches, and the <b>Use K&hellip;</b> button takes the K and the "
+            "<b>Minimum patch</b> that SeleneWatch offers. A lower K finds fainter flashes, but it also saves more "
+            "birds and satellites. Measure again when you change the exposure or the gain.",
+            kSectionNoiseLevel
+        },
+        {
+            "Let the detection follow the Moon",
+            "<b>Stabilize detection against drift/shake</b> compares each place on the Moon with itself while the "
+            "Moon drifts through the picture. It is on from the start in <b>Flashes</b>. Settings and profiles from an "
+            "earlier version stay as they were: if the box is empty, tick it once. The saved frames are never shifted.",
+            kSectionFollowMoon
+        },
+        {
+            "Where on the Moon was the flash?",
+            "With the stabilization locked on the Moon, click <b>Determine Lunar Coordinates</b> in <b>Flashes</b>. "
+            "Each flash then gets its latitude and longitude. Tick <b>Overlay</b> and check that the names and the "
+            "crater rings lie on what you see. The maps come with the program, and nothing is sent unless you choose "
+            "SkySolver under <b>Solver</b>.",
+            kSectionCoordinates
+        },
+        {
+            "How wide is a point of light tonight?",
+            "Open <b>Measure &rarr; Seeing</b> and press <b>Measure on the limb</b>. The faint search then knows how "
+            "sharp a real flash can be, and the report uses the width when it looks for hits on the sensor. If the "
+            "bright edge is overexposed or outside the picture, SeleneWatch measures the dim, earthlit edge. The mount "
+            "must track for that.",
+            kSectionMeasure
+        },
+        {
+            "Watch flashes together with others (experimental)",
+            "<b>Watch together (experimental)&hellip;</b> in <b>Flashes</b> connects a small private group during the "
+            "night. When one station sees a flash, the others can search their own frames at that place and time, so a "
+            "small telescope helps too. Your video and your exact position stay with you. So far this has only been "
+            "validated in simulations, not in a real field test with many observers.",
+            kSectionTogether
+        },
+        {
+            "Try a group watch on your own",
+            "In the <b>Watch together</b> window, open the <b>Test Lab</b> tab and click <b>Launch 6-Node Demo "
+            "Fleet</b>. Six simulated stations start on your computer. Send them a bright or a faint flash and watch "
+            "in <b>Live Events</b> how the group answers. You need no telescope and no other observer.",
+            kSectionTogether
+        },
 
         // ── Phase 2: Camera depth, ROI, timing, review & rehearsal ───────────
         {
@@ -171,6 +233,14 @@ const std::vector<StartupTip>& allStartupTips()
             kSectionReport
         },
         {
+            "Cut a part out of a recording",
+            "Click <b>Open in SeleneWatch</b> in a report to see the clip in the recording viewer. Choose the frames "
+            "with <b>Set start</b> and <b>Set end</b>, tick <b>Draw crop</b> for a part of the picture, and click "
+            "<b>Export SER&hellip;</b>: pixel values and frame times stay unchanged. <b>Export AVI&hellip;</b> writes "
+            "the whole picture for programs that do not read SER, with a table of the frame times beside it.",
+            kSectionViewer
+        },
+        {
             "Check on SeleneWatch from your phone",
             "Open <b>Session &rarr; Status on your phone&hellip;</b> to start a read-only status page on your local "
             "network and scan the QR code from your phone. Check mode, lock health, recent events, and a live "
@@ -202,6 +272,14 @@ const std::vector<StartupTip>& allStartupTips()
             "seeing (<code>K 12</code>, 20-pixel shadows, one frame enough for the fast ISS), so silhouettes trigger "
             "clips while bright terrain stays quiet.",
             kSectionTransits
+        },
+        {
+            "Fewer false shadow alarms",
+            "Moving air shifts the edges of crater shadows, and that can look like something crossing the Moon. "
+            "<b>Filter out lunar edge artifacts</b> in <b>Shadows / crossings</b> leaves such patches out, and the "
+            "Moon's own edge too. It is on for new settings. It can also drop a very faint crossing. To keep "
+            "everything, untick it: the report then labels these patches.",
+            kSectionShadowControls
         },
         {
             "Continuous lossless SER recording",
@@ -291,13 +369,14 @@ const std::vector<StartupTip>& allStartupTips()
             "A lunar anchor for every Moon time-lapse",
             "Always select one for a Moon time-lapse. Without it, each stack's shift and rotation are fitted over the "
             "whole frame, where moving crater shadows or a passing cloud can pull the alignment off course and rotate a "
-            "stack wrongly. Use <b>Select lunar anchor</b> in <b>Time-lapse</b> to box a steady sunlit region; "
+            "stack wrongly. In <b>Time-lapse</b>, click <b>Select&hellip;</b> beside <b>Lunar anchor</b> and box a steady "
+            "sunlit region; "
             "<b>Crop around locked feature</b> can be added, but does not replace it.",
             kSectionTimelapse
         },
         {
             "Watch for transits between time-lapse bursts",
-            "During a Moon time-lapse, tick <b>Watch for transits between bursts</b> in <b>Time-lapse</b> so "
+            "During a Moon time-lapse, tick <b>Also watch for transits</b> in <b>Time-lapse</b> so "
             "SeleneWatch keeps scanning for aircraft, satellites, or the ISS during the idle gaps between bursts, "
             "briefly delaying the next burst if a transit clip is still writing.",
             kSectionTimelapseTransits
@@ -306,7 +385,7 @@ const std::vector<StartupTip>& allStartupTips()
             "Process saved stacks and level brightness",
             "After capture, open <b>Results &rarr; Process time-lapse&hellip;</b> to compare synchronized "
             "<b>Before</b> and <b>After</b> views while adjusting sharpening, tone mapping, and <b>Brightness "
-            "levelling</b> (including <b>Global + patchy</b> for thin passing clouds) without altering your raw "
+            "levelling</b> (including <b>Match brightness + patchy clouds (Moon)</b>) without altering your raw "
             "<code>stacks/</code> FITS files.",
             kSectionTimelapseImprove
         },
@@ -315,6 +394,29 @@ const std::vector<StartupTip>& allStartupTips()
             "In <b>Process time-lapse&hellip;</b>, use the quality filter (<b>Local rolling median</b> drops "
             "sudden cloudy dips without penalizing slow altitude drift) and step through rejected frames with "
             "<b>Dropped</b>&mdash;or open the stack quality list to override individual stacks before rebuilding.",
+            kSectionTimelapseImprove
+        },
+        {
+            "A steadier Moon with Tile alignment",
+            "The air moves each part of the Moon differently, so one shift for the whole picture leaves its parts "
+            "shaking. In <b>Process time-lapse</b>, set <b>Re-align</b> to <b>Tile alignment (Moon)</b>: it matches many small "
+            "squares of ground and puts each part in place by itself. <b>Edit points</b> adds or removes points, and "
+            "<b>Draw exclusion zone</b> leaves out moving shadows. Your saved stacks are not changed.",
+            kSectionTimelapseImprove
+        },
+        {
+            "Sharper stacks while you capture",
+            "For a Moon time-lapse, tick <b>Align tiles in each burst</b> before you start. Each part of a frame is "
+            "put in place before the frames are averaged, which keeps more fine detail. Stacking takes longer. If "
+            "there is not enough time before the next burst, that burst is stacked with one shift for the whole "
+            "frame, and no frame is lost.",
+            kSectionTimelapse
+        },
+        {
+            "Watch the Moon shrink and grow",
+            "After processing a Moon time-lapse, click <b>Open report</b>. It shows how high and how far away the "
+            "Moon was, and how its size changed during the session: calculated from your site and the time, and "
+            "measured in the pictures. <b>Blink</b> compares the first picture with the last.",
             kSectionTimelapseImprove
         },
         {
@@ -350,6 +452,14 @@ const std::vector<StartupTip>& allStartupTips()
             "<b>Auto-tune K for each recording</b>), and run a fast scan-only pass first before ticking "
             "<b>Save clips and evidence</b> on promising files.",
             kSectionBatchScan
+        },
+        {
+            "Scan without saving every video",
+            "A recording with many events can need more space for its clips than for itself. In <b>Batch scan "
+            "recordings&hellip;</b>, untick <b>Save the video of each clip (SER)</b> on the <b>Output</b> tab. Each "
+            "event keeps its report, pictures and measurements, and names its frames in the original recording. Keep "
+            "that recording: it is then the only place with the frames.",
+            kSectionNoVideos
         },
         {
             "Scan recordings unattended from the command line",

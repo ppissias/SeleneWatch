@@ -34,6 +34,7 @@ The **polar alignment assistant** is still under test and stays switched off.
 - **Tick Stabilize detection against drift/shake once** in **Flashes**. It is on for new settings, but your saved settings and profiles stay as they were. [Following the Moon](MANUAL.md#following-the-moon)
 - **The Auto-tune window is gone.** Two tools replace it: **Measure** above the preview for exposure and sharpness, and **Measure noise level** in the detection panel for K.
 - **Command line:** a scan for flashes is now stabilized unless you add `--no-stabilize`. `--auto-tune-max-k`, `--short-recording-fallback` and the exit code `3` no longer exist; remove them from your scripts. [How auto-tune chooses K](MANUAL.md#how-auto-tune-chooses-k)
+- **New tips** explain the new tools in a few sentences each, with a link to the manual: **Help → Tips**
 
 ### Lunar impact flashes
 
