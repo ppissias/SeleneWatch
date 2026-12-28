@@ -462,10 +462,11 @@ void FaintFlashSearch::updateHotPixels(const Frame& frame)
         if (it == hotHits_.end())
         {
             if (hotHits_.size() >= kMaxHotCandidates) continue;
-            hotHits_.emplace(key, uint8_t{1});
+            hotHits_.emplace(key, HotHits{});
             continue;
         }
-        if (++it->second >= kHotConfirmHits && hotCount_ < kMaxHotPixels)
+        it->second.thisRound = true;
+        if (++it->second.count >= kHotConfirmHits && hotCount_ < kMaxHotPixels)
         {
             hotCell_[cell] |= bit;
             ++hotCount_;
@@ -478,8 +479,10 @@ void FaintFlashSearch::updateHotPixels(const Frame& frame)
             }
         }
     }
+    // A round looks at each pixel once. A hot pixel that appears during the watch is
+    // seen again in every round, and one that a round did not see again is forgotten.
     if (wrapped)
-        std::erase_if(hotHits_, [](const auto& entry) { return entry.second <= 1; });
+        std::erase_if(hotHits_, [](auto& entry) { return !std::exchange(entry.second.thisRound, false); });
 }
 
 void FaintFlashSearch::halve(const Frame& frame)

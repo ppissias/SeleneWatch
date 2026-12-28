@@ -62,6 +62,7 @@ private slots:
     void sixteenBitSamplesGiveTheSame();
     void hotPixelsUnderDriftGiveNoFalseFinds();
     void hotPixelsWithShakeOnlyGiveNoFalseFinds();
+    void hotPixelsThatAppearLaterAreLeftOutToo();
     void hotPixelsAndBrightCratersAndIgnoreAbove();
     void restartClearsHotPixelList();
     void theWatchWritesWhatItFindsAndTheReportShowsIt();
@@ -871,6 +872,36 @@ void FaintFlashTests::hotPixelsWithShakeOnlyGiveNoFalseFinds()
     QCOMPARE(search.hotPixelCount(), size_t{3});
     QVERIFY2(possible(all).empty(), qPrintable(listed(all)));
     QCOMPARE(search.counts().sharp, uint64_t{0});
+}
+
+// The sensor warms up during a watch, or the Moon drifts off a hot pixel that its bright side
+// covered: the pixel stands out only from frame 60 on. Three rounds over the sensor recognize
+// it, and from then on it gives no false find, and a flash on it is found.
+void FaintFlashTests::hotPixelsThatAppearLaterAreLeftOutToo()
+{
+    FaintFlashSearch search;
+    const std::vector<std::pair<int, int>> late{{120, 100}, {250, 140}, {360, 220}};
+    const auto moonX = [](int i) { return 0.1 * i + 0.4 * std::sin(i * 1.3); };
+    const auto moonY = [](int i) { return 0.4 * std::cos(i * 1.9); };
+    const Light light = [&](int i, int x, int y) {
+        double v = craters(x - moonX(i), y - moonY(i));
+        if ((x == 180 && y == 260) || (i >= 60 && std::find(late.begin(), late.end(), std::pair{x, y}) != late.end())) v += 75;
+        if (i == 320) v += spot(x, y, 250, 140, 18, 4.5);
+        return v;
+    };
+    std::vector<FaintFlash> all;
+    for (int i = 0; i < 380; ++i)
+    {
+        for (FaintFlash& f : search.add(picture(i, light), moonX(i), moonY(i))) all.push_back(std::move(f));
+        if (i == 59) QCOMPARE(search.hotPixelCount(), size_t{1});
+        if (i == 260) QCOMPARE(search.hotPixelCount(), size_t{4});
+    }
+    for (FaintFlash& f : search.finish()) all.push_back(std::move(f));
+    QCOMPARE(search.hotPixelCount(), size_t{4});
+    auto found = possible(all);
+    std::erase_if(found, [](const FaintFlash& f) { return f.frameIndex < 1260; });
+    QVERIFY2(found.size() == 1 && found[0].frameIndex == 1320 && std::abs(found[0].x - 250) <= 4 && std::abs(found[0].y - 140) <= 4,
+        qPrintable(listed(all)));
 }
 
 void FaintFlashTests::hotPixelsAndBrightCratersAndIgnoreAbove()

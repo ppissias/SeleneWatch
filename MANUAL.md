@@ -1125,6 +1125,7 @@ Each entry has its time, its place in the picture and its score. The **score** s
 The search leaves out what cannot be a flash:
 
 - **Spots that are too sharp.** Air and telescope blur all light from the Moon. A cosmic ray hits only a few pixels.
+- **Hot pixels of the camera.** The search recognizes them by itself and uses the pixels beside them. It needs about 200 frames for one that appears during the watch.
 - **Spots that move in a line.** These are satellites.
 - **Light that stays** for most of a second or longer.
 - **Flicker at bright edges.** Moving air makes the Moon's edge and bright craters flicker. The search learns how much each place flickers, and a spot must stand out from that.
@@ -1603,7 +1604,7 @@ The report of a flash watch helps you go through the evening quickly: it measure
 
 ![The events of a flash watch: selection buttons, the findings index and event cards](docs/images/manual-flash-report.png)
 
-*Test data: a short watch of a real earthshine recording with one marked two-frame test flash. The buttons at the top choose what is shown. The table lists every event. The card shows the whole picture with the flash marked, the frames around it, the detector and neighbouring-light review, and the test-signal mark.*
+*Test data: a short watch of a real earthshine recording with three marked test flashes. Two are bright and on two frames. The faint one is on a single frame, and only the faint search found it. The buttons at the top choose what is shown. The table lists every event. The first card shows the whole picture with the flash marked, the frames around it, what the detector and the check of the neighbouring frames say, the test-signal mark and the place on the Moon.*
 
 **A quick way through a night:**
 
@@ -1640,7 +1641,7 @@ For each flash trigger, SeleneWatch measures the frames of the clip at that plac
 
 ![The page of one event, with its triggers, their labels and their measurements](docs/images/manual-flash-event.png)
 
-*Test data: the page behind **Event details ↗** for the same marked two-frame test flash. You see the overview, the frame before, the trigger frame, the frame after and the difference, then the trigger's label, measurements, neighbouring-light check and **Flash Analysis 1** panel with links to the full analysis page.*
+*Test data: the page behind **Event details ↗** for the first of these marked test flashes. You see the overview, the frame before, the trigger frame, the frame after and the difference. Below are the trigger's label and measurements, and **Flash Analysis 1** with the light curve, the check of the neighbouring frames, the place on the Moon and the links to the full analysis page.*
 
 **More about strong candidates.** A light that gets brighter over three or more frames is not one, because moving air can do this. The report then says *brightening over 3 frames before its peak*. The ends of a crescent also light up for a few frames, so flashes close to the glare are not strong candidates either. A slowly passing light can still get this label if there are too few positions to see its track.
 

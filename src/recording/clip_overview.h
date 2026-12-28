@@ -103,6 +103,10 @@ struct ClipOverview
     std::vector<uint64_t> stripFrames;
     std::vector<QPoint> stripCentres;
 
+    // What stands beside each mark on the picture, in the order of the triggers.
+    // Empty for a mark that needs no name.
+    QStringList markNames;
+
     // How far the activity around the main frame moved, from its first to
     // its last frame, in pixels and pixels per second. Zero for a flash.
     double movedX{0}, movedY{0}, speed{0};

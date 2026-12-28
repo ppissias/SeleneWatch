@@ -1430,7 +1430,7 @@ private slots:
         QVERIFY(page.contains("mount correction: yes"));
         // Recording and file sizes; the SER opens through SeleneWatch, not the browser.
         QVERIFY(page.contains("Recording · 3 frames (0.1 s) · complete"));
-        QVERIFY(page.contains("Clip <code>" + clip + "</code> · 3 frames (0.1 s (1 before, 1 after)) · complete · SER 1 KB"));
+        QVERIFY(page.contains("Clip <code>" + clip + "</code> · 3 frames (0.1 s; 1 before, 1 after) · complete · SER 1 KB"));
         QVERIFY(page.contains("All files ("));
         QVERIFY(page.contains("data-open='view'") && page.contains("href=\"../clips/" + clip + "/event.ser\">Open in SeleneWatch</a>"));
         QVERIFY(page.contains("<li><code>event.ser</code>"));
@@ -1682,6 +1682,7 @@ private slots:
         QVERIFY(evPage.contains("Full-clip peak (frame 3389)"));
         QVERIFY(evPage.contains("already covered by this clip"));
         QVERIFY(evPage.contains("strong neighbouring light · test signal"));
+        QVERIFY(evPage.contains("3389 (full-clip peak; no 3σ range at trigger frame 3462)") && !evPage.contains("frame 3389 (full-clip peak"));
         const QString evPage2 = read(watch + "/events/event-0002.html");
         QVERIFY(evPage2.contains("already covered by this clip"));
         QVERIFY(!evPage2.contains("Also found in this clip by the faint search"));
@@ -1692,6 +1693,45 @@ private slots:
         visibleEv.remove(QRegularExpression("<style>.*?</style>", QRegularExpression::DotMatchesEverythingOption));
         visibleEv.remove("class='worksheet'");
         QVERIFY2(!visibleEv.contains("worksheet", Qt::CaseInsensitive), "Visible worksheet word leaked in event page");
+    }
+
+    // Save now has no Flash Analysis of its own. A faint find in the same clip then gives the card
+    // its place on the Moon. Beside a live trigger with an analysis, the faint find's place stays out.
+    void theCardShowsThePlaceOfTheAnalysisThatThereIs()
+    {
+        const QByteArray faint = "trigger: trigger_time=2026-12-28T13:24:50.900Z trigger_frame_index=3462 kind=faint faint_id=016 faint_score=8.0 "
+            "faint_height_adu=2.7 faint_background_adu=22 faint_width_px=2.3 peak=(200,200)\n";
+        const QByteArray manual = "trigger: trigger_time=2026-12-28T13:24:50.000Z trigger_frame_index=3440 kind=manual\n";
+        const QByteArray live = "trigger: trigger_time=2026-12-28T13:24:50.000Z trigger_frame_index=3440 kind=automatic peak_sigma=7.1 "
+            "bright_pixel_count=8 peak=(120,140) spot_label=strong\n";
+        const auto sheet = [](const QByteArray& solve) {
+            return "<!doctype html><script id=\"data\" type=\"application/json\">"
+                "{\"trigger_frame\":\"3462\",\"width_px\":400,\"height_px\":300,\"x\":200,\"y\":200,"
+                "\"photometry\":{\"channels\":[{\"flash_excess_adu\":[7.6],\"excess_sigma_adu\":[1.0],\"excess_snr\":[7.6],"
+                "\"peak_index\":0,\"range_first_index\":0,\"range_last_index\":0}]},"
+                "\"frames\":[{\"frame\":\"3462\",\"bands\":[{\"net_adu\":7.6}]}]}"
+                "</script><script id=\"solve_images\" type=\"application/json\">" + solve + "</script>";
+        };
+        const QByteArray solved = "{\"local_solve_status\":\"solved\",\"local_solve\":{\"is_local\":true,\"path\":\"local-locked\","
+            "\"scale_km_px\":1.0,\"view\":{\"cx\":200,\"cy\":150,\"R\":120,\"rho\":0,\"par\":1,\"lon0\":0,\"lat0\":0}}}";
+        const auto report = [&](const QByteArray& first, bool firstHasAnalysis) {
+            QTemporaryDir temp;
+            const QString watch = temp.filePath("moon/session-place"), folder = watch + "/clips/20261228-132450-000";
+            const auto writeBytes = [](const QString& path, const QByteArray& bytes) {
+                QFile file(path);
+                return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+            };
+            if (!QDir().mkpath(folder) || !writeBytes(watch + "/candidates.txt", "2026-12-28T13:22:53.193Z session_start camera=\"TestCam\"\n")
+                || !writeBytes(folder + "/event.txt", "mode: moon\ncomplete: yes\n" + first + faint
+                    + "0000 3440 2026-12-28T13:24:50.000Z\n0001 3462 2026-12-28T13:24:50.900Z\n")
+                || (firstHasAnalysis && !writeBytes(folder + "/flash-1.html", sheet("{}")))
+                || !writeBytes(folder + "/flash-2.html", sheet(solved))) return QString();
+            QString error;
+            return read(writeNightlyReport(watch, error));
+        };
+        const QString saved = report(manual, false), detected = report(live, true);
+        QVERIFY2(saved.contains("1 manual save · 1 separate faint find, score 8.0 · 2 frames (0.9 s) · complete · aperture peak 7.6 σ · at "), qPrintable(saved));
+        QVERIFY(detected.contains("1 detector trigger · detector peak 7.1 σ · 1 separate faint find, score 8.0 · 2 frames (0.9 s) · complete<"));
     }
 };
 int main(int argc,char** argv) { QGuiApplication app(argc,argv); ManualCaptureTest test; return QTest::qExec(&test,argc,argv); }

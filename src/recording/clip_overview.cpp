@@ -474,7 +474,7 @@ struct Mark
 {
     QRect box;
     bool faint{false};
-    int faintId{0};
+    QString name; // As the event page names it: the trigger's number, or F and the number of the faint find.
 };
 
 // The boxes marked on the picture: each patch trigger's (Feature-46) and each
@@ -482,10 +482,14 @@ struct Mark
 std::vector<Mark> marksOf(const OverviewRequest& request)
 {
     std::vector<Mark> marks;
-    for (const TriggerPoint& trigger : request.triggers)
-        if ((trigger.change == TriggerPoint::Change::Rise || trigger.change == TriggerPoint::Change::Fall
-                || trigger.change == TriggerPoint::Change::Faint) && trigger.box.isValid())
-            marks.push_back({trigger.box, trigger.change == TriggerPoint::Change::Faint, trigger.faintId});
+    for (size_t i = 0; i < request.triggers.size(); ++i)
+    {
+        const TriggerPoint& trigger = request.triggers[i];
+        const bool faint = trigger.change == TriggerPoint::Change::Faint;
+        if ((trigger.change == TriggerPoint::Change::Rise || trigger.change == TriggerPoint::Change::Fall || faint) && trigger.box.isValid())
+            marks.push_back({trigger.box, faint, faint && trigger.faintId > 0
+                ? QString("F%1").arg(trigger.faintId, 3, 10, QChar('0')) : QString::number(i + 1)});
+    }
     return marks;
 }
 
@@ -730,32 +734,17 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
         painter.fillPath(path, QBrush(QColor(200, 60, 60, 150), Qt::BDiagPattern));
     }
     painter.setRenderHint(QPainter::Antialiasing);
-    const size_t liveMarkCount = static_cast<size_t>(std::count_if(marks.begin(), marks.end(),
-        [](const Mark& mark) { return !mark.faint; }));
-    size_t liveNumber = 0;
-    size_t faintNumber = 0;
+    const auto faintMarks = std::count_if(marks.begin(), marks.end(), [](const Mark& mark) { return mark.faint; });
+    const auto liveMarks = std::ssize(marks) - faintMarks;
     for (const Mark& mark : marks)
     {
         painter.setFont(labelFont);
         const QRectF scaled(mark.box.x() * scaleX, mark.box.y() * scaleY,
             mark.box.width() * scaleX, mark.box.height() * scaleY);
-        if (hasLiveTrigger && mark.faint)
-        {
-            const QString label = mark.faintId > 0
-                ? QString("F%1").arg(mark.faintId, 3, 10, QChar('0'))
-                : QString("F%1").arg(++faintNumber);
-            drawMark(painter, scaled, label, kFaintMark, true);
-        }
-        else if (hasLiveTrigger)
-        {
-            ++liveNumber;
-            drawMark(painter, scaled, liveMarkCount > 1 ? QString::number(liveNumber) : QString(), kMark, false);
-        }
-        else
-        {
-            ++faintNumber;
-            drawMark(painter, scaled, marks.size() > 1 ? QString::number(faintNumber) : QString(), kMark, false);
-        }
+        const bool beside = mark.faint && hasLiveTrigger;
+        const bool named = beside || (mark.faint ? faintMarks : liveMarks) > 1;
+        result.markNames << (named ? mark.name : QString());
+        drawMark(painter, scaled, result.markNames.back(), beside ? kFaintMark : kMark, beside);
     }
     painter.setRenderHint(QPainter::Antialiasing, false);
 

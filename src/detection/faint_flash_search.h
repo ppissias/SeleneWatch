@@ -222,7 +222,13 @@ private:
     std::vector<uint8_t> watched_, masked_;
     // Sensor-coordinate hot pixels: 1 byte per 2x2 cell, bit ((y & 1) << 1) | (x & 1).
     std::vector<uint8_t> hotCell_;
-    std::unordered_map<size_t, uint8_t> hotHits_;
+    // A possible hot pixel, and whether the present round over the sensor saw it too.
+    struct HotHits
+    {
+        uint8_t count{1};
+        bool thisRound{true};
+    };
+    std::unordered_map<size_t, HotHits> hotHits_;
     size_t hotCount_{0};
     int hotScanRow_{2};
     std::deque<Map> matched_;     // The last three frames' matched pictures.

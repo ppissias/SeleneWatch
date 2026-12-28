@@ -1018,9 +1018,9 @@ QStringList recordingFacts(const Assets& assets, const Clip& clip, bool withSpli
         span = QString::number((last.toMSecsSinceEpoch() - first.toMSecsSinceEpoch()) / 1000.0, 'f', 1) + " s";
     const QString before = clip.info.value("frames_before");
     const QString after = clip.info.value("frames_after");
-    if (withSplit && !before.isEmpty() && !after.isEmpty()) span += QString(" (%1 before, %2 after)").arg(before, after);
     QStringList facts;
-    if (clip.frameCount > 0 && span != "duration unknown") facts << frames + " (" + span + ")";
+    if (withSplit && !before.isEmpty() && !after.isEmpty()) span += QString("; %1 before, %2 after").arg(before, after);
+    if (clip.frameCount > 0 && !span.startsWith("duration unknown")) facts << frames + " (" + span + ")";
     else facts << frames << span;
     facts << (clip.info.value("complete") == "yes" ? "complete" : "partial");
     const QFileInfo ser(QDir(assets.watchRoot).filePath(clip.path + "/event.ser"));
@@ -1228,7 +1228,7 @@ QString analysisPanel(const Assets& assets, const Clip& clip, qsizetype trigger)
         + stat(d.value("integrated_excess_adu").isDouble() ? fixed(d.value("integrated_excess_adu"), 0) + " ADU" : QString(),
             "Integrated 3σ excess",
             QStringLiteral("Sum of excess brightness across the consecutive 3σ range."));
-    const QString explain = "<div class='k' style='margin:-4px 0 8px'>Annulus = surrounding background ring. "
+    const QString explain = "<div class='k' style='margin:-4px 0 8px;font-size:.8rem'>Annulus = surrounding background ring. "
         "3σ photometric range = consecutive frames ≥ 3σ starting at the trigger (no gap bridging).</div>";
     const auto fact = [](const QString& key, const QString& value, const QString& cls = {}) {
         return "<div class='fact'><span class='k'>" + h(key) + "</span><span class='v" + (cls.isEmpty() ? QString() : " " + cls)
@@ -1244,7 +1244,7 @@ QString analysisPanel(const Assets& assets, const Clip& clip, qsizetype trigger)
     if (rangeFrames)
         facts += fact("3σ range", "frames " + d.value("range_first_frame").toString() + " – " + d.value("range_last_frame").toString());
     else if (!peakFrame.isEmpty())
-        facts += fact("Peak frame", "frame " + peakFrame + " (full-clip peak; no 3σ range at trigger frame "
+        facts += fact("Peak frame", peakFrame + " (full-clip peak; no 3σ range at trigger frame "
             + (triggerFrame.isEmpty() ? field(" " + clip.triggers.value(trigger), "trigger_frame_index") : triggerFrame) + ")");
     const QString channel = d.value("channel").toString();
     QString curve;
@@ -1439,8 +1439,9 @@ QString motionSection(const Gallery& gallery, const Event& event)
 }
 
 // The best Flash Analysis of an event, for its card: the highest peak SNR.
-// On mixed events (live triggers + faint finds), only live triggers' analyses
-// are considered for the card's lunar position, and no mixed peak SNR is printed.
+// Where live triggers and faint finds both have analyses, the live triggers'
+// give the card's lunar position, and no peak SNR is printed. A manual save has
+// no analysis, so a faint find beside it speaks for the card.
 struct BestAnalysis
 {
     QJsonObject digest;
@@ -1451,27 +1452,35 @@ struct BestAnalysis
 
 BestAnalysis bestAnalysis(const Assets& assets, const Gallery& gallery, const Event& event)
 {
-    BestAnalysis result;
-    bool hasLive = false, hasFaint = false;
-    for (size_t c : event.clips)
-        for (const QString& t : clipAt(gallery, c).triggers)
-            (isFaint(t) ? hasFaint : hasLive) = true;
-    result.mixed = hasLive && hasFaint;
-
+    struct Sheet
+    {
+        const Clip& clip;
+        QString name;
+        int number;
+        bool faint;
+    };
+    std::vector<Sheet> sheets;
     for (size_t c : event.clips)
     {
         const Clip& clip = clipAt(gallery, c);
-        for (const QString& sheet : clipSheetNames(QDir(QDir(assets.watchRoot).filePath(clip.path))))
+        for (const QString& name : clipSheetNames(QDir(QDir(assets.watchRoot).filePath(clip.path))))
         {
-            const int num = sheet.section('-', 1).section('.', 0, 0).toInt();
-            if (result.mixed && num >= 1 && num <= clip.triggers.size() && isFaint(clip.triggers[num - 1])) continue;
-            const QJsonObject d = sheetDigest(assets, clip, sheet);
-            ++result.count;
-            if (result.digest.isEmpty() || d.value("peak_snr").toDouble(-1e9) > result.digest.value("peak_snr").toDouble(-1e9))
-            {
-                result.digest = d;
-                result.number = num;
-            }
+            const int number = name.section('-', 1).section('.', 0, 0).toInt();
+            sheets.push_back({clip, name, number, isFaint(clip.triggers.value(number - 1))});
+        }
+    }
+    const auto faint = std::count_if(sheets.begin(), sheets.end(), [](const Sheet& sheet) { return sheet.faint; });
+    BestAnalysis result;
+    result.mixed = faint > 0 && faint < std::ssize(sheets);
+    for (const Sheet& sheet : sheets)
+    {
+        if (result.mixed && sheet.faint) continue;
+        const QJsonObject d = sheetDigest(assets, sheet.clip, sheet.name);
+        ++result.count;
+        if (result.digest.isEmpty() || d.value("peak_snr").toDouble(-1e9) > result.digest.value("peak_snr").toDouble(-1e9))
+        {
+            result.digest = d;
+            result.number = sheet.number;
         }
     }
     return result;

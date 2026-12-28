@@ -386,6 +386,25 @@ void OverviewTest::mixedClipDrawsSecondaryFaintMarks()
     QVERIFY(!markNear(overview.image, QPoint(95 * 5, 65 * 5), 30));
     QVERIFY(!faintMarkNear(overview.image, QPoint(25 * 5, 25 * 5), 30));
 
+    // Each mark has the name that the event page gives it: the trigger's number among all
+    // triggers of the clip, also when a faint find or a wide change came between two flashes.
+    const TriggerPoint faintFind = request.triggers[0], live = request.triggers[1];
+    const TriggerPoint second{.change = TriggerPoint::Change::Rise, .time = timeOf(50), .frameIndex = 50, .peak = QPoint(100, 25), .box = QRect(99, 24, 3, 3), .pixels = 9, .sigma = 25};
+    TriggerPoint wide = live, otherFind = faintFind;
+    wide.change = TriggerPoint::Change::WideRise;
+    wide.box = {};
+    otherFind.faintId = 17;
+    const auto names = [&](std::vector<TriggerPoint> triggers) {
+        OverviewRequest mixed = request;
+        mixed.triggers = std::move(triggers);
+        return makeClipOverview(frames, mixed).markNames;
+    };
+    QCOMPARE(overview.markNames, QStringList({"F016", ""}));
+    QCOMPARE(names({live, second}), QStringList({"1", "2"}));
+    QCOMPARE(names({live, faintFind, second}), QStringList({"1", "F016", "3"}));
+    QCOMPARE(names({live, wide, second}), QStringList({"1", "3"}));
+    QCOMPARE(names({faintFind, otherFind}), QStringList({"F016", "F017"}));
+
     // Faint-only clip keeps the standard yellow mark.
     request.triggers.resize(1);
     const ClipOverview faintOnly = makeClipOverview(frames, request);
