@@ -1290,6 +1290,7 @@ void MainWindow::onWatchRequested(Watch watch)
         return;
     }
     watch_ = watch;
+    flashesSolveAgain_ = false;
     invalidateFlashesLunarSolve(QStringLiteral("watch changed"), false);
     if (watch_ == Watch::Sky || watch_ == Watch::SkySlow) lastSkyWatch_ = watch_;
     else lastLunarWatch_ = watch_;
@@ -5065,6 +5066,12 @@ void MainWindow::startStream(Session::Mode mode, bool preserveMeasurements)
         return;
     }
     session_->setSource(std::move(source));
+    if (flashesLockedSolve_ || flashesSolveCollecting_ || flashesSolveRunning_)
+    {
+        // They were measured from a place of the Moon that the new stabilization does not know.
+        flashesSolveAgain_ = true;
+        invalidateFlashesLunarSolve(QStringLiteral("camera opened again"), false);
+    }
     ui_->previewWidget->clear();
     if (preserveMeasurements && latestFrame_)
         preservedMeasureLayout_ = MeasureLayout{latestFrame_->width, latestFrame_->height,
@@ -5109,7 +5116,7 @@ void MainWindow::startStream(Session::Mode mode, bool preserveMeasurements)
         recording_ = nullptr;
         for (const auto& family : cameraFamilies_) family.panel->forgetSource();
         invalidateFlashesLunarSolve(QStringLiteral("stream could not start"), false);
-        flashesSolveWasLost_ = false;
+        flashesSolveWasLost_ = flashesSolveAgain_ = false;
         updateFlashesLunarCoordsUi();
         syncEffectiveSite();
         updateMeasure();
@@ -5231,7 +5238,7 @@ void MainWindow::finishStream(const std::string& reason)
     }
     session_->stop(reason);
     invalidateFlashesLunarSolve(QStringLiteral("stream stopped"), false);
-    flashesSolveWasLost_ = false;
+    flashesSolveWasLost_ = flashesSolveAgain_ = false;
     updateFlashesLunarCoordsUi();
     chooseDrawing(Drawing::None);
     updateMeasure();
@@ -5342,7 +5349,7 @@ void MainWindow::onSourceKindChanged()
 {
     if (session_->isRunning()) return;
     invalidateFlashesLunarSolve(QStringLiteral("source changed"), false);
-    flashesSolveWasLost_ = false;
+    flashesSolveWasLost_ = flashesSolveAgain_ = false;
     resetMeasurements();
     if (startWhenRead_)
     {
@@ -5451,7 +5458,6 @@ void MainWindow::applyCameraRoiChange(const QString& note)
             if (!note.isEmpty()) showMessage(note, 4000);
             return;
         }
-        invalidateFlashesLunarSolve(QStringLiteral("camera ROI changed"), flashesLockedSolve_.has_value());
         applyCameraSettings(note);
     }
     else if (!session_->isRunning())
@@ -5609,6 +5615,8 @@ void MainWindow::showLatestFrame()
                         : QStringLiteral("stabilization lost"),
                     true);
             }
+            if (flashesSolveAgain_ && stabEnabled && st == StabilizationState::Locked && !flashesSolveCollecting_ && !flashesSolveRunning_)
+                onDetermineLunarCoordsClicked();
             if (flashesSolveCollecting_ && st == StabilizationState::Locked && !flashesSolveRunning_)
             {
                 if (flashesSolveStacker_.addFrame(*frame, cumDx, cumDy))
@@ -5913,6 +5921,7 @@ void MainWindow::acceptFlashesLunarSolveResult(uint64_t gen, double baseDx, doub
     }
 
     flashesSolveRunning_ = false;
+    flashesSolveAgain_ = false;
     flashesSolveStatusText_.clear();
     if (isAcceptableLunarSolution(lv))
     {
@@ -5952,7 +5961,7 @@ void MainWindow::invalidateFlashesLunarSolve(const QString& reason, bool warnUse
     if (flashesEpisodeTimer_) flashesEpisodeTimer_->stop();
     flashesEpisode_ = {};
     if (session_) session_->setLockedLunarSolve(std::nullopt);
-    if (hadActive && warnUser)
+    if (hadActive && warnUser && !flashesSolveAgain_)
     {
         flashesSolveWasLost_ = true;
         showMessage(QString("Lunar coordinates lost (%1). Re-lock stabilization and click Determine Lunar Coordinates.").arg(reason), 8000);
@@ -6004,6 +6013,13 @@ void MainWindow::updateFlashesLunarCoordsUi()
         tone = 2;
         if (collabDialog_)
             collabDialog_->setLunarCoordsLockStatus(true, statusText + QStringLiteral(" — instant full reports active"));
+    }
+    else if (flashesSolveAgain_)
+    {
+        statusText = QStringLiteral("The camera was opened again. The coordinates are found again as soon as the stabilization holds the Moon.");
+        tone = 1;
+        if (collabDialog_)
+            collabDialog_->setLunarCoordsLockStatus(false, QStringLiteral("Being found again (until then: early notice + post-clip solve)"));
     }
     else if (flashesSolveWasLost_)
     {

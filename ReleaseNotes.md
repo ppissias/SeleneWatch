@@ -38,7 +38,7 @@ For real mounts, the **polar alignment assistant** and the new **Go to the Moon*
 - **Measure noise level** takes about 20 seconds in Preview, shows on the K bars how high the noise reaches, and offers a K just above it with a suitable **Minimum patch**. A second bar sets K in steps of 0.1. [Setting K close to the noise](MANUAL.md#setting-k-close-to-the-noise)
 - **Feature Lock no longer jumps** when the box holds a slanted edge. Guiding uses the same code.
 - **Three checks side by side.** The standard detection, the enhanced detection and the faint search are together in the panel, each with a short explanation. **Ignore brighter than** and its margin count for all three. A flash that several of them find is saved once.
-- **Determine Lunar Coordinates** finds out during the watch which part of the Moon the camera sees, so that each flash gets its latitude and longitude. **Overlay** draws names, grid and the Moon's edge over the preview. The maps in the program do the work; the website skysolver.app is asked only if you choose it. [Lunar coordinates](MANUAL.md#lunar-coordinates)
+- **Determine Lunar Coordinates** finds out during the watch which part of the Moon the camera sees, so that each flash gets its latitude and longitude. **Overlay** draws names, grid and the Moon's edge over the preview. The maps in the program do the work; the website skysolver.app is asked only if you choose it. You can do it in Preview: after **Start monitoring** SeleneWatch finds them again by itself. The nightly report gives the latitude, the longitude and the nearest crater on the card of each event. [Lunar coordinates](MANUAL.md#lunar-coordinates)
 - **How it all works,** with pictures and with what was measured, is in the new document [How SeleneWatch finds lunar impact flashes](FLASH_DETECTION.md).
 
 **What the checks found in our tests:**
@@ -73,7 +73,7 @@ So far this has only been validated in simulations, not in a real field test wit
 
 ### A simulated camera
 
-- **The Moon as your own telescope would show it.** With **View → Testing tools** on, **Source** offers a camera that shows it in any phase, with seeing, noise and scattered light that you can set. It follows the simulated mount and the ASCOM telescope simulator, so calibration and guiding can be practised indoors. [The simulated camera](MANUAL.md#the-simulated-camera)
+- **The Moon as your own telescope would show it.** With **View → Testing tools** on, **Source** offers a camera that shows it in any phase, with seeing, noise and scattered light that you can set. It follows the simulated mount and the ASCOM telescope simulator once you press **Connect** under **Guiding**, so calibration and guiding can be practised indoors. [The simulated camera](MANUAL.md#the-simulated-camera)
 - **Five ZWO cameras to choose from:** ASI120MM, ASI178MM, ASI174MM, ASI533MM and ASI2600MM. Read noise and frame rate follow the maker's data; the hot pixels and the pattern of the sensor are assumed.
 
 ### Time-lapses of the Moon
@@ -140,6 +140,7 @@ All 56 automated test suites pass (28 December 2026). The desktop end-to-end tes
 - **Guiding:** ten minutes with the simulated mount and with the ASCOM telescope simulator, with the automatic box. Guiding never stopped, and in the last round the Moon stayed within 12 pixels of its place. In 31 calibrations with the simulated mount, the automatic box was up to 5.5° and 6% off; guiding held the Moon with such a calibration too. After that the box was made more exact once more: over 28 days of the simulated Moon, its largest error fell from 3.4 to 2.2 pixels.
 - **Practising a polar alignment:** eight whole alignments with ASTAP and the ASCOM telescope simulator, in both hemispheres. Six were up to 3° off: each error was found within 1′ and corrected with the knobs. Two were 7° and 14° off and went through both steps: the turn of the tripod was right to 0.1°, and the knobs corrected the rest. A mount 18° off was refused with the reason. Only automated tests have done this so far, and the EQMOD simulator has not been tried with it.
 - **Practising Go to the Moon:** with ASTAP and the ASCOM telescope simulator, from pole home and with a mount more than 1° crooked. The first slew ended about half a degree from the Moon, the second within 6′. **STOP** in the middle of a slew stopped it. No real mount has done it yet.
+- **The place of a flash in the report:** once through the whole window with the simulated camera, from the coordinates in Preview over **Start monitoring** to the report. For both test flashes the report, the flash page and `event.txt` name the same place.
 - **Get ready:** every rule of the list with given values, and once through its steps in the real window with the simulated camera. Nobody has used it at a telescope yet.
 - **Large cameras:** simulated cameras with 6.4 and 9 megapixels, at 30 and 20 frames a second, lost no frame, and the faint search skipped none.
 - **Flash detection:** measured with the simulated recording and with 65 real clips of two nights, as in the table above. 167 real clips without drawn flashes were searched for false finds.

@@ -393,6 +393,10 @@ struct NearbyLunarFeature
 [[nodiscard]] std::vector<NearbyLunarFeature> nearestLunarFeatures(
     double lonDeg, double latDeg, const LunarFeature* exclude = nullptr, int maxCount = 3);
 
+// Latitude, longitude and the nearest crater with a name, as reports say it:
+// "2.73° N, 6.86° E, 41 km from Triesnecker". The distance is to the crater's centre.
+[[nodiscard]] QString lunarPlaceText(const SelenographicCoord& coord);
+
 // Solar lighting, estimated shadow cast, and terminator timing for a lunar location.
 struct LunarFeatureSolarInfo
 {

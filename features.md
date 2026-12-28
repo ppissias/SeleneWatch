@@ -22,6 +22,8 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-129 — Go to the Moon](#feature-129--go-to-the-moon) | **Built**, for 2026.12-04. A tool that solves the stars where the telescope looks, and then slews to the Moon after a warning, with a **STOP** button. Switched off for real mounts in the release, like the polar alignment. |
 | Future enhancements | [Feature-130 — Large cameras without lost frames](#feature-130--large-cameras-without-lost-frames) | **Built**, for 2026.12-04: the detection and the faint search share a picture between several cores, so 6 to 9 megapixels no longer lose half of their frames. Open: a real large camera. |
 | Future enhancements | [Feature-131 — Get ready for a flash watch](#feature-131--get-ready-for-a-flash-watch) | **Built**, for 2026.12-04. A button in the **Flashes** panel opens a list of the preparations, with a mark and the measured value for each. |
+| Future enhancements | [Feature-132 — The coordinates stay with the watch](#feature-132--the-coordinates-stay-with-the-watch) | **Built**, for 2026.12-04. Coordinates found in Preview are found again after **Start monitoring**, and the nightly report gives the place of each flash. |
+| Known issues | [Feature-133 — Hot pixels in the faint search, and how faint finds appear in clips](#feature-133--hot-pixels-in-the-faint-search-and-how-faint-finds-appear-in-clips) | **Proposed**: stop permanent sensor hot pixels from leaking through the faint search when the Moon drifts, and clearly separate joined faint finds from live detector triggers in overviews, frame comparisons and event pages. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1910,6 +1912,7 @@ The window shows whole arcminutes and the knobs turn by whole arcminutes, so 0�
 | When? | Now, on a branch of its own, so that 2026.12-04 can be published without it (27 December 2026) |
 | Is it part of a release, or only a tool for development? | Part of 2026.12-04: merged into `main` before the release, and all tests run again (27 December 2026, later the same day). It needs the testing tools. One constant, `kPolarSimulationEnabled`, can take it out |
 | Remove the old "EQMOD simulator" path of the run window? | Yes, and its tests move to the practice (28 December 2026, [Feature-125](#feature-125--polar-errors-up-to-15-in-two-steps)) |
+| When does SeleneWatch open the telescope simulator? | Only after **Connect** (28 December 2026). Before, choosing the simulated camera was enough: the simulator's window appeared although no mount was connected. The line in the camera's panel says to press **Connect**, and the stars are seen only after it |
 
 ## Feature-125 — Polar errors up to 15°, in two steps
 
@@ -2316,6 +2319,160 @@ The other rows do not apply.
 28 December 2026, while it was built: "we should always remind to have the coordinates of the observatory and the details of the telescope. So this should be the first step". The step stays in the list with its mark and asks "Still right tonight?".
 
 28 December 2026, on the proposal to leave it for the release after 2026.12-04: "Yes please do it before the completed run. I realize the release has grown a lot but I want it for this release."
+
+## Feature-132 — The coordinates stay with the watch
+
+**Status: built (28 December 2026), for 2026.12-04.** The maintainer's report: "even though for my watch session I had resolved lunar coordinates, these do not appear in the report … it does not know that this is already solved."
+
+### What was wrong
+
+- **Start monitoring** closes a camera and opens it again, so that the settings of the evidence are read back. The stabilization begins anew with the new stream, and the solve that belonged to the old one was dropped. The panel said **Lost earlier**, and nothing asked for a new one. With recordings the stream goes on, so there it worked.
+- With a real camera the later solve of each clip often hid this. Test sources have no later solve, so all 14 flashes of a watch with the simulated camera stayed without a place.
+- `Session::stop()` dropped the coordinates before the clip in hand was given to the writer. The last flash before **Stop** had no place.
+- The nightly report never gave a place. It only said that the worksheet has it.
+
+### How Feature-132 fits
+
+**1. What the observer gets.** Coordinates found in Preview count for the watch, without a second click, and the report says where each flash was.
+
+**2. Where it joins the picture.** The window notes that it had coordinates when the camera is opened again, and does what **Determine Lunar Coordinates** does as soon as the stabilization is locked. The report works out the place from the solve that is saved in the worksheet, so it also has it for older watches when their report is made again.
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | The coordinates are measured afresh in the new stream, never carried over by a guess. The report says how they were found and how far they can be off. |
+| Test flashes | They get a place like the others and stay marked as test data. |
+| Time | Without a known time the place is called an estimate, as in the worksheet. |
+| Modes and watches | Flashes only. With a recording nothing changes, because its stream is not opened again. |
+| Place | It belongs to the Moon, and to one stabilization. |
+| Frame path, window | The same work as before, in the solver's thread. |
+| Ending | Another watch or source, or the end of the stream, forgets the wish. A flash in the first seconds is solved later from its clip. |
+| Group watch | Until the coordinates are there again, a station works as without them: an early notice, and the place after the clip. |
+| Output | The card of an event, its details, and the note in the worksheet of a test source. |
+| Privacy | With SkySolver as the solver, one more picture goes to the website after each new start. The manual says so. |
+
+The other rows do not apply.
+
+**4. What could be left out.** Considered and not built: to carry the old solve over by measuring how far the Moon moved while the camera was closed. That saves about 12 seconds and adds a second way to reach the same result.
+
+### Tests for Feature-132
+
+`theCoordinatesReachTheReport` in `flash_ready` goes the whole way in the window with the simulated camera: coordinates in Preview, **Start monitoring**, one flash with a complete clip and one whose clip is open at **Stop**, then both worksheets, both `event.txt`, the report and its event pages. On the code before the change it failed right after **Start monitoring**.
+
+### Open
+
+After a cloud has broken the stabilization, the coordinates are still **Lost** until the observer clicks. They could be found again by themselves in the same way. The maintainer decides, because with SkySolver each time sends a picture.
+
+## Feature-133 — Hot pixels in the faint search, and how faint finds appear in clips
+
+**Status: proposed (28 December 2026).** Raised by the maintainer after inspecting an event page (`event-0007.html`, clip `20261228-132451-319`) from a 2m 53s simulated ASI533MM watch: one test flash was injected and triggered the live detector once, yet the overview image showed three numbered yellow reticles, `event.txt` listed `triggers: 3`, and the event page displayed three full flash worksheets under **Triggers & evidence**.
+
+### Findings
+
+Investigation of the clip, its raw `event.ser`, `candidates.txt`, `faint/faint.txt` and the source code revealed **two distinct causes**:
+
+#### 1. Why three entries appeared in `event-0007.html` (not report post-processing)
+
+The report generator (`src/recording/report_cards.cpp`) did not create extra triggers after the fact. The two extra entries came from the live **Faint search** (`FaintFlashSearch` / `FaintFlashWatch`), which runs in parallel during Monitoring (on by default since Feature-112 / Feature-126) and decides 40 frames (~1.4 s) after each spot:
+
+1. **Frame 3462 (`13:24:50.941Z`, 0.38 s before the test flash):** `FlashDetector` saw nothing, but `FaintFlashSearch` spotted two candidates in a 3-frame sum — faint find `016` at `(267, 25)` (score `8.0`) and faint find `017` at `(317, 1255)` (score `7.1`) — and held both for its 40-frame decision window.
+2. **Frame 3473 (`13:24:51.319Z`):** The injected test flash (`centre=(747, 741)`, `fwhm=4 px`, `amplitude=20 ADU`, `2 frames`) triggered `FlashDetector` once (**Trigger 1**, `7.1 σ`, `8 px` at `(746, 740)`). `EventCapture` opened clip `20261228-132451-319` with 125 pre-event frames (3348–3472, already covering frame 3462) and began collecting the 3 s post-event tail (frames 3474–3562).
+3. **`13:24:52.348Z` (~1.0 s into the post-event tail):** `FaintFlashSearch` finished judging frame 3462 and requested clips for `016` and `017` via `Session::applySaveRequests()` → `EventCapture::saveFaint()` (`src/capture/event_capture.cpp`). Neither matched Trigger 1 in `caughtAsWell()` (different locations), and frame 3462 was already inside the open clip, so `saveFaint()` appended both to `clip_.triggers` (`result=joined` in `faint.txt`) rather than writing duplicate ~730 MB SER files.
+4. **`13:24:52.718Z`:** `FaintFlashSearch` finished judging frame 3473 and found the injected flash itself (faint find `018` at `(747, 741)`, score `11.5`). That matched Trigger 1 in `caughtAsWell()`, so it was deduplicated (`result=held`) and did not add a fourth entry.
+5. **Clip output (`EventWriter`):** Because `clip.triggers` held 3 entries (1 `Automatic` + 2 `Faint`), and Feature-104/126 treats faint finds like live triggers (`src/recording/flash_photometry.cpp`):
+   - `event.txt` recorded `triggers: 3` (one `kind=automatic` and two `kind=faint`).
+   - `00_overview.png` (`src/recording/clip_overview.cpp`) drew **three identical numbered yellow reticles** (`1`, `2`, `3`).
+   - `comparison-3462.png` (`src/recording/frame_comparison.cpp`) was titled **`Trigger frame 3462`** even though the live detector did not trigger there; because `(267, 25)` and `(317, 1255)` are 1,230 px apart, `comparisonCrop()` zoomed out to almost the entire frame so neither spot is visible in the comparison panels.
+   - Three equal-weight `Flash worksheet` cards (`flash-1.html` to `flash-3.html`) were rendered together under **Triggers & evidence**, and the header link `In the list of possible faint flashes: 016, 017, 018` did not distinguish which ID was the live trigger itself (`018`, `held`) versus unrelated spots sharing the clip (`016`, `017`, `joined`).
+
+#### 2. What faint finds `016` and `017` actually were — a hot-pixel leak in `FaintFlashSearch` under drift
+
+Inspecting the raw pixel values in `clips/20261228-132451-319/event.ser` across all 215 frames showed that both extra finds were **permanent sensor hot pixels**, not sky flashes:
+
+| Faint find | Reported `(x, y)` | Actual hot pixel in `event.ser` | Pixel mean across clip (min–max around frame 3462) | Local background |
+| --- | --- | --- | --- | --- |
+| `016` | `(267, 25)` | `(267, 24)` | **78.8 ADU** (73–85 ADU on every frame) | `11.4 ADU` |
+| `017` | `(317, 1255)` | `(317, 1255)` | **90.0 ADU** (84–101 ADU on every frame) | `17.0 ADU` |
+| `018` (injected blip) | `(747, 741)` | none | `21.8 ADU` | `21.8 ADU` |
+
+Checking every non-blip faint find across the whole 2m 53s watch (`001–011`, `016`, `017`, `022`, `024`, `025`) confirmed that **all 16 of them sat directly on permanent 70–104 ADU sensor hot pixels** (the simulated ASI533MM plants 40 fixed hot pixels in `src/simulation/simulated_sky.cpp`, matching real CMOS sensors). The standard `FlashDetector` ignored them because `min_pixels = 6`, whereas `FaintFlashSearch` fired on them over 260 times in 3 minutes (244 rejected as `TooSharp`, 16 leaking through as `Possible`). Those false clips also saturated the writer queue and caused **`not_saved=writer busy`**, dropping a real `41.7 σ` automatic trigger at `13:23:09.005Z`.
+
+**Root cause in `src/detection/faint_flash_search.cpp` — a coordinate mismatch between detection and rejection:**
+
+1. **Detection (`follow`, `halve`, `subtractMean`, `match`) runs in Moon-aligned coordinates** on a 2×2 downsampled map. As the Moon drifted (~100 px over the watch), fixed sensor hot pixels stepped across the Moon-aligned `mean_` map. Each time the integer half-pixel offset (`atX_`, `atY_`) incremented by 1 (every 2 sensor pixels of drift), multiple fixed hot pixels simultaneously entered unlearned cells of `mean_` on the same frame (explaining why `016` and `017` fired together on frame 3462). PSF blurring in `match()` smeared each +65 to +80 ADU hot pixel into a peak above `minScore = 7` (especially in the 3-frame sum).
+2. **`shapeAt()` subtracts earlier `recent_` frames in unshifted sensor coordinates.** A transient 1-pixel cosmic ray stays visible in the difference patch `d[]` and is caught as `TooSharp`, whereas a **permanent hot pixel is equally bright before and during the trigger frame and cancels out (`79 - 79 ≈ 0`)**. Only ~2 ADU of random noise remains in `d[]` (explaining why `016` and `017` reported `height_adu = 2.7` and `2.0`, and why their worksheets show flat noise with peak SNR 3.2 σ / 4.2 σ on unrelated frames). `shapeAt()` then tests `narrow.explained > wide.explained` on that pure noise **with no minimum significance floor on `wide.explained`**, so ~90% are randomly rejected as `TooSharp` (244 hits) and ~10% win the noise coin-flip as `Possible`.
+3. **`stays()`** also reads fixed sensor-coordinate crops (`flash.crops`), so the steady hot pixel cancels in `after - before ≈ 0` and is not rejected as `Lasting`.
+4. **`samePlace`** counts repeats in drifting Moon coordinates (`groundX`, `groundY`), so the same fixed sensor pixel keeps resetting to `same_place = 0`.
+
+### Proposal
+
+Split the fix into two focused parts:
+
+#### Part A — Stop permanent sensor hot pixels from leaking through `FaintFlashSearch`
+
+1. **Suppress persistent 1-pixel sensor outliers before `halve()` (root fix):** Track sensor-fixed pixels that remain persistently brighter than their immediate 8 neighbours across frames (using derived internal state only — raw `Frame` bytes are never altered). Exclude or replace those hot pixels with the mean of the other pixels in their 2×2 cell inside `halve()`, so drifting hot pixels never inject spikes into `mean_`, `flicker_`, `kSpotsPerFrame`, or `counts_.sharp` (which otherwise also risks false `likelierWidth()` advice).
+2. **Add a minimum-signal guard in `shapeAt()` (defence in depth):** Require `wide.explained` (the squared matched-filter SNR of the fitted point source on the unshifted raw sensor difference `d[]`) to exceed a measured floor above pure noise — otherwise reject the spot instead of letting a noise coin-flip pass as `Possible`. Any fixed sensor defect (even a 2-pixel warm cluster or column artifact) that cancels out in `d[]` is caught here too. Before finalizing the floor, measure `wide.explained` on real faint flashes near score 7 and on simulated/real clips so real faint flashes are not lost.
+3. **Keep a sensor-coordinate repeat check (optional check):** Confirm whether sensor-fixed repeats still occur after (1) and (2); if needed, track repeated `(x, y)` sensor hits separately from Moon-coordinate `samePlace`.
+
+#### Part B — Clearly separate joined faint finds from live detector triggers in clips and reports
+
+Keep sharing the open clip (`EventCapture::saveFaint()` returning `result=joined`) so a faint find within a live clip's window does not duplicate a ~700 MB SER on disk, **or** decide whether faint finds should stay out of live clips altogether (see Open decisions below). When a clip contains both live detector trigger(s) and joined faint find(s):
+
+1. **Clip overview (`00_overview.png`, `src/recording/clip_overview.cpp`):** Draw the numbered yellow trigger reticles only for live triggers on clips that have them; either omit joined faint finds from the yellow trigger reticles or mark them in a visually distinct, secondary style (e.g. muted dashed box labelled `F016`) so the observer immediately sees one trigger rather than three. Faint-only clips keep their existing marks.
+2. **Event page (`events/event-NNNN.html`, `src/recording/report_cards.cpp`):** When a clip has live triggers, keep **Triggers & evidence** focused strictly on the live detector trigger(s) and their worksheet(s), and place any separate joined faint finds in a clearly titled secondary section below it — e.g. **Also found in this clip by the faint search (N)**, collapsed by default (`<details>`). On faint-only clips, keep the faint finds open at the top as today.
+3. **Faint-list links:** Distinguish faint IDs that matched a live trigger (`018`, `held`) from separate faint finds that merely fell in the same clip (`016`, `017`, `joined`), e.g. noting which find corresponds to the trigger.
+4. **Frame comparison (`comparison-<frame>.png`, `src/recording/frame_comparison.cpp`):** Title faint-only frames **`Faint search frame <N>`** instead of **`Trigger frame <N>`**. When multiple faint finds on the same frame are far apart (e.g. > 200 px), avoid uniting them into a full-frame crop where neither spot is visible (either emit per-spot crops or rely on the faint search's own zoomed 7-frame strip `faint/NNN.png`).
+5. **`event.txt` compatibility:** Keep `kind=faint` lines readable by existing parsers and batch reports; clarify the human-readable wording in the report without breaking existing `event.txt` consumers.
+
+### How Feature-133 fits
+
+**1. What the observer gets.** Permanent sensor hot pixels stop causing false faint-search clips, dropped detections (`writer busy`) and bogus extra worksheets when the Moon drifts; and whenever a faint-search find happens to share a clip with a live detector trigger, the overview and event page show the live trigger cleanly without making faint finds look like extra detector triggers.
+
+**2. Where it joins the picture.** Inside existing components with no new threads, files or pipelines: `FaintFlashSearch` (`src/detection/faint_flash_search.cpp`) for Part A, and `clip_overview.cpp`, `frame_comparison.cpp` and `report_cards.cpp` for Part B.
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | Raw camera frames, timestamps, gaps and SER files are never modified; hot-pixel suppression happens only inside `FaintFlashSearch`'s private half-size working buffer. Avoiding hot-pixel clip storms also prevents `writer busy` loss of real evidence clips. |
+| Test flashes | Unaffected: injected test flashes are wider than one pixel and transient, so they remain detected, marked and kept out of group reports. |
+| Time | No change to frame timestamps or `litBefore` timing. |
+| Modes and watches | Applies to the Moon Flashes watch (live Monitoring and `SeleneWatchCli` batch scans, since both share `FaintFlashSearch` and the report builder). |
+| Three flash checks | Respects the standing Feature-126 decision: faint-only finds still get full clips, worksheets and group reports; the change only fixes hot-pixel false positives and clarifies presentation when a faint find shares a clip with a live trigger. |
+| Place | Restores the core rule: hot pixels belong to the camera sensor, while learned brightness, flicker and `samePlace` belong to the drifting Moon. |
+| All clips | Holds for live-only clips, faint-only clips, mixed clips (`joined`), and clips whose video stays in a recording (`event.ser` absent). |
+| Colour | Unchanged: `FaintFlashSearch` already requires mono frames. |
+| Frame path | `FaintFlashSearch` stays on its own low-priority worker thread; hot-pixel bookkeeping must remain cheap (O(pixels) or sparse) so 6–9 MP cameras keep 0 skipped frames (Feature-130). |
+| Memory and disk | Eliminates large false-positive SER clips (~700 MB each) and `writer busy` drops under drift; any small sensor hot-pixel state stays well within the existing RAM ceiling. |
+| More than one | Multiple faint finds on the same frame no longer collapse `comparison-<frame>.png` into an unreadable full-frame crop; separate faint finds are clearly distinguished from a faint find matching a live trigger (`held`). |
+| Group watch | Prevents drifting sensor hot pixels from flooding partners in Watch together with false faint-flash notices (which previously happened on every 2-pixel drift step). |
+| Output | Updates `00_overview.png`, `comparison-<frame>.png`, `events/event-NNNN.html` and `MANUAL.md` / `FLASH_DETECTION.md` if presentation wording changes. |
+| Privacy | No site, observer or local path changes. |
+| Simpler | See below. |
+
+The rows on window, ending and settings do not apply.
+
+**4. What could be left out.**
+- In Part A, the `shapeAt()` significance floor alone would stop hot pixels from passing as `Possible`, leaving out sensor-level hot-pixel suppression — however, keeping sensor-level suppression is strongly recommended because otherwise 244+ `TooSharp` spikes still pollute `flicker_`, `counts_.sharp`, and `likelierWidth()`.
+- In Part B, changing `comparison-<frame>.png` layout for far-apart spots can be deferred if faint finds already have their zoomed 7-frame strip (`faint/NNN.png`) and the collapsed section on the event page is enough.
+
+### Open decisions for the maintainer
+
+| Question | Options |
+| --- | --- |
+| **1. Part A scope** | **(Recommended)** Fix both: suppress persistent 1-pixel sensor hot pixels in `FaintFlashSearch::halve()` *and* add a minimum-signal floor in `shapeAt()`. Alternative: `shapeAt()` floor only (simpler, but leaves `TooSharp` spam and `flicker_` pollution). |
+| **2. Joined faint finds in a live clip** | **(Recommended)** Keep joining overlapping faint finds onto the open live clip (avoids duplicating ~700 MB SERs), and separate them clearly on `00_overview.png`, `comparison-*.png` and `events/event-NNNN.html` (collapsed secondary section). Alternative: never attach unrelated faint finds to a live-trigger clip (requires either saving a second overlapping SER clip or leaving them only in the `#faint` list without joining the event). |
+| **3. Overview reticles on mixed clips** | On a clip with live detector trigger(s), omit joined faint finds from `00_overview.png` reticles completely, **or** show them in a muted secondary style (e.g. dashed box labelled `F016`)? |
+| **4. Timing** | Include Part A (and Part B) in `2026.12-04` before release — especially since hot pixels under drift currently spam clips and Watch together notices — or schedule Part B for after `2026.12-04`? |
+
+### Verification plan (once approved)
+
+- **Unit tests (`tests/faint_flash_tests.cpp`):**
+  - Drifting frame sequence with permanent single-pixel hot pixels (+40 to +100 ADU) and real faint flashes (score ~7–10): assert **0** `Possible` finds on hot pixels, **0** (or near-0) `TooSharp` spam from them, and that all real faint flashes are still recovered with unchanged sensitivity.
+  - Direct regression test of `shapeAt()` on a permanent sensor defect that cancels in unshifted sensor coordinates: assert it never passes as `Possible`.
+- **Real-clip / simulator check:** Re-run `FaintFlashSearch` on existing real lunar clips (verifying sensitivity from `docs/three-searches.md` does not regress) and on a drifting simulated ASI533MM session (verifying 0 hot-pixel false finds, 0 `writer busy` drops from hot pixels, and 0 skipped frames at 6–9 MP).
+- **Report & overview tests:** Mixed clip with 1 automatic trigger + 1 joined faint find + 1 held faint find: verify `00_overview.png` reticle rendering, `comparison-*.png` title, and `event-NNNN.html` section separation.
 
 ## Ideas not yet proposed
 

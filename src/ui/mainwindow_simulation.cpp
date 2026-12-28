@@ -72,7 +72,9 @@ bool MainWindow::polarPractice() const
 
 void MainWindow::simulatorToPoleHome()
 {
-    if (polarPractice() && telescopeFollower_) telescopeFollower_->toPoleHome();
+    if (!polarPractice()) return;
+    followMountInSimulation(); // It may have been connected in this moment.
+    if (telescopeFollower_) telescopeFollower_->toPoleHome();
 }
 
 QString MainWindow::simulatorHomeProblem() const
@@ -82,6 +84,7 @@ QString MainWindow::simulatorHomeProblem() const
 
 // Called when a source is chosen or started, and then every second while it is the
 // simulated camera, so that a change of the mount under Guiding is followed as well.
+// To ask a telescope simulator starts its program, so that waits for the observer's Connect.
 void MainWindow::followMountInSimulation()
 {
     updateMountTools();
@@ -119,6 +122,13 @@ void MainWindow::followMountInSimulation()
             return MoonOffset{-offset.x, offset.y};
         });
         simulatedCamera_->setMountNote("The picture follows the simulated mount of Guiding, once that is connected.");
+        return;
+    }
+    if (!session_->guider().status().guide.mountConnected)
+    {
+        forgetTelescopeSimulator();
+        simulatedCamera_->setMountNote(QString(stars ? "The picture shows sky without stars. Press Connect under Guiding, and it shows the stars where %1 points."
+            : "The picture stands still. Press Connect under Guiding, and it follows %1.").arg(ascomDriver_));
         return;
     }
     if (!telescopeFollower_ || telescopeFollower_->progId() != driver)

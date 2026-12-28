@@ -1046,7 +1046,6 @@ void Session::stop(std::string reason, bool resumeWatch)
     if (tl) tl->stop(reason);
     source_->stop();
     ++sourceGeneration_;
-    setLockedLunarSolve(std::nullopt);
     // Do not block the GUI thread on FFmpeg finalization here; tl stays alive
     // in finishingTimelapses_ until its queued finished callback cleans it up
     // (or ~Session / waitTimeLapseFinished joins it).
@@ -1055,6 +1054,7 @@ void Session::stop(std::string reason, bool resumeWatch)
     // Safety rule 8: no guiding without frames. Only pulses were sent, so nothing is undone.
     guider_.endGuiding("The stream stopped (" + reason + ").");
     finishClips(reason);
+    setLockedLunarSolve(std::nullopt); // The clip in hand still got its place on the Moon.
     if (tuneWatch_.busy())
     {
         tuneWatch_.stopped("the stream stopped");

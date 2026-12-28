@@ -1,5 +1,6 @@
 #include "recording/report_cards.h"
 
+#include "display/lunar_atlas.h"
 #include "recording/flash_light_curve.h"
 #include "recording/nightly_report_style.h"
 
@@ -40,6 +41,7 @@ constexpr int kCardMaxSide = 640;   // the card's overview, a display copy
 constexpr int kSheetMaxSide = 720;  // the worksheet's trigger picture on the event page
 constexpr int kPageMaxBytes = 200000;
 constexpr size_t kSparkPoints = 240;
+constexpr int kDigestVersion = 2; // 2: the place on the Moon
 const QString kCardStem = QStringLiteral("00_overview_card");
 
 QString overviewField(const Clip& clip, const QString& key)
@@ -374,13 +376,43 @@ QString neighbourReading(const QJsonObject& n)
     return notes.join("; ");
 }
 
-QString lunarPositionNote(const QJsonObject& solve)
+// Where the flash of a worksheet is on the Moon, from the position that is saved in it. Its
+// own page works it out in the same way. Empty without a position, or outside the disk.
+std::optional<SelenographicCoord> flashPlace(const QJsonObject& data, const QJsonObject& solve)
+{
+    const QJsonObject saved = solve.value("local_solve").toObject().value("view").toObject();
+    const double width = data.value("width_px").toDouble(), height = data.value("height_px").toDouble();
+    if (saved.isEmpty() || !data.value("trigger_stack_registered").toBool(true) || width <= 0 || height <= 0) return std::nullopt;
+    LunarView view;
+    view.valid = true;
+    view.cx = saved.value("cx").toDouble();
+    view.cy = saved.value("cy").toDouble();
+    view.radiusPx = saved.value("R").toDouble();
+    view.rhoDeg = saved.value("rho").toDouble();
+    view.parity = saved.value("par").toInt(1);
+    view.lon0Deg = saved.value("lon0").toDouble();
+    view.lat0Deg = saved.value("lat0").toDouble();
+    const double sx = solve.value("width").toDouble(width) / width, sy = solve.value("height").toDouble(height) / height;
+    return view.unproject((data.value("x").toDouble() - data.value("trigger_stack_dx").toDouble() + 0.5) * sx,
+        (data.value("y").toDouble() - data.value("trigger_stack_dy").toDouble() + 0.5) * sy);
+}
+
+QString lunarPositionNote(const QJsonObject& data, const QJsonObject& solve)
 {
     const QString status = solve.value("local_solve_status").toString();
-    if (status == "solved" && !solve.value("local_solve").toObject().value("is_local").toBool(true))
-        return "Position from the coordinates locked with SkySolver. The worksheet gives the place on the Moon; check its crater labels.";
     if (status == "solved")
-        return "Offline match against the NASA LRO maps. The worksheet gives the place on the Moon; check its crater labels.";
+    {
+        const QJsonObject local = solve.value("local_solve").toObject();
+        QString by = local.value("is_local").toBool(true) ? "Compared with the NASA LRO maps" : "Compared by SkySolver";
+        if (local.value("path").toString().endsWith("-locked")) by += ", with the coordinates found before the flash";
+        if (local.value("undated_estimate").toBool()) by += ". An estimate, because the time of the recording is not known";
+        by += ". The worksheet shows the crater names on the picture: check that they fit.";
+        const auto place = flashPlace(data, solve);
+        if (!place) return "The Moon was found, but not the place of the flash on it. " + by;
+        LunarView view;
+        view.scaleKmPerPx = local.value("scale_km_px").toDouble() * solve.value("width").toDouble() / std::max(1.0, data.value("width_px").toDouble());
+        return QString("%1. Good to about %2 km, an estimate. %3").arg(lunarPlaceText(*place)).arg(lunarPositionErrorKm(view), 0, 'f', 0).arg(by);
+    }
     const QString note = solve.value("local_solve_note").toString();
     if (!note.isEmpty()) return note;
     return status.isEmpty() ? QString() : status;
@@ -436,7 +468,7 @@ QJsonObject sheetDigest(const Assets& assets, const Clip& clip, const QString& s
         if (in.open(QIODevice::ReadOnly))
         {
             const QJsonObject digest = QJsonDocument::fromJson(in.readAll()).object();
-            if (digest.value("version").toInt() == 1) return digest;
+            if (digest.value("version").toInt() == kDigestVersion) return digest;
         }
     }
     QFile file(source.absoluteFilePath());
@@ -448,7 +480,7 @@ QJsonObject sheetDigest(const Assets& assets, const Clip& clip, const QString& s
     const QJsonArray stored = header.value("photometry").toObject().value("channels").toArray();
     // A worksheet saved before SeleneWatch stored its results gets them the same way now.
     const FlashCurve curve = stored.isEmpty() ? flashCurve(input, 0) : storedFlashCurve(stored.first().toObject());
-    QJsonObject digest{{"version", 1}, {"channel", input.frames.empty() ? QString() : flashChannelNames(input).value(0)},
+    QJsonObject digest{{"version", kDigestVersion}, {"channel", input.frames.empty() ? QString() : flashChannelNames(input).value(0)},
                        {"stored", !stored.isEmpty()},
                        {"x", header.value("x")}, {"y", header.value("y")}, {"width_px", header.value("width_px")}};
     const auto value = [](const std::vector<std::optional<double>>& v, std::optional<size_t> i) {
@@ -480,7 +512,9 @@ QJsonObject sheetDigest(const Assets& assets, const Clip& clip, const QString& s
         flags << "detector stabilization: " + st;
     digest["flags"] = QJsonArray::fromStringList(flags);
     digest["reading"] = neighbourReading(header.value("neighbours").toObject());
-    digest["lunar"] = lunarPositionNote(scriptJson(html, "solve_images"));
+    const QJsonObject solve = scriptJson(html, "solve_images");
+    digest["lunar"] = lunarPositionNote(header, solve);
+    if (const auto place = flashPlace(header, solve)) digest["place"] = lunarPlaceText(*place);
     digest["spark"] = sparkOf(curve, input);
     // The worksheet's trigger picture, as a display copy for the event page.
     QImage image = QImage::fromData(worksheetImage(html));
@@ -1208,17 +1242,17 @@ QString motionSection(const Gallery& gallery, const Event& event)
     return "<details class='sec' open><summary>Motion</summary>" + body + "</details>";
 }
 
-// The best worksheet of an event, for its card: the highest peak SNR.
-std::optional<double> bestSheetSnr(const Assets& assets, const Gallery& gallery, const Event& event)
+// The best worksheet of an event, for its card: the highest peak SNR. Empty when there is none.
+QJsonObject bestSheet(const Assets& assets, const Gallery& gallery, const Event& event)
 {
-    std::optional<double> best;
+    QJsonObject best;
     for (size_t c : event.clips)
     {
         const Clip& clip = clipAt(gallery, c);
         for (const QString& sheet : clipSheetNames(QDir(QDir(assets.watchRoot).filePath(clip.path))))
         {
-            const QJsonValue snr = sheetDigest(assets, clip, sheet).value("peak_snr");
-            if (snr.isDouble() && (!best || snr.toDouble() > *best)) best = snr.toDouble();
+            const QJsonObject d = sheetDigest(assets, clip, sheet);
+            if (best.isEmpty() || d.value("peak_snr").toDouble(-1e9) > best.value("peak_snr").toDouble(-1e9)) best = d;
         }
     }
     return best;
@@ -1239,8 +1273,10 @@ QString eventLine(const Assets& assets, const Gallery& gallery, const Event& eve
         const QString end = last.triggers.isEmpty() ? QString() : field(" " + last.triggers.back(), "trigger_time");
         parts << QString("%1 clips, %2 – %3 UTC").arg(event.clips.size()).arg(shortTime(timeOf(first)), shortTime(end));
     }
-    if (const auto snr = bestSheetSnr(assets, gallery, event))
-        parts << "best worksheet peak " + QString::number(*snr, 'f', 1) + " σ";
+    const QJsonObject best = bestSheet(assets, gallery, event);
+    if (const QJsonValue snr = best.value("peak_snr"); snr.isDouble())
+        parts << "best worksheet peak " + QString::number(snr.toDouble(), 'f', 1) + " σ";
+    if (const QString place = best.value("place").toString(); !place.isEmpty()) parts << "at " + place;
     return parts.join(" · ");
 }
 

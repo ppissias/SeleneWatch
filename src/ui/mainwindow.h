@@ -936,6 +936,9 @@ private:
     double flashesOverlayDriftDx_{0.0};
     double flashesOverlayDriftDy_{0.0};
     bool flashesSolveWasLost_{false};
+    // The camera was opened again, for Monitoring or with other settings: the coordinates
+    // that the observer had are found again once the stabilization holds the Moon.
+    bool flashesSolveAgain_{false};
     double flashesLastCumDx_{0.0};
     double flashesLastCumDy_{0.0};
     CollabImageTrack flashesTrack_;

@@ -8,6 +8,9 @@
 #include "ui/mainwindow.h"
 #include "ui/preview_widget.h"
 
+#include <QtCore/QDirIterator>
+#include <QtCore/QElapsedTimer>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QSettings>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QUuid>
@@ -21,6 +24,8 @@
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QToolButton>
 
+#include <algorithm>
+#include <cmath>
 #include <functional>
 
 using Mark = ReadyStep::Mark;
@@ -67,6 +72,7 @@ private slots:
     void aGroupNeedsTheCoordinates();
     void theLightsMeanNothingForARecording();
     void leadsThroughTheWindow();
+    void theCoordinatesReachTheReport();
     void belongsToTheFlashesOnly();
 };
 
@@ -263,6 +269,110 @@ void FlashReadyTest::leadsThroughTheWindow()
     QTRY_COMPARE_WITH_TIMEOUT(label("readyNoiseMark"), QString("↻"), 10000);
     QTRY_COMPARE(label("readyBrightnessMark"), QString("↻"));
     qInfo() << before << "then" << button->text();
+}
+
+// Start monitoring opens a camera again. The coordinates that were found in Preview are then
+// found again without a click. They stand in the page of each flash and in the report, also
+// for a flash whose clip was still open when the observer stopped.
+void FlashReadyTest::theCoordinatesReachTheReport()
+{
+    QSettings settings;
+    settings.clear();
+    settings.setValue("simulatedCamera/age", 3.1);
+    settings.setValue("simulatedCamera/aperture", 80);
+    settings.setValue("simulatedCamera/focalLength", 380); // The whole Moon is in the picture.
+    settings.setValue("guiding/mountKind", 0);
+    QTemporaryDir output;
+    MainWindow window(nullptr, output.path());
+    window.setTestingTools(true);
+    ObservingSite place;
+    place.latitudeDeg = 41.2;
+    place.longitudeDeg = 12.9;
+    place.apertureMm = 80;
+    place.focalLengthMm = 380;
+    window.applySite(place, false, {});
+    auto* source = window.findChild<QComboBox*>("sourceComboBox");
+    source->setCurrentIndex(source->findData("simulated"));
+    emit source->activated(source->currentIndex());
+    window.show();
+    window.findChild<SimulatedCameraPanel*>()->controls()->setControlValue(0, 40000);
+    window.findChild<QPushButton*>("startButton")->click();
+
+    auto* determine = window.findChild<QPushButton*>("determineLunarCoordsButton");
+    const auto status = [&] { return window.findChild<QLabel*>("lunarCoordsStatusLabel")->text(); };
+    QTRY_VERIFY2_WITH_TIMEOUT(determine->isEnabled(), qPrintable(status()), 15000);
+    QElapsedTimer timer;
+    timer.start();
+    determine->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(status().startsWith("Locked ("), qPrintable(status()), 25000);
+    qInfo() << "found after" << timer.restart() << "ms:" << status();
+
+    window.findChild<QDoubleSpinBox*>("historySeconds")->setValue(1);
+    window.findChild<QDoubleSpinBox*>("postSeconds")->setValue(3);
+    window.findChild<QPushButton*>("monitoringButton")->click();
+    QVERIFY2(status().startsWith("The camera was opened again."), qPrintable(status()));
+    QTRY_VERIFY2_WITH_TIMEOUT(status().startsWith("Locked ("), qPrintable(status()), 25000);
+    qInfo() << "there again after" << timer.elapsed() << "ms:" << status();
+
+    // One flash with a complete clip, and one whose clip is open at the end.
+    const auto pages = [&] {
+        QStringList found;
+        for (QDirIterator it(output.path(), {"flash-1.html"}, QDir::Files, QDirIterator::Subdirectories); it.hasNext();) found << it.next();
+        found.sort();
+        return found;
+    };
+    const auto read = [](const QString& path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+    };
+    window.findChild<QDoubleSpinBox*>("blipAmplitudeSpinBox")->setValue(5000);
+    auto* preview = window.findChild<PreviewWidget*>();
+    QTest::mouseClick(preview, Qt::LeftButton, Qt::NoModifier, preview->imageRect().center()); // Dark ground at this age.
+    auto* flash = window.findChild<QPushButton*>("injectBlipButton");
+    QTRY_VERIFY(flash->isEnabled());
+    flash->click();
+    QTRY_COMPARE_WITH_TIMEOUT(pages().size(), 1, 15000);
+    QTRY_VERIFY(flash->isEnabled());
+    flash->click();
+    QTest::qWait(1000);
+    window.findChild<QPushButton*>("stopButton")->click();
+    QTRY_COMPARE_WITH_TIMEOUT(pages().size(), 2, 15000);
+    const auto report = [&] {
+        QDirIterator it(output.path(), {"report.html"}, QDir::Files, QDirIterator::Subdirectories);
+        return it.hasNext() ? it.next() : QString();
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(!report().isEmpty(), 15000);
+
+    QList<QPointF> places;
+    for (const QString& page : pages())
+    {
+        const QString html = read(page);
+        QVERIFY2(html.contains("\"path\":\"local-locked\""), qPrintable(html.section("local_solve_status", 1).left(200)));
+        QVERIFY(html.contains("[\"Copernicus\",") && !html.contains("@@"));
+        const QString metadata = read(QFileInfo(page).dir().filePath("event.txt"));
+        const auto saved = QRegularExpression("lunar_solve: locked lat=(\\S+) lon=(\\S+)").match(metadata);
+        QVERIFY2(saved.hasMatch(), qPrintable(metadata));
+        places.append({saved.captured(1).toDouble(), saved.captured(2).toDouble()});
+        if (const QString folder = qEnvironmentVariable("SELENEWATCH_READY_PICTURES"); !folder.isEmpty()) QFile::copy(page, folder + "/flash-1.html");
+    }
+    // "at 2.73° N, 6.86° E, 41 km from Triesnecker" on both cards, and in the details of each flash.
+    const QRegularExpression onTheCard(R"(at (\d+\.\d\d)° ([NS]), (\d+\.\d\d)° ([EW]), \d+ km from [A-Z])");
+    const QString cards = read(report());
+    QVERIFY2(cards.count(onTheCard) >= 2, qPrintable(cards.section("class='evline'", 1).left(400)));
+    for (auto it = onTheCard.globalMatch(cards); it.hasNext();)
+    {
+        const auto card = it.next();
+        const QPointF shown(card.captured(1).toDouble() * (card.captured(2) == "N" ? 1 : -1), card.captured(3).toDouble() * (card.captured(4) == "E" ? 1 : -1));
+        QVERIFY2(std::ranges::any_of(places, [&](const QPointF& place) { return std::hypot(place.x() - shown.x(), place.y() - shown.y()) < 0.1; }),
+            qPrintable(card.captured()));
+        qInfo() << card.captured();
+    }
+    int details = 0;
+    for (QDirIterator it(QFileInfo(report()).dir().filePath("events"), {"event-*.html"}, QDir::Files); it.hasNext();)
+        details += read(it.next()).count(QRegularExpression("Lunar position</span><span class='v'>\\d+\\.\\d\\d° [NS].* with the coordinates found before the flash"));
+    QVERIFY2(details >= 2, qPrintable(QString::number(details)));
+    if (const QString folder = qEnvironmentVariable("SELENEWATCH_READY_PICTURES"); !folder.isEmpty())
+        QVERIFY(QFile::copy(report(), folder + "/report.html") || QFile::exists(folder + "/report.html"));
 }
 
 void FlashReadyTest::belongsToTheFlashesOnly()

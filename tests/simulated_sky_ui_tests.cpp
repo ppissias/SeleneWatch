@@ -330,6 +330,17 @@ void SimulatedSkyUiTest::saysWhyThereAreNoStars()
         const Dome dome("ASCOM.GS.Sky.Telescope");
         QTRY_VERIFY2(dome.note().contains("never reads a real mount"), qPrintable(dome.note()));
     }
+    // The program of a simulator does not open by itself: that waits for Connect.
+    for (const char* simulator : {"ASCOM.Simulator.Telescope", "EQMOD_SIM.Telescope"})
+    {
+        const Dome dome(simulator);
+        QTRY_VERIFY2(dome.note().contains("Press Connect under Guiding, and it shows the stars where " + QString(simulator)), qPrintable(dome.note()));
+        auto* picture = dome.panel->findChild<QComboBox*>("simulatedPicture");
+        picture->setCurrentIndex(picture->findData(int(SimulatedPicture::Moon)));
+        emit picture->activated(picture->currentIndex());
+        QTRY_VERIFY2(dome.note().contains("Press Connect under Guiding, and it follows " + QString(simulator)), qPrintable(dome.note()));
+        QVERIFY(dome.window->findChild<QPushButton*>("connectMountButton")->isEnabled());
+    }
 }
 
 void SimulatedSkyUiTest::solvesWhereTheSimulatorPoints_data()
@@ -347,7 +358,9 @@ void SimulatedSkyUiTest::solvesWhereTheSimulatorPoints()
     const QString simulator = qEnvironmentVariable("SELENEWATCH_TEST_ASCOM_SIM");
     if (simulator.isEmpty() || astap().isEmpty()) QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM, and install ASTAP with D50");
     const Dome dome(simulator);
-    QTRY_VERIFY2_WITH_TIMEOUT(dome.note().contains("shows the stars where"), qPrintable(dome.note()), 15000);
+    QTRY_VERIFY2(dome.note().contains("Press Connect under Guiding"), qPrintable(dome.note()));
+    dome.window->findChild<QPushButton*>("connectMountButton")->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(dome.note().contains("The picture shows the stars where"), qPrintable(dome.note()), 15000);
     // A longitude that is not the simulator's own is said.
     QVERIFY2(dome.note().contains("differs from yours"), qPrintable(dome.note()));
     dome.panel->findChild<QDoubleSpinBox*>("simulatedAxisUp")->setValue(up);
@@ -412,10 +425,16 @@ void SimulatedSkyUiTest::solvesWhereTheSimulatorPoints()
     qInfo("%.1f east and %.1f north of where it looked %.1f s ago", along, north, ago);
     QVERIFY(std::hypot(along, north) < 2);
 
-    // Another source: the thread that asks the simulator ends.
+    // Disconnect, or another source: the thread that asks the simulator ends.
     dome.window->findChild<QPushButton*>("stopButton")->click();
     QTRY_VERIFY(dome.window->findChild<QPushButton*>("startButton")->isEnabled());
     QTest::qWait(1500); // The threads of the preview end first.
+    if (up != 0)
+    {
+        dome.window->findChild<QPushButton*>("disconnectMountButton")->click();
+        QTRY_VERIFY2(dome.note().contains("Press Connect under Guiding"), qPrintable(dome.note()));
+        return; // The mount's own threads end now too, so they are not counted.
+    }
     const int following = threads();
     dome.choose("synthetic");
     QTRY_VERIFY2_WITH_TIMEOUT(threads() < following, qPrintable(QString::number(following)), 1000);

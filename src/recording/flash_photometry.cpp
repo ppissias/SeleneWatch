@@ -231,6 +231,16 @@ QJsonObject localSolveToJson(const LunarView& lv, const MoonSolveStack& solveSta
         {"view", viewObj},
     };
 }
+
+// The craters with a name, for the page: [name, longitude, latitude]. The report
+// names the nearest one from the same list.
+QByteArray namedCraters()
+{
+    QJsonArray craters;
+    for (const LunarFeature& f : lunarCatalog())
+        if (f.kind == LunarFeatureKind::Crater) craters.append(QJsonArray{QString::fromUtf8(f.name), f.lonDeg, f.latDeg});
+    return QJsonDocument(craters).toJson(QJsonDocument::Compact).replace("<", "\\u003c");
+}
 } // namespace
 
 QString writeFlashPhotometry(const QDir& folder, const EventClip& clip,
@@ -364,7 +374,7 @@ try
             if (!usedLockedSolve)
             {
                 if (stackRef->testSource)
-                    ineligibleReason = QStringLiteral("Synthetic test source.");
+                    ineligibleReason = QStringLiteral("A test source: the place on the Moon is known only when Determine Lunar Coordinates was used before the flash.");
                 else if (solveStack.width < 300 || solveStack.height < 240)
                     ineligibleReason = QStringLiteral("Frame smaller than 300x240.");
                 else if (defaultLunarMapDirectory().isEmpty())
@@ -527,6 +537,7 @@ try
                                       ? QByteArray{}
                                       : markedFrame(**triggerFrame, t.peakX, t.peakY, radius, inner, outer));
         html.replace("@@SOLVE_IMAGES@@", solveImagesJson);
+        html.replace("@@CRATERS@@", namedCraters());
         const auto slot = html.indexOf("@@DATA@@");
         if (slot < 0)
             return "invalid flash review template";

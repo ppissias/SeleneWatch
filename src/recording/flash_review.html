@@ -532,10 +532,11 @@ function unprojectFromImage(view,px,py){
     return {lat:lat/DEG,lon};
 }
 
-function nearestLandmark(lonDeg,latDeg){
+const CRATERS=@@CRATERS@@;
+function nearestCrater(lonDeg,latDeg){
     let best=null;
     const lat1=latDeg*DEG,lon1=lonDeg*DEG;
-    for(const [name,lo,la] of LANDMARKS){
+    for(const [name,lo,la] of CRATERS){
         const lat2=la*DEG,lon2=lo*DEG;
         const dlat=lat2-lat1,dlon=lon2-lon1;
         const a=Math.sin(dlat/2)**2+Math.cos(lat1)*Math.cos(lat2)*Math.sin(dlon/2)**2;
@@ -636,7 +637,7 @@ function renderSolveSummary(){
         addKvRow(tbl,"Coordinate accuracy","Estimated — capture UTC unknown; "+librationText(plateSolve),true);
     else if(plateSolve.is_local===false && plateSolve.path!=="skysolver-locked")
         addKvRow(tbl,"Coordinate accuracy","Online service (timing provenance not reported by service)");
-    addKvRow(tbl,"Nearest named feature",plateSolve.nearest_feature||"Unavailable");
+    addKvRow(tbl,"Nearest crater with a name",plateSolve.nearest_feature||"Unavailable");
     const scaleText=plateSolve.native_scale_km_px!=null
         ?plateSolve.native_scale_km_px.toFixed(3)+" km/px (native)"+(plateSolve.scale_check?" · "+plateSolve.scale_check:"")
         :"Unavailable";
@@ -681,7 +682,7 @@ async function querySkySolver(key){
     const nativeScale=res.scale_km_px!=null?res.scale_km_px*trig.sx:null;
     const scaleCheck=evaluateScaleCheck(nativeScale);
     const coord=trig.registered?unprojectFromImage(view,trig.x,trig.y):null;
-    const near=coord?nearestLandmark(coord.lon,coord.lat):null;
+    const near=coord?nearestCrater(coord.lon,coord.lat):null;
     return {
         service:"skysolver.app/api/v1/solve/moon",is_local:false,
         variant:key,solved:!!res.solved,verdict:res.verdict||"unsure",path:res.path||"none",
@@ -766,7 +767,7 @@ function initSolveSection(){
         const nativeScale=ls.scale_km_px!=null?ls.scale_km_px*trig.sx:null;
         const scaleCheck=evaluateScaleCheck(nativeScale);
         const coord=trig.registered?unprojectFromImage(ls.view,trig.x,trig.y):null;
-        const near=coord?nearestLandmark(coord.lon,coord.lat):null;
+        const near=coord?nearestCrater(coord.lon,coord.lat):null;
         plateSolve={
             service:ls.service||"local-offline (NASA LRO/LOLA)",is_local:ls.is_local!==false,
             variant:ls.variant||"clahe",solved:!!ls.solved,verdict:ls.verdict||"verified",path:ls.path||"local",

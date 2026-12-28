@@ -969,7 +969,11 @@ SeleneWatch can find out which part of the Moon the camera sees. Each flash then
 
 The coordinates then follow the drift of the Moon by themselves. If the stabilization breaks, or you change the lock box, SeleneWatch says **Lost**. Click the button again when it has locked.
 
-**After a flash.** Without locked coordinates, SeleneWatch tries to find the place from the frames of each clip when the clip is complete. This takes a little longer, and [Watch together](#watch-lunar-flashes-together-experimental) works best with the coordinates locked in advance.
+**You can find them in Preview, before the watch.** **Start monitoring** opens a camera again, and so does a change of its settings that needs a new start. The stabilization then begins anew, and SeleneWatch finds the coordinates again by itself: it adds up another 120 frames, about 12 seconds with a camera of 25 frames a second. Until then the line says so, and a flash is treated as without coordinates. If the second try fails, the line says why, and you can click the button.
+
+**In the report.** The card of an event gives the place of its best flash, for example *at 2.73° N, 6.86° E, 41 km from Triesnecker*. **Event details ↗** has it for each flash, with an estimate of how far it can be off, and says how it was found. The distance is to the centre of the nearest crater with a name in SeleneWatch's list.
+
+**After a flash.** Without locked coordinates, SeleneWatch tries to find the place from the frames of each clip when the clip is complete. It does not try this with the simulated camera and other test sources: they need the coordinates before the flash. This takes a little longer, and [Watch together](#watch-lunar-flashes-together-experimental) works best with the coordinates locked in advance.
 
 **Solver** says who does the comparison:
 
@@ -978,6 +982,8 @@ The coordinates then follow the drift of the Moon by themselves. If the stabiliz
 | **Local only** (start) | Uses the maps in the program | Nothing |
 | **Local -> SkySolver fallback** | Asks the website skysolver.app if the local maps give no answer | One stretched picture, at most 1280 pixels wide or high |
 | **SkySolver only** | Always asks the website | The same picture |
+
+When the coordinates are found again after a new start, the website gets a new picture if this solver asks it.
 
 The saved video frames are never changed or sent.
 
@@ -1602,7 +1608,7 @@ The report of a flash watch helps you go through the evening quickly: it measure
 **A quick way through a night:**
 
 1. Click **High confidence**, then **Review neighbouring light**. Look at each card.
-2. For an interesting one, open **Event details ↗** and then **Open worksheet** ([The flash page](#the-flash-page)).
+2. For an interesting one, open **Event details ↗** and then **Open worksheet** ([The flash page](#the-flash-page)). The card already gives its place on the Moon when that is [known](#lunar-coordinates).
 3. Play the original frames with **Open in SeleneWatch**.
 4. Look through **Other events** too. A real flash can last just one frame, and then there is little evidence in one recording.
 5. Compare the time with another observer's.
@@ -1800,7 +1806,7 @@ The usual camera controls are in its panel. Below them, **Simulated telescope an
 
 **Lost frames are real.** The simulated camera does not lose frames on purpose. Like a real one, it goes on while SeleneWatch is busy, keeps a few frames, and then loses some and counts them (**SDK drops**). Many of them mean that this computer cannot keep up with these settings: use fewer pixels, a longer exposure, or switch **Enhanced flash detection (experimental)** off.
 
-**The picture moves with the mount** that you choose under **Guiding**: with the **Simulated mount**, or with an **ASCOM telescope** when you choose the simulator of the ASCOM Platform (`ASCOM.Simulator.Telescope`). The picture then follows its pulses and slews. It never follows a real mount. Two settings of that simulator matter:
+**The picture moves with the mount** that you choose under **Guiding**: with the **Simulated mount**, or with an **ASCOM telescope** when you choose the simulator of the ASCOM Platform (`ASCOM.Simulator.Telescope`). The picture then follows its pulses and slews. It never follows a real mount. **Press Connect under Guiding first:** only then does SeleneWatch open the simulator, and until then the picture stands still. After **Disconnect** the Moon stands in the middle again. Two settings of that simulator matter:
 
 - **Switch its tracking on.** It is off after every start, and the Moon then runs out of the picture.
 - **Lower its guide rate.** With the usual 15″ per second, SeleneWatch refuses to calibrate at normal frame rates, because one pulse would move the picture too fast. 10″ per second worked with an 80 mm telescope of 600 mm.
@@ -1813,7 +1819,7 @@ With **Picture: Stars** the camera shows the star field where a simulated telesc
 
 1. **[ASTAP](https://www.hnsky.org/astap.htm) with its star database D50,** chosen under **Settings → Configure plate solving…**. The stars come from that database on your PC. SeleneWatch does not bring one along.
 2. **Your place** under **Settings → Site & instrument…**.
-3. **A telescope simulator of ASCOM or EQMOD** under **Guiding**, with its tracking on. SeleneWatch's own **Simulated mount** is not enough, because it does not know where it points. A real mount is never read.
+3. **A telescope simulator of ASCOM or EQMOD** under **Guiding**, connected and with its tracking on. The stars appear after **Connect**. SeleneWatch's own **Simulated mount** is not enough, because it does not know where it points. A real mount is never read.
 
 The line below the controls says what is missing, or that the picture follows the simulator. Start **Preview**, set an exposure of about one or two seconds, and choose **Settings → Configure plate solving… → Test plate solving…**.
 
@@ -1827,7 +1833,7 @@ The line below the controls says what is missing, or that the picture follows th
 With the simulated stars and a telescope simulator you can go through the whole [polar alignment](#polar-alignment-assistant) at your desk, also by day. No real mount moves. You set how crooked the simulated mount stands, so you can see whether the assistant finds it.
 
 1. Prepare the camera as above: **Picture: Stars**, ASTAP, your place, and the telescope simulator under **Guiding**.
-2. Set **Polar axis too high** and **Polar axis too far east**, for example 30′ and −45′. Start **Preview** with an exposure of about one second.
+2. Set **Polar axis too high** and **Polar axis too far east**, for example 30′ and −45′. Start **Preview** with an exposure of about one second. There are no stars yet: they come when the simulator is connected in the next step.
 3. Press **Polar alignment** in the **Tools** bar. The window says **Simulation**. Press **Connect**, then **Prepare the simulator**. That gives the simulator your place, switches its tracking on and turns it to pole home. The simulator keeps your place afterwards. If it refuses the place, the window says so beside **Home position**: enter your latitude and longitude in the simulator's own setup, or switch on **Allow Site Writes** in EQMOD.
 4. Press **Check home and review slews** and go on as with a real mount: confirm, approve each slew, and wait for the three solves.
 5. In the last window, turn the **Simulated knobs** as the assistant asks. Each press moves the axis by 1′, 10′ or 1°, and a button that you hold down repeats. The two values in the camera's panel change with them: when both are near 0, the simulated mount stands straight.

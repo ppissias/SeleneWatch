@@ -1351,6 +1351,19 @@ QString formatSelenographicCoord(const SelenographicCoord& coord)
     return lat + ", " + lon;
 }
 
+QString lunarPlaceText(const SelenographicCoord& coord)
+{
+    const LunarFeature* nearest = nullptr;
+    double km = 0;
+    for (const LunarFeature& f : lunarCatalog())
+    {
+        if (f.kind != LunarFeatureKind::Crater) continue;
+        const double distance = lunarSurfaceDistanceKm(coord.lonDeg, coord.latDeg, f.lonDeg, f.latDeg);
+        if (!nearest || distance < km) nearest = &f, km = distance;
+    }
+    return formatSelenographicCoord(coord) + (nearest ? QString(", %1 km from %2").arg(km, 0, 'f', 0).arg(nearest->name) : QString());
+}
+
 QString lunarFeatureKindName(LunarFeatureKind kind)
 {
     switch (kind)
