@@ -12,6 +12,9 @@
 [[nodiscard]] SetupPrediction polarPrediction(const PolarPlan& plan, const MountPointing& home,
     const PolarDeparture& departure);
 
+// Whether a solved exposure began after that moment, is recent, and has consistent clocks.
+[[nodiscard]] bool freshExposure(const PolarSample& sample, std::chrono::steady_clock::time_point after);
+
 // One immutable polar plan. The caller owns the Guider and polls on
 // one thread. approve() starts one move, and only on the named connection.
 // Supply one fresh exposure per solve request, in degrees and UTC. The run

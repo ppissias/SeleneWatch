@@ -195,6 +195,8 @@ bool MeasurePanel::showingArea() const
     return tabs_->currentIndex() == 0;
 }
 
+void MeasurePanel::openTab(bool area) { tabs_->setCurrentIndex(area ? 0 : 1); }
+
 void MeasurePanel::setDrawing(bool on)
 {
     const QSignalBlocker blocked(draw_);

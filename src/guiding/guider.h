@@ -41,6 +41,12 @@ struct PredictedFlip : std::runtime_error
     using std::runtime_error::runtime_error;
 };
 
+// Feature-129. A place for one slew, in the mount's own coordinates.
+struct SlewTarget
+{
+    double raDeg, decDeg;
+};
+
 // Outcome of one setup command. Stopped requires fresh standstill
 // readings after abort. Unknown blocks further turns until disconnection.
 struct SetupResult
@@ -175,6 +181,8 @@ public:
     // One idle, read-only snapshot on the owning thread. Poll the future
     // without blocking the GUI. A failed driver read rethrows on get().
     [[nodiscard]] std::future<MountPointing> requestPointing(std::optional<SetupPrediction> prediction = {});
+    // The same, with the side of the pier on which a slew there would end.
+    [[nodiscard]] std::future<MountPointing> requestPointing(SlewTarget target);
     // One relative RA turn in degrees, west positive. The approved reading
     // names the connection that may move. No queue or implicit retry.
     [[nodiscard]] std::future<SetupResult> requestSetupTurn(MountPointing approved, double westDeg);
@@ -183,12 +191,17 @@ public:
     // tracking since then is accepted at home.
     [[nodiscard]] std::future<SetupResult> requestSetupDeparture(MountPointing home,
         double westDeg, double targetDecDeg, std::optional<MountPointing> verifiedHome = {});
+    // Feature-129. One slew to any place. The mount may change its side of the pier, but
+    // only as the approved reading said (MountPointing::destination).
+    [[nodiscard]] std::future<SetupResult> requestSlew(MountPointing approved, SlewTarget target);
+    // Ends a requested slew. After a stop that could not be confirmed it sends the abort
+    // once more, each time that it is called.
     void abortSetupTurn();
     // Feature-121: without a lock, it first takes the automatic one from the next frame.
     void requestCalibration();
-    // Any thread. A physical polar adjustment invalidates the previous
-    // guide calibration and lock. No command goes to the mount.
-    void discardForPolarAlignment();
+    // Any thread. Before supervised slews: another place in the sky, or an adjusted polar
+    // axis, needs a new guide calibration and lock. No command goes to the mount.
+    void discardForSlews();
     void requestGuiding(bool on);
     void setTolerance(double pixels);
     void setGiveUpTolerance(double pixels);
@@ -222,6 +235,7 @@ private:
         double westDeg;
         std::optional<double> departureDec;
         std::optional<MountPointing> verifiedHome;
+        std::optional<SlewTarget> target; // Instead of a turn of the polar alignment.
         std::chrono::steady_clock::time_point submitted;
         std::promise<SetupResult> reply;
     };
@@ -236,7 +250,9 @@ private:
         bool disconnect{false};
         std::optional<std::promise<MountPointing>> pointing;
         std::optional<SetupPrediction> prediction;
+        std::optional<SlewTarget> destination;
         std::optional<SetupRequest> setup;
+        bool abortAgain{false};
         bool calibrate{false};
         bool discardCalibration{false};
         std::optional<bool> guide;
@@ -254,6 +270,9 @@ private:
 
     void run(std::stop_token stopToken);
     std::future<SetupResult> submitSetup(SetupRequest request);
+    std::future<MountPointing> submitPointing(std::optional<SetupPrediction> prediction, std::optional<SlewTarget> target);
+    // Unknown when the driver does not say.
+    [[nodiscard]] PierSide predictedSide(SetupMotion& motion, SlewTarget target);
     [[nodiscard]] MountPointing readPointing(bool updateState = false);
     [[nodiscard]] SetupResult performSetupTurn(const SetupRequest& request, std::stop_token shutdown);
     void handleMountRequests(Requests& requests, bool recording);

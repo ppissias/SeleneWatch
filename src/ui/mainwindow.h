@@ -12,7 +12,9 @@
 #include "sources/frame_source.h"
 #include "session/session.h"
 #include "remote/status_page.h"
+#include "ui/flash_ready.h"
 #include "ui/measure_panel.h"
+#include "ui/polar_alignment_dialog.h"
 #include "ui/remote_status_dialog.h"
 #include "ui/widgets/theme.h"
 #include "ui/widgets/workspace_mode.h"
@@ -60,6 +62,7 @@ class RecordingSource;
 class SyntheticFrameSource;
 class CaptureStorageDialog;
 class DetectionPanel;
+class FlashReadyDialog;
 class DisplayPanel;
 class HistogramPanel;
 class GuidingPanel;
@@ -100,8 +103,15 @@ inline constexpr bool kPolarAlignmentEnabled = false;
 inline constexpr const char* kPolarAlignmentDisabledTip =
     "The polar alignment assistant is still under test and is switched off in this release.";
 
-// Feature-124: the assistant with drawn stars and a telescope simulator, beside the
-// testing tools. False takes it out of a release.
+// Feature-129, the same for Go to the Moon: true lets its Tools button and Session →
+// Go to the Moon… open it for a real mount. It is on while the maintainer tries it.
+// Set it to false for the packages that are published, until it has worked on a real mount.
+inline constexpr bool kMoonSlewEnabled = true;
+inline constexpr const char* kMoonSlewDisabledTip =
+    "Go to the Moon is still under test and is switched off in this release.";
+
+// Feature-124: both of them with drawn stars and a telescope simulator, beside the
+// testing tools. False takes this practice out of a release.
 inline constexpr bool kPolarSimulationEnabled = true;
 
 // The window: source selection, preview, controls, and status.
@@ -293,12 +303,33 @@ private:
     void followMountInSimulation();
     void forgetTelescopeSimulator();
     [[nodiscard]] QString starNote() const;
-    // Feature-124: whether the polar alignment assistant opens as practice. It needs the
+    // Feature-124: whether the polar alignment assistant and Go to the Moon open as practice. They need the
     // testing tools, the simulated camera with the stars, and a telescope simulator.
     [[nodiscard]] bool polarPractice() const;
-    void updatePolarEntry();
     void simulatorToPoleHome();
     [[nodiscard]] QString simulatorHomeProblem() const;
+    // In mainwindow_mount.cpp. What must stay the same while a window moves the telescope.
+    struct MountRun
+    {
+        uint64_t run;
+        CameraFamilyPanel* camera;
+        PlateSolveSettings solver;
+        GuideStatus guide;
+        ObservingSite site;
+        QSize frame;
+        bool simulated;
+        bool enabled; // For a real mount.
+    };
+    void updateMountTools();
+    void updateMountMarks();
+    [[nodiscard]] MountRun mountRun(bool simulated, bool enabled) const;
+    // Why the run cannot go on, or empty. moving: a mount that slews is no reason.
+    [[nodiscard]] QString mountRunProblem(const MountRun& run, bool moving) const;
+    [[nodiscard]] bool solverReady(const MountRun& run) const;
+    // The callbacks for the windows. They are used only while the window is open.
+    [[nodiscard]] PolarAlignmentDialog::Input mountRunInput(const MountRun& run);
+    [[nodiscard]] std::function<QString()> mountRunWatch(const MountRun& run) const;
+    void openMoonSlew();
     // Feature-119, in mainwindow_agent.cpp.
     void setupAgent(QHBoxLayout* row);
     void askMyAgent();
@@ -449,7 +480,7 @@ private:
     void configurePlateSolving(QWidget* parent);
     ObservingSite site_;
     PlateSolveSettings plateSolveSettings_;
-    QDialog* polar_ = nullptr;
+    QDialog* mountDialog_ = nullptr; // The open window that may move the telescope.
     PlateSolveDialog* plateSolve_ = nullptr;
     std::optional<PlateSolveSettings> testedSettings_;
     uint64_t testedRun_ = 0;
@@ -469,6 +500,19 @@ private:
     void updateCollabRecoveryReadiness();
     void onClipWritten(const ClipWriteResult& result);
     void onDetermineLunarCoordsClicked();
+    // Feature-131 (mainwindow_ready.cpp): exposure and gain of the camera. A recording has none.
+    struct CameraTuning
+    {
+        double exposureUs{0}, gain{0};
+        bool operator==(const CameraTuning&) const = default;
+    };
+    void setupFlashReady();
+    [[nodiscard]] std::optional<CameraTuning> cameraTuning() const;
+    void keepNoiseLevel(const TuneWatchStatus& status);
+    [[nodiscard]] FlashReadyFacts flashReadyFacts();
+    void updateFlashReady();
+    void openFlashReady();
+    void onReadyStep(FlashReadiness::Step step);
     void solveFlashesStack();
     void onFlashesSkySolverFinished(const LunarView& lv);
     void acceptFlashesLunarSolveResult(uint64_t gen, double baseDx, double baseDy,
@@ -596,6 +640,29 @@ private:
         std::vector<FramePtr> group;
     };
     std::optional<LimbRun> limbRun_;
+    // Feature-131, for Get ready: what was measured, and with which camera settings.
+    struct ReadyGround
+    {
+        double median{0}, high{0}; // Shares of full scale: the middle and the 95th percentile.
+        std::optional<CameraTuning> tuning;
+    };
+    struct ReadyNoise
+    {
+        std::vector<NoiseLevel> levels;
+        DetectionSettings settings;
+        std::optional<CameraTuning> tuning;
+    };
+    // How much of the measured area the mask covers, worked out once for each pair.
+    struct ReadyMasked
+    {
+        std::shared_ptr<const TuneArea> area;
+        DetectionMask mask;
+        double share{0};
+    };
+    std::optional<ReadyGround> readyGround_;
+    std::optional<ReadyNoise> readyNoise_;
+    ReadyMasked readyMasked_;
+    FlashReadyDialog* readyDialog_{nullptr};
     uint64_t limbGeneration_{0};
     // Feature-79: the box the observer drew over the limb, kept between runs.
     std::optional<QRect> limbBox_;
@@ -761,6 +828,8 @@ private:
     QToolButton* toolGuidingButton_{nullptr};
     QToolButton* toolPolarButton_{nullptr};
     QAction* polarAction_{nullptr};
+    QToolButton* toolMoonButton_{nullptr};
+    QAction* moonAction_{nullptr};
     QToolButton* toolDisplayButton_{nullptr};
     QWidget* tlViewGroup_{nullptr};
     QToolButton* tlViewLiveButton_{nullptr};

@@ -103,6 +103,7 @@ void MainWindow::setMeasureShape(MaskShape shape)
     if (drawingArea_) chooseDrawing(Drawing::None);
     measureArea_.reset();
     measureShape_.clear();
+    readyGround_.reset();
     if (!shape.empty() && latestFrame_)
     {
         auto area = std::make_shared<TuneArea>();
@@ -126,6 +127,7 @@ void MainWindow::resetMeasurements()
     if (!measurePanel_) return;
     resetLimbMeasurement();
     setMeasureShape({});
+    readyNoise_.reset();
 }
 
 void MainWindow::resetLimbMeasurement()
@@ -174,7 +176,10 @@ void MainWindow::refreshAreaHistogram()
         if (histogramJob_.wait_for(0s) != std::future_status::ready) return;
         const auto result = histogramJob_.get();
         if (histogramSelection_ && histogramSelection_ == measureArea_)
+        {
             measurePanel_->showArea(result, histogramAim_);
+            if (result) readyGround_ = ReadyGround{result->median, result->high, cameraTuning()};
+        }
     }
     if (!measureArea_ || !latestFrame_ || !measureTimer_->isActive()) return;
     if (histogramFrame_.lock() == latestFrame_) return;

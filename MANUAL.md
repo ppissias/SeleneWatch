@@ -32,6 +32,7 @@ SeleneWatch uses a camera on a telescope or a fixed lens pointed at the sky. Aft
 3. [Time-lapses of the Moon and the planets](#3-time-lapses-of-the-moon-and-the-planets)
 4. [Shadows crossing the Moon](#4-shadows-crossing-the-moon)
 5. [Impact flashes on the Moon's dark side](#5-impact-flashes-on-the-moons-dark-side)
+   - [Get ready for a flash watch](#get-ready-for-a-flash-watch)
    - [Lunar coordinates](#lunar-coordinates)
    - [The flash page](#the-flash-page)
    - [Possible faint flashes (experimental)](#possible-faint-flashes-experimental)
@@ -360,6 +361,34 @@ The picture stands still until the next solve. If no suitable star was found, us
 
 **How much to trust a correction.** The rating under **Turn per step** shows how much a 1′ error in the middle view could shift the result. Wider turns usually help. Model RMS estimates typical error for an assumed 1″ scatter in each coordinate of each solve. The window hides small directions within twice that estimate or 1′, whichever is larger, allowing for latitude in azimuth. Three views cannot measure systematic errors. Check again with different fields if you can.
 
+#### Go to the Moon
+
+**Still under test, and switched off in this release** for real mounts, like the polar alignment. You can [practise it](#practise-a-polar-alignment) with drawn stars and a telescope simulator.
+
+**Go to the Moon** in the **Tools** bar, or **Session → Go to the Moon…**, turns the telescope to the Moon. First it takes a picture of the stars where the telescope looks now, and so finds out how far off the mount is. It takes this error into account for the slew.
+
+**What you need:** night, the Moon at least 10° high, live **Preview**, a [plate solver](#plate-solve-a-star-field), your place in **Settings → Site and instrument…**, and an equatorial mount with an ASCOM driver. Connect it under **Guiding**, unpark it and switch its tracking on.
+
+1. Point the telescope at a clear part of the sky and focus on the stars.
+2. Press **Go to the Moon** and then **Solve the stars here**. The telescope does not move for this.
+3. **Read the warning.** The window shows where the Moon is, how far the mount is off, how far the telescope will travel, and whether the mount will **turn over to its other side of the pier**. Some drivers do not say this; then expect that it does.
+4. Look at the whole way of the tube, the counterweight and the cables. Then tick the box and press **Slew to the Moon**.
+5. **Stay beside the mount and watch it.** The large red **STOP** works at any time. While the telescope moves, the space bar and **Esc** stop it too. If it does not stop, switch the mount off.
+6. When **The slew has finished**, close the window and look at the picture. If the Moon is not in it, open the window again or press **Solve again here**. Beside the Moon the stars show the way exactly, and a second, short slew corrects the rest.
+
+![The window before the slew, with the warning about the pier](docs/images/manual-go-to-the-moon.png)
+
+*Simulated: the telescope simulator stands at pole home, 1.3° off, and will turn over to reach the Moon.*
+
+- **SeleneWatch does not know which way the mount turns.** It knows only where the telescope ends. It cannot see the tripod, the pier, a wall or a cable.
+- **Not while the Sun is up.** The telescope could pass the Sun on its way.
+- **Nothing is changed in the mount.** There is no Sync and no new alignment, so its own display stays as wrong as it was.
+- **A mount that is more than 10° off is refused.** Then its place, its time or its home position is wrong, and its own limits would be wrong too.
+- **Each slew needs a new picture and a new approval.** After **STOP** nothing starts again by itself.
+- **Motion unknown** means that SeleneWatch could not see the mount stand still. Stop it at the mount. **STOP** then sends the command once more. Disconnect and connect the mount before the next slew.
+- **Calibrate the guiding afterwards.** A slew clears the guide calibration and the lock.
+- **It works only in Preview.** Your phone, your AI agent and the command line cannot start it.
+
 #### Plate solve a star field
 
 Click **ⓘ** beside a setting in **Configure plate solving…** for guidance. You can also point at the control to see the same explanation.
@@ -452,7 +481,7 @@ With a width selected, compare **Minimum patch** with the estimated size of a fa
 The **Ends** row above the image says when Monitoring or a time-lapse will end by itself, for example *Ends: 04:55 local (02:55 UTC), the Moon below 10° · then the mount stops tracking*. While a session runs it counts down. **Change…** sets it:
 
 - **When it ends:** at a local time; after a duration; **at dawn**, when the Sun rises above an altitude (−10° unless you change it); or, for the Moon, **when the Moon is below** an altitude (10°). Tick any of them: the first one met ends the session. Dawn and the Moon need the site's position ([1.4](#14-your-site-and-instrument)).
-- **What the mount does then** (with a mount connected): **Stops tracking** or **Keeps tracking**. SeleneWatch asks the first time. On a German equatorial mount, hours of tracking unattended can turn the telescope into the pier, so if it keeps tracking, set the limits in the mount's driver. SeleneWatch never slews or parks the mount.
+- **What the mount does then** (with a mount connected): **Stops tracking** or **Keeps tracking**. SeleneWatch asks the first time. On a German equatorial mount, hours of tracking unattended can turn the telescope into the pier, so if it keeps tracking, set the limits in the mount's driver. It sends no slew and does not park the mount.
 
 A session also ends by itself when the camera fails, when the disk reaches its reserve, or when guiding is lost ([chapter 6](#6-feature-lock-and-guiding)). After capture stops, **Finishing previous session…** shows which files or reports are still being prepared. Start becomes available when that work has finished. **Waiting for mount to stop tracking** blocks mount-dependent starts while the mount command is pending. If its result is uncertain, check the mount and acknowledge the warning. The reason and the mount result are recorded with the session. **When you press Stop yourself**, the mount is left as it is.
 
@@ -854,6 +883,8 @@ Two more checks look at the same frames. Both are experimental. The faint search
 
 ### Step by step
 
+**Get ready** at the top of the **Flashes** panel [leads you through the preparations](#get-ready-for-a-flash-watch) and shows what is done.
+
 1. **Frame the earthshine** in Preview. Keep most of the bright crescent outside the picture, so that its glare does not spread. Keep enough lunar detail to lock on ([chapter 6](#6-feature-lock-and-guiding)).
 2. Choose the **Flashes** mode. **Watching** says **Flashes (Moon, earthlit side)**.
 3. **Set the camera.** Switch on **Auto-stretch** to see the earthshine. In **Measure → Area**, draw around the dim ground. Adjust exposure and gain until its median is about 5–15%, ideally near 10%, with no pixels at zero. Up to 20% is fine too, if the red area in step 5 leaves the earthshine free. Keep the exposure below about 50 ms. The [camera settings guide](CAMERA_SETTINGS_GUIDE.md) explains why. If you want the report to judge how sharp a flash is, use [Measure → Seeing](#17-measure) on the lit edge before you raise the exposure.
@@ -871,11 +902,37 @@ Two more checks look at the same frames. Both are experimental. The faint search
 
 *Test data: **Testing tools** are on, and a test flash was just added at the small cross in the middle of a real recording. The graph on the right shows it as a peak far above K.*
 
+### Get ready for a flash watch
+
+**Get ready** at the top of the **Flashes** panel opens a list of the preparations, in the order in which they are best done. The button shows how many are done, for example **Get ready · 5 of 8**. The window stays beside the main window, and you can use both.
+
+![The list of preparations, with what is done and what was measured](docs/images/manual-get-ready.png)
+
+*With the simulated camera. Guiding and seeing are optional and were left out. The clock was not compared with a time server.*
+
+| Step | Need | What it asks for |
+| --- | --- | --- |
+| **1. Your place and telescope** | Recommended | Your latitude and longitude, the aperture and the focal length. They are saved, so check them when you have moved, changed the telescope, or added a Barlow lens or a reducer |
+| **2. Brightness of the dark side** | Recommended | 5–15% of full scale, measured in an area that you draw. Do this before the other steps: they depend on the exposure and the gain |
+| **3. Stabilization** | Recommended | It is on and holds the Moon |
+| **4. Guiding** | Optional | A mount is guiding, and the Moon is at its place |
+| **5. Seeing** | Optional | How wide a point of light is tonight. Mono cameras only |
+| **6. What is not watched** | Recommended | The bright side is left out, and the ground of step 2 is not |
+| **7. Noise, K and minimum patch** | Recommended | The noise was measured, and K is above it |
+| **8. Lunar coordinates** | Optional. **Needed** in a group, in the **Recover** role | Each flash gets its latitude and longitude, and your station can look for the flashes of the others |
+
+- **✓** is done, **○** is open, and **…** is under way. **↻** was done, but no longer fits: the exposure, the gain or a detection setting has changed since. Do it again.
+- **ⓘ** says why a step helps. The button beside a step starts it or opens its place.
+- **Nothing here is a must.** **Start monitoring** works at any time. The list only shows; it changes no setting by itself, and you choose K.
+- **Below the list** you see whether the clock of the computer was compared with a time server, and whether the camera loses frames. Both matter only with a camera, not with a recording.
+- **During Monitoring** the list goes on showing the state. The noise can only be measured in **Preview**.
+- What was measured is forgotten when you start **Preview** again.
+
 ### The Flashes panel
 
 ![The Flashes panel with its detection settings](docs/images/manual-flash-panel.png)
 
-*From top to bottom: the group watch, the lunar coordinates, and the three checks, each with a short explanation: the standard detection with its live graph and the measured noise level, the enhanced detection and the faint search. Below them is what all three share. The enhanced detection is switched on here; it starts off.*
+*An earlier version: **Get ready** is now at the top. From top to bottom: the group watch, the lunar coordinates, and the three checks, each with a short explanation: the standard detection with its live graph and the measured noise level, the enhanced detection and the faint search. Below them is what all three share. The enhanced detection is switched on here; it starts off.*
 
 [Flash controls](#flash-controls) lists what each one does.
 
@@ -1778,6 +1835,7 @@ With the simulated stars and a telescope simulator you can go through the whole 
 - **To practise the two steps** of a [very crooked mount](#if-the-mount-is-more-than-5-off-two-steps), set for example 300′ too high and 600′ too far east. The simulated knobs then turn the whole tripod. After step 1 press **Measure again**, and **Prepare the simulator** in the run window.
 - **To see a failed solve,** tick **Hide the stars, as clouds would**, in the run or beside the knobs. Clear it, and retry.
 - **For a new run,** press **Measure again** and there **Prepare the simulator**.
+- **To practise Go to the Moon,** press it in the **Tools** bar with the same preparations, connect the simulator under **Guiding** first, and press **Prepare the simulator** in the window. It works by day too, but the Moon must be at least 10° high at your place. The drawn sky has no Moon: press **Solve again here** after the slew to see how far the middle of the picture is from it.
 - **To practise guiding afterwards,** first point the simulator away from the pole. There a pulse in right ascension hardly moves the picture, so **Calibrate** says that the mount does not respond.
 - **The button stays grey** without the testing tools, with **Picture: Moon**, with a real camera, or when a real mount or SeleneWatch's own **Simulated mount** is chosen. Its tooltip says what is missing.
 - **It cannot show** how a real mount, its driver, its cables and its knobs behave. The assistant for real mounts therefore stays switched off.
@@ -1821,6 +1879,7 @@ Every file made with this camera says that it is test data.
 | **Watch lunar flashes together (experimental)** | Go server conformance tests (7 golden vectors, stale-notice quota isolation, TTL clamping, `410 Gone` cursor expiry, revocation, unpruned audit export), local 6-node `SeleneWatchTestNode.exe` simulator fleet, live notice-burst simulation, C++ `collab_cache/` scratch disk-hold & 4-guard recovery check on synthetic drifting frames (raw SER round-trip, faint Gaussian recovery, quiet negative, 1-px cosmic-ray and hot-pixel rejection), and end-to-end Host/Client/nightly report generation with zero leaked bearer tokens. **Waiting for a real multi-site night at separate telescopes** |
 | **Lunar Atlas** | Automated tests of offline NASA LRO/LOLA plate solving, libration/ephemeris projection, phase-correlation live drift tracking, LOLA elevation profiles, camera-framing/guiding-lock integration, and packaged `--check-lunar-maps` verification; tested on real lunar recordings (a close-up of the Alps, full-disk lunar captures) |
 | **Polar alignment** | Automated tests of visibility planning, refraction, five-view checks, knob feedback, live preflight/checklists, mounts up to 15° off, slow serial preflight, and supervised moves with a scripted mount. Whole alignments with drawn stars, ASTAP and the ASCOM telescope simulator, in both hemispheres and up to 14° off: every error that was set was found and corrected. **Switched off in this release: waiting for a physical mount** |
+| **Go to the Moon** | Automated tests with a scripted mount: errors of the mount, a change of the pier side, **STOP** at every moment, a lost stop command and wrong readings. Whole slews with drawn stars, ASTAP and the ASCOM telescope simulator, from pole home and with a mount more than 1° crooked: the first slew ended about half a degree from the Moon, the second one within 6′. **Switched off in this release: waiting for a physical mount** |
 | **Guiding** | Automated tests with a simulated mount, drift followed on lunar recordings, and the ASCOM simulator. **Waiting for a whole night of guiding under the Moon** |
 | **Cameras** | ZWO ASI120MM Mini on the bench (8 and 16 bit, half-hour runs) and outdoors; QHYCCD 5L-II colour and ToupTek cameras tested on hardware. Player One with automated tests and its library found on Windows; **waiting for a real camera** |
 | **Measure** | Automated tests with known pixel values, a recorded crescent and simulated lunar edges |

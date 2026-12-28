@@ -15,6 +15,7 @@ constexpr auto kSectionGuides = "6-feature-lock-and-guiding";
 constexpr auto kSectionRecording = "7-recording-every-frame";
 constexpr auto kSectionLunar = "5-impact-flashes-on-the-moons-dark-side";
 constexpr auto kSectionFollowMoon = "following-the-moon";
+constexpr auto kSectionGetReady = "get-ready-for-a-flash-watch";
 constexpr auto kSectionNoiseLevel = "setting-k-close-to-the-noise";
 constexpr auto kSectionFaintSearch = "possible-faint-flashes-experimental";
 constexpr auto kSectionCoordinates = "lunar-coordinates";
@@ -141,6 +142,13 @@ const std::vector<StartupTip>& allStartupTips()
             "camera pixels even when the Moon drifts or <b>Stabilize detection</b> follows it. Each watch keeps its "
             "own mask, and <code>event.ser</code> stays whole.",
             "masking-sensor-defects"
+        },
+        {
+            "Get ready for a flash watch",
+            "Click <b>Get ready</b> at the top of the <b>Flashes</b> panel. A small window lists the preparations in "
+            "their order, from your place and telescope to the lunar coordinates. It shows what is done and what was "
+            "measured, and each step has its button. Several steps are optional, and <b>Start monitoring</b> works at any time.",
+            kSectionGetReady
         },
         {
             "Flashes too faint for the standard detection",

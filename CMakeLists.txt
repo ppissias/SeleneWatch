@@ -68,10 +68,10 @@ add_library(selenewatch_core STATIC
     src/recording/frame_timing.cpp src/recording/recording_writer.cpp src/recording/clip_groups.cpp src/recording/report_links.cpp src/recording/spot_checks.cpp
     src/recording/collab_hold_store.h src/recording/collab_hold_store.cpp
     src/recording/collab_recovery_checker.h src/recording/collab_recovery_checker.cpp
-    src/sky/moon_position.cpp src/sky/sky_schedule.cpp src/sky/sky_exposure.cpp
+    src/sky/moon_position.cpp src/sky/sky_schedule.cpp src/sky/sky_exposure.cpp src/sky/equator.cpp src/sky/moon_aim.cpp
     src/sky/plate_solve.cpp src/sky/horizon.cpp src/sky/polar_alignment.cpp src/sky/point_spread.cpp
     src/autotune/auto_tune.cpp src/autotune/auto_tune_watch.cpp
-    src/mounts/simulated_mount.cpp src/mounts/ascom_mount.cpp src/mounts/polar_turn.cpp
+    src/mounts/simulated_mount.cpp src/mounts/ascom_mount.cpp src/mounts/polar_turn.cpp src/mounts/slew_watch.cpp
     src/simulation/simulated_sky.cpp src/simulation/simulated_camera.cpp src/simulation/telescope_follower.cpp
     src/simulation/star_catalogue.cpp src/simulation/star_direction.cpp
     src/guiding/feature_lock.cpp src/guiding/lock_tracker.cpp src/guiding/guider.cpp
@@ -83,7 +83,7 @@ add_library(selenewatch_core STATIC
     src/timelapse/clip_gif.cpp src/timelapse/clip_avi.cpp src/timelapse/clip_ser.cpp
     src/settings/detection_profiles.cpp src/settings/watch_settings.cpp
     src/settings/plate_solve_settings.cpp src/settings/site_settings.cpp
-    src/session/processing_monitor.cpp src/session/polar_sequence.cpp
+    src/session/processing_monitor.cpp src/session/polar_sequence.cpp src/session/moon_slew.cpp
     src/session/session.cpp src/session/blip_injector.cpp src/session/clock_check.cpp src/session/session_end.cpp
     src/session/frame_stabilizer.cpp
     src/session/star_drift_tracker.cpp
@@ -306,6 +306,8 @@ add_library(selenewatch_ui STATIC
     src/ui/horizon_dialog.cpp src/ui/horizon_dialog.h
     src/ui/polar_alignment_dialog.cpp src/ui/polar_alignment_dialog.h
     src/ui/polar_sequence_dialog.cpp src/ui/polar_sequence_dialog.h
+    src/ui/moon_slew_dialog.cpp src/ui/moon_slew_dialog.h
+    src/ui/flash_ready.cpp src/ui/flash_ready.h src/ui/flash_ready_dialog.cpp src/ui/flash_ready_dialog.h
     src/ui/polar_projection.cpp src/ui/polar_projection.h
     src/ui/polar_guide_dialog.cpp src/ui/polar_guide_dialog.h
     src/ui/polar_visuals.cpp src/ui/polar_visuals.h
@@ -314,7 +316,7 @@ add_library(selenewatch_ui STATIC
     src/ui/resharpen_dialog.h src/ui/resharpen_dialog.cpp src/ui/clip_viewer_dialog.h src/ui/clip_viewer_dialog.cpp src/ui/manual_dialog.h src/ui/manual_dialog.cpp
     src/ui/startup_tips.h src/ui/startup_tips.cpp src/ui/tips_dialog.h src/ui/tips_dialog.cpp
     src/ui/release_checker.h src/ui/release_checker.cpp
-    src/ui/remote_status_dialog.h src/ui/remote_status_dialog.cpp src/ui/mainwindow_remote.cpp src/ui/mainwindow_simulation.cpp
+    src/ui/remote_status_dialog.h src/ui/remote_status_dialog.cpp src/ui/mainwindow_remote.cpp src/ui/mainwindow_simulation.cpp src/ui/mainwindow_mount.cpp src/ui/mainwindow_ready.cpp
     src/ui/mainwindow_agent.cpp src/ui/agent_dialog.h src/ui/agent_dialog.cpp
     src/ui/live_agent.h src/ui/live_agent.cpp src/ui/live_agent_commands.cpp src/ui/live_agent_help.cpp src/ui/live_agent_tools.h
     src/ui/live_picture.h src/ui/live_picture.cpp src/ui/live_trial.h src/ui/live_trial.cpp
@@ -484,6 +486,12 @@ selenewatch_compile_options(SeleneWatchAgentTests)
 add_test(NAME agent COMMAND SeleneWatchAgentTests -o -,tap)
 set_tests_properties(agent PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+add_executable(SeleneWatchFlashReadyTests tests/flash_ready_tests.cpp)
+target_link_libraries(SeleneWatchFlashReadyTests PRIVATE selenewatch_ui Qt6::Test)
+selenewatch_compile_options(SeleneWatchFlashReadyTests)
+add_test(NAME flash_ready COMMAND SeleneWatchFlashReadyTests -o -,tap)
+set_tests_properties(flash_ready PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(SeleneWatchSimulatedSkyUiTests tests/simulated_sky_ui_tests.cpp)
 target_link_libraries(SeleneWatchSimulatedSkyUiTests PRIVATE selenewatch_ui Qt6::Test)
 selenewatch_compile_options(SeleneWatchSimulatedSkyUiTests)
@@ -583,6 +591,11 @@ add_executable(SeleneWatchSetupTests tests/setup_turn_tests.cpp)
 target_link_libraries(SeleneWatchSetupTests PRIVATE selenewatch_core Qt6::Test)
 selenewatch_compile_options(SeleneWatchSetupTests)
 add_test(NAME setup_turn COMMAND SeleneWatchSetupTests -o -,tap)
+
+add_executable(SeleneWatchMoonSlewTests tests/moon_slew_tests.cpp)
+target_link_libraries(SeleneWatchMoonSlewTests PRIVATE selenewatch_core Qt6::Test)
+selenewatch_compile_options(SeleneWatchMoonSlewTests)
+add_test(NAME moon_slew COMMAND SeleneWatchMoonSlewTests -o -,tap)
 
 add_executable(SeleneWatchQhyTests tests/qhy_tests.cpp)
 target_link_libraries(SeleneWatchQhyTests PRIVATE selenewatch_core Qt6::Test)

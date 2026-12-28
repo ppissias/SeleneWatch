@@ -1,5 +1,6 @@
 #include "sky/polar_alignment.h"
 #include "core/polar_timing.h"
+#include "sky/equator.h"
 
 #include <QtCore/QStringList>
 #include <algorithm>
@@ -44,15 +45,13 @@ SkyDirection direction(Vector v)
     return {wrap(std::atan2(v.x,v.y) / rad), std::atan2(v.z,std::hypot(v.x,v.y)) / rad};
 }
 
-// J2000 to mean equator of date (IAU 1976 precession), then rotate
+// J2000 to mean equator of date, then rotate
 // by local mean sidereal time. UTC approximates UT1. No refraction.
 Vector toLocal(Vector v, const PolarPlan& plan, Time utc)
 {
     const double days = duration<double>(utc.time_since_epoch()).count()/86400 - 10957.5;
     const double t = days / 36525;
-    const double zeta = t*(2306.2181 + t*(0.30188 + t*0.017998))/3600;
-    const double theta = t*(2004.3109 - t*(0.42665 + t*0.041833))/3600;
-    const double z = t*(2306.2181 + t*(1.09468 + t*0.018203))/3600;
+    const auto [zeta, theta, z] = precession(utc);
     const double sidereal = 280.46061837 + 360.98564736629*days + plan.longitude
         + t*t*(0.000387933 - t/38710000);
     v = rotate(v, {0,0,1}, zeta);

@@ -204,6 +204,8 @@ SeleneWatch compares every pixel with its own usual noise, so it notices a small
 
 *Sample data: a real impact, the flash of 17 March 2013 in Mare Imbrium. It was recorded by NASA's Marshall Space Flight Center (Meteoroid Environment Office) and published by NASA's Goddard Space Flight Center (`SVS 11806`, public domain). SeleneWatch played the recording, found the flash and made this animation.*
 
+**Get ready, step by step.** A button in the **Flashes** panel lists the preparations: your place and telescope, brightness, stabilization, guiding, seeing, what is not watched, noise and lunar coordinates. It shows what is done and what was measured. Several steps are optional, and you can start at any time. [Get ready for a flash watch](MANUAL.md#get-ready-for-a-flash-watch)
+
 **Three ways to find a flash.** The standard detection always runs and saves a clip at once. Beside it, the experimental **Faint search** adds up the light of whole spots. It saves a clip of each find too, and lists them as **possible faint flashes** in the nightly report. **Enhanced flash detection** is for small, sharp flashes; you switch it on yourself. A flash that several of them find is saved once. [How SeleneWatch finds lunar impact flashes](FLASH_DETECTION.md) explains all three with pictures, and says what was measured.
 
 ![Determine Lunar Coordinates on a recorded earthlit Moon](docs/images/manual-flash-coordinates.png)
@@ -241,6 +243,8 @@ It was tested in software and with simulated stations, not yet with separate tel
 ## Surface-feature and planetary guiding
 
 **Polar alignment assistant: still under test.** The **Polar alignment** button in the top **Tools** bar and **Session → Polar alignment…** are switched off in this release, because the assistant has not been tried on a real mount yet. It will solve star fields at three positions of the mount, find where the mount's axis points, and guide you while you turn the knobs. A mount that stands up to 15° off is no problem: then you turn the tripod first. The manual [describes it](MANUAL.md#polar-alignment-assistant), and how to [practise it indoors](MANUAL.md#practise-a-polar-alignment) with drawn stars and a telescope simulator.
+
+**Go to the Moon: still under test.** This button solves the stars where the telescope looks, warns you, and then slews to the Moon, with a large **STOP** in reach the whole time. It too is switched off for real mounts until it has been tried on one, and it can be [practised indoors](MANUAL.md#go-to-the-moon).
 
 In **Settings → Configure plate solving…**, choose ASTAP or Watney and optionally let the other solver try if the first fails. [Test a star field](MANUAL.md#plate-solve-a-star-field) in Preview to check where the camera points. SeleneWatch can try different exposures and restore the original one. Click **ⓘ** in either window for help.
 

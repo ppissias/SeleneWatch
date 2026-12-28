@@ -7,6 +7,7 @@
 
 #include "simulation/star_direction.h"
 #include "simulator_place.h"
+#include "sky/moon_position.h"
 #include "ui/cameras/camera_settings_editor.h"
 #include "ui/cameras/simulated_camera_panel.h"
 #include "ui/mainwindow.h"
@@ -279,12 +280,15 @@ private slots:
     void solvesWhereTheSimulatorPoints_data();
     void solvesWhereTheSimulatorPoints();
     void theAssistantOpensOnlyForPractice();
+    void drawnStarsMoveNoRealMount();
     void practisesTheWholeAlignment_data();
     void practisesTheWholeAlignment();
     void clouds();
     void anotherExposureAndGain();
     void endsWhenSomethingGoesWrong_data();
     void endsWhenSomethingGoesWrong();
+    void goesToTheMoon_data();
+    void goesToTheMoon();
 };
 
 void SimulatedSkyUiTest::thePictureIsKeptAndTheMoonsControlsRest()
@@ -425,11 +429,42 @@ void SimulatedSkyUiTest::theAssistantOpensOnlyForPractice()
         const Dome dome(mount);
         QVERIFY(!dome.assistant()->isEnabled());
         QVERIFY(!dome.window->findChild<QAction*>("polarAlignmentAction")->isEnabled());
+        const auto* moon = dome.window->findChild<QToolButton*>("toolMoonButton");
+        QCOMPARE(moon->isEnabled(), kMoonSlewEnabled);
+        QCOMPARE(dome.window->findChild<QAction*>("goToMoonAction")->isEnabled(), kMoonSlewEnabled);
+        QCOMPARE(moon->toolTip().contains("still under test"), !kMoonSlewEnabled);
+        QVERIFY2(moon->toolTip().contains("To practise it"), qPrintable(moon->toolTip()));
         QCOMPARE(dome.assistant()->whatsThis(), dome.assistant()->toolTip());
         QVERIFY2(dome.assistant()->toolTip().contains("still under test") && dome.assistant()->toolTip().contains("To practise it"), qPrintable(dome.assistant()->toolTip()));
         dome.window->setTestingTools(false);
         QVERIFY(!dome.assistant()->isEnabled() && !dome.assistant()->toolTip().contains("practise"));
     }
+}
+
+// With a real driver chosen the window is the one for real mounts, and the drawn stars start nothing in it.
+void SimulatedSkyUiTest::drawnStarsMoveNoRealMount()
+{
+    if (!kMoonSlewEnabled) QSKIP("Go to the Moon is switched off for real mounts");
+    const Dome dome("ASCOM.GS.Sky.Telescope");
+    dome.look(0, 0);
+    QString title, status;
+    bool started = true, stop = false, prepare = true;
+    QTimer::singleShot(500, this, [&] {
+        auto* open = QApplication::activeModalWidget();
+        if (!open) return;
+        title = open->findChild<QLabel*>("moonTitle")->text();
+        status = open->findChild<QLabel*>("moonStatus")->text();
+        started = open->findChild<QPushButton*>("moonAction")->isEnabled();
+        stop = open->findChild<QPushButton*>("moonStop")->isEnabled();
+        prepare = open->findChild<QPushButton*>("moonPrepare") != nullptr;
+        if (const QString folder = qEnvironmentVariable("SELENEWATCH_SIMULATED_PICTURES"); !folder.isEmpty())
+            open->grab().save(folder + "/moon-real-mount.png");
+        open->close();
+    });
+    dome.window->findChild<QToolButton*>("toolMoonButton")->click();
+    QCOMPARE(title, QString("The telescope will move by itself"));
+    QVERIFY2(status.contains("Use live Preview"), qPrintable(status));
+    QVERIFY(!started && stop && !prepare);
 }
 
 void SimulatedSkyUiTest::practisesTheWholeAlignment_data()
@@ -620,11 +655,110 @@ void SimulatedSkyUiTest::endsWhenSomethingGoesWrong()
     QVERIFY(std::hypot(std::remainder(now.raDeg - then.raDeg, 360.0) * std::cos(now.decDeg * std::numbers::pi / 180), now.decDeg - then.decDeg) < 0.01);
 }
 
+void SimulatedSkyUiTest::goesToTheMoon_data()
+{
+    QTest::addColumn<double>("latitude");
+    QTest::addColumn<double>("past"); // How far the Moon has passed the meridian, in degrees.
+    QTest::addColumn<bool>("stop");
+    QTest::newRow("north, the Moon in the south-west") << 30.0 << 35.0 << false;
+    QTest::newRow("south, the Moon in the east") << -25.0 << -40.0 << false;
+    QTest::newRow("STOP during the slew") << 30.0 << 35.0 << true;
+}
+
+// Feature-129, as an observer does it: prepare the simulator at pole home, solve, read the
+// warning, approve, and once more beside the Moon. The mount stands more than a degree
+// crooked. At the end the solver itself finds the stars around the place of the Moon.
+void SimulatedSkyUiTest::goesToTheMoon()
+{
+    QFETCH(double, latitude);
+    QFETCH(double, past);
+    QFETCH(bool, stop);
+    const QString simulator = qEnvironmentVariable("SELENEWATCH_TEST_ASCOM_SIM");
+    if (simulator.isEmpty() || astap().isEmpty()) QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM, and install ASTAP with D50");
+    const SimulatorPlace putBack(simulator);
+    const auto now = std::chrono::system_clock::now();
+    const double longitude = std::remainder(topocentricMoon(geocentricMoon(now), latitude, 0).rightAscensionDeg + past - greenwichSiderealDeg(now), 360.0);
+    const Dome dome(simulator, latitude, longitude);
+    dome.look(55, -70);
+    auto* tool = dome.window->findChild<QToolButton*>("toolMoonButton");
+    QTRY_VERIFY(tool->isEnabled());
+    dome.window->findChild<QPushButton*>("connectMountButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(dome.window->findChild<QPushButton*>("disconnectMountButton")->isEnabled(), 10000);
+
+    QStringList story, before; // What the window said, and how far the Moon was before each slew.
+    QDeadlineTimer limit(std::chrono::seconds(150)), prepared;
+    bool ready = false, stopped = false, warned = false, there = false;
+    int slews = 0;
+    QTimer observer;
+    connect(&observer, &QTimer::timeout, this, [&] {
+        auto* open = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!open) return;
+        const auto text = [&](const char* name) { return open->findChild<QLabel*>(name)->text(); };
+        const auto say = [&](const QString& line) { if (story.isEmpty() || story.last() != line) story << line; };
+        say(text("moonBanner") + " | " + text("moonStatus") + " | " + text("moonSide"));
+        if (const QString folder = qEnvironmentVariable("SELENEWATCH_SIMULATED_PICTURES"); !folder.isEmpty())
+            open->grab().save(folder + QString("/moon-%1-").arg(slews) + text("moonBanner").left(18).remove(',').simplified().replace(' ', '-') + ".png");
+        auto* action = open->findChild<QPushButton*>("moonAction");
+        auto* confirm = open->findChild<QCheckBox*>("moonConfirm");
+        auto* halt = open->findChild<QPushButton*>("moonStop");
+        if (!halt->isEnabled() || !halt->isVisible()) limit = QDeadlineTimer(0); // It must be there the whole time.
+        if (limit.hasExpired()) return open->reject();
+        if (!ready)
+        {
+            open->findChild<QPushButton*>("moonPrepare")->click();
+            prepared.setRemainingTime(6000); // It can seem to be home before it starts to move.
+            ready = true;
+            return;
+        }
+        if (!prepared.hasExpired()) return;
+        const QString banner = text("moonBanner");
+        if (stop && banner == "The telescope moves" && !stopped && text("moonMount").contains("moving"))
+        {
+            stopped = true;
+            return halt->click();
+        }
+        if (stopped && banner == "The telescope stands still") return open->reject();
+        there = banner == "The telescope looks at the Moon";
+        if (there) return open->reject();
+        if (!action->isEnabled())
+        {
+            if (confirm->isEnabled() && !confirm->isChecked())
+            {
+                before << text("moonStatus");
+                warned = warned || text("moonSide").contains("other side of the pier");
+                confirm->setChecked(true);
+            }
+            return;
+        }
+        if (action->text() == "Slew to the Moon") ++slews;
+        action->click();
+    });
+    observer.start(100);
+    tool->click(); // Returns when the window is closed.
+    observer.stop();
+    qInfo().noquote() << slews << "slews." << before.join(" ") << (warned ? "Another side of the pier." : "");
+    QVERIFY2(!limit.hasExpired(), qPrintable(story.join("\n")));
+    if (stop)
+    {
+        QVERIFY2(stopped && story.last().contains("Standstill confirmed"), qPrintable(story.join("\n")));
+        AscomSimulator telescope(simulator.toStdString());
+        const auto then = telescope.read();
+        QTest::qWait(1000);
+        const auto later = telescope.read();
+        QVERIFY(std::hypot(std::remainder(later.raDeg - then.raDeg, 360.0) * std::cos(later.decDeg * std::numbers::pi / 180), later.decDeg - then.decDeg) < 0.01);
+        return;
+    }
+    QVERIFY2(there, qPrintable(story.join("\n")));
+    QVERIFY(slews == 2 || slews == 3);
+}
+
 int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName("SeleneWatchTests");
     QCoreApplication::setApplicationName("Feature124-" + QUuid::createUuid().toString(QUuid::WithoutBraces));
+    // The offscreen platform would take another font than Windows for the pictures.
+    if (qEnvironmentVariableIsSet("SELENEWATCH_SIMULATED_PICTURES")) QApplication::setFont(QFont("Segoe UI", 9));
     SimulatedSkyUiTest tests;
     const int result = QTest::qExec(&tests, argc, argv);
     QSettings saved;

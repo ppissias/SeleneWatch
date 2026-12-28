@@ -19,8 +19,9 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-126 — Faint finds like all other finds](#feature-126--faint-finds-like-all-other-finds) | **Built**, and part of 2026.12-04: every find of the faint search gets a full clip, and a group hears of it. Open: a whole night at the telescope. |
 | Future enhancements | [Feature-127 — Exposure and gain during a polar alignment](#feature-127--exposure-and-gain-during-a-polar-alignment) | For 2026.12-04: both can be changed in the run window and the knob window, because the main window is locked meanwhile. |
 | Future enhancements | [Feature-128 — Guiding starts where the Moon is](#feature-128--guiding-starts-where-the-moon-is) | **Built**, for 2026.12-04: **Start guiding** holds the present place and no longer the place of the first lock. |
-| Future enhancements | [Feature-129 — Go to the Moon](#feature-129--go-to-the-moon) | Requested by the maintainer; the plan waits for two answers. A tool that solves the stars where the telescope looks, and then slews to the Moon after a warning, with a **STOP** button. |
+| Future enhancements | [Feature-129 — Go to the Moon](#feature-129--go-to-the-moon) | **Built**, for 2026.12-04. A tool that solves the stars where the telescope looks, and then slews to the Moon after a warning, with a **STOP** button. Switched off for real mounts in the release, like the polar alignment. |
 | Future enhancements | [Feature-130 — Large cameras without lost frames](#feature-130--large-cameras-without-lost-frames) | **Built**, for 2026.12-04: the detection and the faint search share a picture between several cores, so 6 to 9 megapixels no longer lose half of their frames. Open: a real large camera. |
+| Future enhancements | [Feature-131 — Get ready for a flash watch](#feature-131--get-ready-for-a-flash-watch) | **Built**, for 2026.12-04. A button in the **Flashes** panel opens a list of the preparations, with a mark and the measured value for each. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -2141,7 +2142,7 @@ The other rows do not apply.
 
 ## Feature-129 — Go to the Moon
 
-**Status: requested by the maintainer (28 December 2026). The plan below waits for two answers.** The request: "a button to go automatically to the moon, by solving at the current position and then slewing (should be a new tool accessible from the top) and it should also have a clear STOP button that we can click at any time and a warning".
+**Status: agreed with the maintainer (28 December 2026), for 2026.12-04.** The request: "a button to go automatically to the moon, by solving at the current position and then slewing (should be a new tool accessible from the top) and it should also have a clear STOP button that we can click at any time and a warning".
 
 ### How Feature-129 fits
 
@@ -2177,7 +2178,25 @@ The other rows do not apply.
 
 **How it can be tested without a telescope:** with the drawn stars and the ASCOM telescope simulator. After the slew the stars are solved once more, and the middle of the picture must be where the Moon is.
 
-### Questions for the maintainer on Feature-129
+### What was built for Feature-129
+
+- **The window** [moon_slew_dialog](src/ui/moon_slew_dialog.cpp), the steps [MoonSlew](src/session/moon_slew.h), the target [moon_aim](src/sky/moon_aim.h), and `Guider::requestSlew` with [GotoWatch](src/mounts/slew_watch.h). The conditions of the polar alignment are shared now (`MountRun`).
+- **The error of the mount** is the smallest turn from its reading to the solved place. It works from pole home too. Far from the solved place the Moon can be missed by up to twice the error, so step 4 stays: solve again beside the Moon.
+- **Chosen while building:** a mount more than 10° off is refused; a slew may take five minutes; a reading below the horizon stops the slew; a driver that does not predict the side of the pier is allowed, and the warning says "Expect that it turns over"; after a stop that could not be confirmed, **STOP** sends the command again.
+- **Found by the practice:** **STOP** in the second before the mount starts showed a technical sentence. It now says that the telescope did not move.
+- **Measured** with drawn stars, ASTAP and the ASCOM simulator, from pole home, the axis 55′ too high and 70′ too far west: the first slew ended 35′ and 31′ from the middle of the Moon, and after the second one the solver found the middle of the picture within 6′.
+- **Not tried:** a real mount, and the EQMOD simulator.
+
+### Decisions of the maintainer on Feature-129
+
+28 December 2026: "Please build go to the moon all the way and I will disable the button for the release (like polar alignment)."
+
+- **It is built for real mounts too.** One switch in the code, `kMoonSlewEnabled`, opens it for them. It is off in the release, until somebody has tried it on a real mount.
+- **The switch is on until the real release.** The maintainer wants to try the button on a real mount or a simulator with the normal program, and "not a separate test release just for me". Packages made meanwhile have it on too. On the maintainer's word it goes off, with the note that it is still under test, and the packages are built again. ([How it is switched off](DEVELOPER.md#versioning))
+- **Practice is open to everybody,** as with the polar alignment: drawn stars and a telescope simulator, with the testing tools on.
+- **The mount may change its side of the pier,** and the warning says so.
+
+The questions were:
 
 | Question | Proposal |
 | --- | --- |
@@ -2242,6 +2261,61 @@ The other rows do not apply.
 ### Decisions of the maintainer on Feature-130
 
 28 December 2026: "Yes!! Please go ahead, we should definitively include it!" Both parts are built, and they belong to 2026.12-04.
+
+## Feature-131 — Get ready for a flash watch
+
+**Status: built (28 December 2026), for 2026.12-04.** The request: "a readiness check for LIF (flash) monitoring", because "it has become quite a process", with "an information icon with each step and to show a check or not on the various items. Most of them are optional and it should be made clear to the user".
+
+### How Feature-131 fits
+
+**1. What the observer gets.** A button **Get ready** at the top of the **Flashes** panel. It opens a small window beside the main window with the preparations of a flash watch in the right order. Each one shows whether it is done, what was measured, why it helps, and a button that starts it or opens the right place.
+
+**2. Where it joins the picture.** Only in the window. It reads what the program already knows and starts what other buttons start:
+
+| Step | Kind | Done when | Existing code |
+| --- | --- | --- | --- |
+| 1. Brightness of the earthlit side | Recommended | The median of the drawn area is 5–15% | **Measure → Area** |
+| 2. Stabilization | Recommended | It holds the Moon now | **Stabilize detection against drift/shake** |
+| 3. Guiding | Optional, needs a mount | It is guiding | **Guiding** |
+| 4. Seeing | Optional | The width of a point of light is known | **Measure → Seeing** |
+| 5. What is not watched | Recommended | The area of step 1 is left free | **Ignore brighter than**, its margin and the mask |
+| 6. Noise level, K and minimum patch | Recommended | It was measured with the present exposure and gain, and K is above it | **Measure noise level** |
+| 7. Lunar coordinates | Optional; needed to check partners' flashes | They are locked | **Determine Lunar Coordinates** |
+
+Two lights need no work: whether the PC clock is synchronised, and whether the camera loses frames.
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | It changes nothing by itself and claims only what was measured. Nothing is written into a watch. |
+| Test flashes, time | A recording and the simulated camera work too. A light that means nothing there (clock, lost frames) is grey. |
+| Modes and watches | Flashes only. The window stays open during Monitoring and goes on showing the state; what works only in Preview is greyed with the reason. |
+| Three flash checks | Step 5 uses what all three use. |
+| Colour | A step that needs a mono camera says so. |
+| Frame path, window | It reads values that are there already, twice a second. No new work on frames. |
+| Ending | It holds no measurement of its own. When the exposure or the gain has changed, the noise level says **measure again**. |
+| Group watch | Step 7 becomes **needed** while the station is in a group that checks partners' flashes. |
+| Settings | None are new. |
+| Decisions that stand | The program measures and the observer chooses K. **Start monitoring** is never blocked. |
+
+The other rows do not apply.
+
+**4. What could be left out.** The two lights; a saved memory of the steps from one night to the next, which is not planned.
+
+### What was built for Feature-131
+
+- **Eight steps instead of seven.** The place and the telescope came in front, on the maintainer's request. The step numbers in the table above are those of the plan.
+- **Where:** [flash_ready](src/ui/flash_ready.h) judges, [flash_ready_dialog](src/ui/flash_ready_dialog.cpp) shows, [mainwindow_ready](src/ui/mainwindow_ready.cpp) gathers the facts and starts the steps.
+- **Chosen while building:** the window never shows the coordinates of the place, because a picture of it may be sent to others. The step about what is not watched gets its mark only when the ground was measured and lies outside; **Show it** marks the area in the preview. A step that holds for a moment without the Moon keeps its mark, so that the list does not flicker.
+- **Not built:** the list does not judge the margin around the bright area, only the limit and the drawn shapes. **Show it** shows all of it.
+- **Tested** with every rule on given facts, and once through all steps in the real window with the simulated camera. No observer has used it at the telescope yet.
+
+### Decisions of the maintainer on Feature-131
+
+28 December 2026, while it was built: "we should always remind to have the coordinates of the observatory and the details of the telescope. So this should be the first step". The step stays in the list with its mark and asks "Still right tonight?".
+
+28 December 2026, on the proposal to leave it for the release after 2026.12-04: "Yes please do it before the completed run. I realize the release has grown a lot but I want it for this release."
 
 ## Ideas not yet proposed
 

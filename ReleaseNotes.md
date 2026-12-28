@@ -13,13 +13,14 @@ This release is mostly about **lunar impact flashes**: finding fainter ones, kno
 - **Fainter flashes.** The new **faint search** (experimental, for mono cameras) adds up the light of a whole spot instead of looking at single pixels. In a simulated recording it found 1197 of 1200 flashes; the standard detection found 1104. Both run side by side, and a flash is saved once.
 - **A steadier Moon.** The stabilization now holds on to nearly the whole picture, so it works on faint earthshine too. For flashes it is on from the start.
 - **Settings that fit your night.** **Measure noise level** takes about 20 seconds and offers a K just above the noise of your own picture. **Measure** reads the exposure and the sharpness.
+- **A list that gets you ready.** **Get ready** in the **Flashes** panel shows the preparations of a flash watch one by one: what is done, what was measured, and a button for each.
 - **A place for each flash.** **Determine Lunar Coordinates** gives each flash its latitude and longitude on the Moon, and it works without the internet.
 - **Watch lunar flashes together (experimental).** Observers at different places tell each other about a flash within seconds, and each station can look for it in its own frames. So far this has only been validated in simulations, not in a real field test with many observers.
 - **Your AI agent can set up the watch (experimental).** It looks through the camera, sets exposure, guiding and detection, and tries them. You start the watch yourself. So far this has only been tried with a simulated camera.
 - **Practise indoors.** A simulated camera shows the Moon as your own telescope would. It can also show the stars, so that you can practise a whole polar alignment at your desk.
 - **Steadier, sharper lunar time-lapses.** **Tile alignment** puts each part of the Moon in place by itself. On a two-hour session less than half of the shake was left.
 
-For real mounts, the **polar alignment assistant** is still under test and stays switched off.
+For real mounts, the **polar alignment assistant** and the new **Go to the Moon** are still under test and stay switched off.
 
 ### If you used an earlier version
 
@@ -30,6 +31,7 @@ For real mounts, the **polar alignment assistant** is still under test and stays
 
 ### Lunar impact flashes
 
+- **Get ready.** A button at the top of the **Flashes** panel opens a list with eight steps, from your place and telescope to the lunar coordinates. Each shows whether it is done and what was measured, says why it helps, and has a button that starts it. When you change the exposure or the gain, the list says what to measure again. Several steps are optional, and **Start monitoring** works at any time. [Get ready for a flash watch](MANUAL.md#get-ready-for-a-flash-watch)
 - **Faint search (experimental), on from the start.** It adds up the light of a whole spot, so it finds flashes too faint for the standard detection. It saves a clip of each find, like the standard detection, and lists all finds under **Possible faint flashes** in the nightly report. It leaves out particle hits, satellites, light that stays, and flicker at bright edges. It needs a mono camera and some more memory; a message says so when the **RAM ceiling** is too small. [Possible faint flashes](MANUAL.md#possible-faint-flashes-experimental)
 - **A stabilization that holds.** It now takes nearly the whole picture as its hold, with the edge of the Moon, not one small patch. It therefore works on faint earthshine too, and the faint search follows the Moon with it. In clips of two real nights 0.54 pixels of movement were left with an 80 mm telescope, instead of 0.80 without it, and 0.66 instead of 2.16 with an 8-inch. It is **on from the start** in **Flashes**. [Following the Moon](MANUAL.md#following-the-moon)
 - **Large cameras keep their full rate.** With 6 to 9 megapixels, SeleneWatch was too slow and lost about half of the frames. The searches now share a picture between several processor cores and find exactly the same. On a laptop with 16 cores, simulated cameras with 6.4 megapixels at 30 frames a second and with 9 megapixels at 20 lost none. Scans of recordings are faster too: 184 instead of 104 frames a second in a test without the faint search, and 93 instead of 73 with it. No real camera of this size was tried yet. [The load of the computer](MANUAL.md#12-the-main-window)
@@ -118,6 +120,11 @@ So far this has only been validated in simulations, not in a real field test wit
 - **Exposure and gain in the assistant.** The main window cannot be used while the assistant is open. If the picture is too dim, you can now change both in the window of the run and beside the knobs. [Adjust the knobs](MANUAL.md#adjust-the-knobs)
 - **A clearer window for the knobs.** The solved picture is much larger and stays in its place while new images are taken. A text beside it says what the lines and arrows mean.
 - **For real mounts the assistant is still under test.** Without the simulation, the **Polar alignment** button and **Session → Polar alignment…** stay switched off, as in 2026.12-03. Nobody has tried the assistant on a real mount yet, and a drawn picture never moves one.
+
+### Go to the Moon: practise it indoors
+
+- **A new button in the Tools bar.** It solves the stars where the telescope looks, shows how far the mount is off, warns you, and slews to the Moon after your approval. A large **STOP** stays in reach the whole time. With the drawn stars and a telescope simulator you can practise it now. [Go to the Moon](MANUAL.md#go-to-the-moon)
+- **For real mounts it is still under test,** and the button stays switched off, until it has been tried on one.
 
 Plate solving of a star field ([test it here](MANUAL.md#plate-solve-a-star-field)) works as before.
 

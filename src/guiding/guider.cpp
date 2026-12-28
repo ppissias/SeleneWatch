@@ -180,8 +180,19 @@ void Guider::requestCalibration()
 
 std::future<MountPointing> Guider::requestPointing(std::optional<SetupPrediction> prediction)
 {
+    return submitPointing(prediction, {});
+}
+
+std::future<MountPointing> Guider::requestPointing(SlewTarget target)
+{
+    return submitPointing({}, target);
+}
+
+std::future<MountPointing> Guider::submitPointing(std::optional<SetupPrediction> prediction, std::optional<SlewTarget> target)
+{
     std::lock_guard lock(mutex_);
     requests_.prediction = prediction;
+    requests_.destination = target;
     auto result = requests_.pointing.emplace().get_future();
     wake_.notify_one();
     return result;
@@ -195,13 +206,18 @@ bool Guider::Requests::conflictsWithSetup() const
 
 std::future<SetupResult> Guider::requestSetupTurn(MountPointing approved, double westDeg)
 {
-    return submitSetup({approved,westDeg,{},{},std::chrono::steady_clock::now(),{}});
+    return submitSetup({approved,westDeg,{},{},{},std::chrono::steady_clock::now(),{}});
 }
 
 std::future<SetupResult> Guider::requestSetupDeparture(MountPointing home, double westDeg, double targetDecDeg,
     std::optional<MountPointing> verifiedHome)
 {
-    return submitSetup({home,westDeg,targetDecDeg,std::move(verifiedHome),std::chrono::steady_clock::now(),{}});
+    return submitSetup({home,westDeg,targetDecDeg,std::move(verifiedHome),{},std::chrono::steady_clock::now(),{}});
+}
+
+std::future<SetupResult> Guider::requestSlew(MountPointing approved, SlewTarget target)
+{
+    return submitSetup({approved,0,{},{},target,std::chrono::steady_clock::now(),{}});
 }
 
 std::future<SetupResult> Guider::submitSetup(SetupRequest request)
@@ -224,10 +240,11 @@ void Guider::abortSetupTurn()
 {
     std::lock_guard lock(mutex_);
     if (setupBusy_) setupCancelled_ = true;
+    else requests_.abortAgain = true;
     wake_.notify_all();
 }
 
-void Guider::discardForPolarAlignment()
+void Guider::discardForSlews()
 {
     {
         std::lock_guard lock(mutex_);
@@ -567,6 +584,18 @@ MountPointing Guider::readPointing(bool updateState)
     return *value;
 }
 
+PierSide Guider::predictedSide(SetupMotion& motion, SlewTarget target)
+{
+    try
+    {
+        return mountCall([&] { return motion.destinationSide(target.raDeg, target.decDeg); });
+    }
+    catch (const std::exception&)
+    {
+        return PierSide::Unknown; // Many drivers do not have it.
+    }
+}
+
 SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_token shutdown)
 {
     using namespace std::chrono;
@@ -580,15 +609,17 @@ SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_toke
     const auto& approved = request.approved;
     const auto step = request.westDeg;
     const auto departure = request.departureDec;
+    const auto& free = request.target;
     const auto validOrigin = [&](const MountPointing& p) {
         if (p.equatorialSystem < 0 || p.equatorialSystem > 4) return false;
+        if (free) return free->raDeg >= 0 && free->raDeg < 360 && std::abs(free->decDeg) <= 90;
         if (!departure) return std::abs(p.decDeg) <= 85 && std::abs(step) >= 5 && std::abs(step) <= 45;
         return homeProblem(p,request.verifiedHome ? &*request.verifiedHome : nullptr).isEmpty() &&
             std::abs(p.altitude-std::abs(p.latitude)) <= 0.5 &&
             std::abs(*departure) <= 85 && std::abs(step) <= 80 && step*p.hourAngleDeg.value() <= 0;
     };
     if (!validOrigin(approved) || approved.slewing || !approved.canSlewAsync ||
-        approved.pier == PierSide::Unknown ||
+        (free ? !approved.destination : approved.pier == PierSide::Unknown) ||
         !pointingProblem(approved,approved.latitude,approved.longitude,system_clock::now()).isEmpty())
         return {State::Refused,"Invalid or expired setup approval."};
 
@@ -606,7 +637,7 @@ SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_toke
         const auto p = readPointing(true);
         const auto issue = pointingProblem(p,approved.latitude,approved.longitude,system_clock::now());
         if (!issue.isEmpty()) throw std::runtime_error(issue.toStdString());
-        if (!mount_->liveMotion() || p.equatorialSystem != approved.equatorialSystem || p.pier != approved.pier)
+        if (!mount_->liveMotion() || p.equatorialSystem != approved.equatorialSystem || (!free && p.pier != approved.pier))
             throw std::runtime_error("Pier side or coordinate system changed.");
         setupPosition_ = p;
         publish();
@@ -632,11 +663,19 @@ SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_toke
         const auto origin = position();
         if (!atOrigin(origin) || origin.utc <= first.utc || interrupted(0ms))
             return {State::Refused,"Setup cancelled or starting position unstable."};
-        const double target = std::fmod(origin.raDeg-step+360.,360.);
-        const double targetDec = departure.value_or(origin.decDeg);
-        const auto side = mountCall([&] { return motion->destinationSide(target,targetDec); });
-        if (side == PierSide::Unknown) return {State::Refused,"Destination pier prediction unavailable. Check the driver."};
-        if (side != origin.pier) return {State::Refused,"Driver predicts a meridian flip. Review the plan again."};
+        const double target = free ? free->raDeg : std::fmod(origin.raDeg-step+360.,360.);
+        const double targetDec = free ? free->decDeg : departure.value_or(origin.decDeg);
+        if (free)
+        {
+            if (origin.pier != approved.pier || predictedSide(*motion,*free) != *approved.destination)
+                return {State::Refused,"The side of the pier is another one than you approved. Look at the warning again."};
+        }
+        else
+        {
+            const auto side = mountCall([&] { return motion->destinationSide(target,targetDec); });
+            if (side == PierSide::Unknown) return {State::Refused,"Destination pier prediction unavailable. Check the driver."};
+            if (side != origin.pier) return {State::Refused,"Driver predicts a meridian flip. Review the plan again."};
+        }
         const auto start = steady_clock::now();
         // Preflight includes a mandatory 1.1 s stability wait plus ~44 ASCOM COM
         // property reads across two position() checks and destinationSide(), which
@@ -644,7 +683,9 @@ SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_toke
         if (start-request.submitted > 10s || interrupted(0ms) ||
             !pointingProblem(origin,approved.latitude,approved.longitude,system_clock::now()).isEmpty())
             return {State::Refused,"Cancelled or expired before dispatch."};
-        PolarTurn turn(origin,step,start,departure,request.submitted);
+        const std::unique_ptr<SlewWatch> watch = free
+            ? std::unique_ptr<SlewWatch>(std::make_unique<GotoWatch>(origin,target,targetDec,start,request.submitted))
+            : std::make_unique<PolarTurn>(origin,step,start,departure,request.submitted);
         calibration_.reset();
         // An exception from the call does not prove the driver ignored it.
         issued = true;
@@ -653,14 +694,13 @@ SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_toke
         {
             const auto current = position();
             if (interrupted(0ms)) break;
-            const auto problem = turn.observe(current,steady_clock::now());
+            const auto problem = watch->observe(current,steady_clock::now());
             if (!problem.isEmpty()) throw std::runtime_error(problem.toStdString());
-            if (turn.settled()) return {State::Arrived,"Target settled.",current};
-            if (steady_clock::now()-start > 5s && !current.slewing &&
-                (turn.progress() < std::abs(step)-0.5 || std::abs(current.decDeg-targetDec) > 0.5))
+            if (watch->settled()) return {State::Arrived,"Target settled.",current};
+            if (steady_clock::now()-start > 5s && !current.slewing && !watch->atTarget(current))
                 throw std::runtime_error("The mount stopped short of the target.");
         }
-        reason = "Setup cancelled.";
+        reason = free ? "The slew was stopped." : "Setup cancelled.";
     }
     catch (const std::exception& error)
     {
@@ -704,8 +744,20 @@ void Guider::handleMountRequests(Requests& requests, bool recording)
 {
     if (requests.discardCalibration)
     {
-        stopActivity("Polar alignment requires a fresh calibration.", recording);
+        stopActivity("The telescope is slewed: calibrate again before guiding.", recording);
         calibration_.reset();
+    }
+    // Nothing confirmed the standstill, so another try can only help.
+    if (requests.abortAgain && motionUnknown_ && mount_)
+    {
+        try
+        {
+            if (auto* motion = mount_->liveMotion()) mountCall([&] { motion->abortSlew(); });
+        }
+        catch (const std::exception& error)
+        {
+            mountError_ = error.what();
+        }
     }
     if (requests.end) stopActivity(*requests.end, recording);
     if (requests.lostAfter) tracker_.setSearchSeconds(*requests.lostAfter);
@@ -719,7 +771,13 @@ void Guider::handleMountRequests(Requests& requests, bool recording)
             if (!mount_ || recording || mode_ != GuideMode::Idle || pulseInFlight_ || requests.connect ||
                 requests.disconnect || requests.calibrate || requests.guide || requests.stopTracking)
                 throw std::runtime_error("Connect an idle mount and stop guiding first.");
-            const auto p = readPointing();
+            auto p = readPointing();
+            if (requests.destination)
+            {
+                auto* motion = mount_->liveMotion();
+                if (!motion || motionUnknown_) throw std::runtime_error("This mount cannot slew now. Reconnect it if its motion was unknown.");
+                p.destination = predictedSide(*motion,*requests.destination);
+            }
             if (requests.prediction)
             {
                 const auto& query = *requests.prediction;
@@ -1072,7 +1130,7 @@ void Guider::run(std::stop_token stopToken)
                     || requests_.disconnect || (requests_.calibrate && !lockFirst()) || requests_.guide || requests_.tolerance
                     || requests_.giveUpTolerance || requests_.gain || requests_.maxPulseMs || requests_.end
                     || requests_.lostAfter || requests_.stopTracking || requests_.watchSnapshot || requests_.pointing
-                    || requests_.setup;
+                    || requests_.setup || requests_.abortAgain;
             };
             // With a mount, the guider also wakes to follow pulses and read the mount's state.
             if (mount_) wake_.wait_for(lock, stopToken, std::chrono::milliseconds{100}, ready);
@@ -1090,6 +1148,8 @@ void Guider::run(std::stop_token stopToken)
             requests.disconnect = std::exchange(requests_.disconnect, false);
             requests.pointing = std::exchange(requests_.pointing, std::nullopt);
             requests.prediction = std::exchange(requests_.prediction, std::nullopt);
+            requests.destination = std::exchange(requests_.destination, std::nullopt);
+            requests.abortAgain = std::exchange(requests_.abortAgain, false);
             requests.setup = std::exchange(requests_.setup, std::nullopt);
             if (frame || !takeLock) requests.calibrate = std::exchange(requests_.calibrate, false);
             requests.discardCalibration = std::exchange(requests_.discardCalibration, false);

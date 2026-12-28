@@ -110,6 +110,11 @@ PolarTurn::PolarTurn(MountPointing origin, double step, Time start, std::optiona
 {
 }
 
+bool PolarTurn::atTarget(const MountPointing& current) const
+{
+    return progress_ >= std::abs(step_)-0.5 && std::abs(current.decDeg-departureDec_.value_or(origin_.decDeg)) <= 0.5;
+}
+
 QString PolarTurn::observe(const MountPointing& current, Time now)
 {
     if (now < last_ || now-last_ > 3s || now > deadline_ || abs((current.utc-origin_.utc)-(now-start_)) > 2s)

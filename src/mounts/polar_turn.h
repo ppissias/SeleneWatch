@@ -1,21 +1,20 @@
 #pragma once
 
-#include "mounts/mount.h"
+#include "mounts/slew_watch.h"
 
 #include <QtCore/QString>
 
 // Compare fresh readings to a planned turn. Only a departure from home
 // may move in declination. Submitted commands include preflight in their
 // deadline. Clock consistency uses the origin reading. Single owner, degrees.
-class PolarTurn
+class PolarTurn final : public SlewWatch
 {
 public:
-    using Time = std::chrono::steady_clock::time_point;
     PolarTurn(MountPointing origin, double step, Time start, std::optional<double> departureDec = {},
         std::optional<Time> submitted = {});
-    [[nodiscard]] QString observe(const MountPointing& current, Time now);
-    [[nodiscard]] bool settled() const { return settled_; }
-    [[nodiscard]] double progress() const { return progress_; }
+    [[nodiscard]] QString observe(const MountPointing& current, Time now) override;
+    [[nodiscard]] bool atTarget(const MountPointing& current) const override;
+    [[nodiscard]] bool settled() const override { return settled_; }
 private:
     MountPointing origin_;
     double step_, progress_ = 0, arrivalAngle_ = 0;

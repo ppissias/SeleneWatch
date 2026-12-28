@@ -79,9 +79,12 @@ struct MountPointing
     // Set by the guide thread, for a mount that can be aligned. A replacement
     // connection invalidates a plan even if it reports exactly the same coordinates.
     std::uint64_t setupConnection = 0;
+    // Feature-129. Only in a reading for a slew: the side of the pier on which the driver
+    // expects to arrive. Unknown when it does not say.
+    std::optional<PierSide> destination{};
 };
 
-// Borrowed on the guide thread during polar setup only. Coordinates are
+// Borrowed on the guide thread during supervised slews only: polar setup and Go to the Moon. Coordinates are
 // degrees in the driver's own equatorial system. Abort needs confirmation.
 class SetupMotion
 {
@@ -111,7 +114,7 @@ public:
     virtual void disconnect() = 0;
     [[nodiscard]] virtual MountState state() = 0;
     [[nodiscard]] virtual std::optional<MountPointing> pointing() { return {}; }
-    // Empty for a mount that cannot take the slews of a polar alignment.
+    // Empty for a mount that cannot take supervised slews.
     [[nodiscard]] virtual SetupMotion* liveMotion() { return nullptr; }
     // May return before the pulse ends; state().pulseGuiding tells when it has.
     virtual void pulseGuide(GuideDirection direction, int milliseconds) = 0;

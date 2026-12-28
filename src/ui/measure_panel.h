@@ -25,6 +25,7 @@ public:
     void setDrawing(bool on);
     void setAvailable(bool available, bool selected);
     bool showingArea() const;
+    void openTab(bool area); // Or Seeing.
 
     enum class PointWidthMode { Off, Limb, Seeing };
 

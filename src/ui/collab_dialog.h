@@ -134,6 +134,8 @@ public:
         uint64_t clipNumber, const QString& recoveryEventId = {});
     // Updates the Client tab indicator showing whether Flashes has a locked "before solve".
     void setLunarCoordsLockStatus(bool locked, const QString& summary);
+    // In a group watch, in the role that looks for the flashes of the others.
+    [[nodiscard]] bool checksPartners() const;
 
     // Ends this station's watch and the hosted group, and stops the server. The
     // reports are written when the work already begun has finished, at most a

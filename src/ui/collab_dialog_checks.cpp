@@ -133,6 +133,11 @@ bool CollabDialog::isRecoveryReady() const
     return whyNoChecks().isEmpty();
 }
 
+bool CollabDialog::checksPartners() const
+{
+    return clientWatch_.phase == WatchPhase::Running && observerClient_->role() == CollabRole::Recover;
+}
+
 QString CollabDialog::whyNoChecks() const
 {
     if (clientWatch_.phase == WatchPhase::Finishing) return QStringLiteral("the watch is finishing");

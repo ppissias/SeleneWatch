@@ -32,6 +32,14 @@ SetupPrediction polarPrediction(const PolarPlan& plan, const MountPointing& p, c
     return {p.setupConnection,*p.hourAngleDeg+departure.westDeg,departure.decDeg,plan.step,int(plan.views())};
 }
 
+bool freshExposure(const PolarSample& sample, steady_clock::time_point after)
+{
+    const auto age = steady_clock::now()-sample.steady;
+    return sample.exposureSeconds > 0 && sample.exposureSeconds <= 30 &&
+        sample.steady-after >= duration<double>(sample.exposureSeconds) &&
+        age >= 0s && age <= 90s && abs(system_clock::now()-sample.utc-age) <= 500ms;
+}
+
 PolarSequence::PolarSequence(Guider& guider, PolarPlan plan, std::uint64_t connection, std::optional<MountPointing> verifiedHome)
     : guider_(guider), plan_(std::move(plan)), connection_(connection), verifiedHome_(std::move(verifiedHome))
 {
@@ -232,10 +240,7 @@ void PolarSequence::solved(unsigned attempt, std::optional<PolarSample> sample)
         message_ = "Solve failed. Hold this field and retry with a new exposure.";
         return;
     }
-    const auto age = steady_clock::now()-sample->steady;
-    if (!(sample->exposureSeconds > 0 && sample->exposureSeconds <= 30) ||
-        sample->steady-exposureAfter_ < duration<double>(sample->exposureSeconds) ||
-        age < 0s || age > 90s || abs(system_clock::now()-sample->utc-age) > 500ms)
+    if (!freshExposure(*sample,exposureAfter_))
         return fail("A fresh exposure after settling is required.");
     pending_ = *sample;
     read();

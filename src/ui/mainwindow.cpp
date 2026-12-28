@@ -262,7 +262,9 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     };
     notifications.autoTuneChanged = [this] {
         const TuneWatchStatus status = session_->autoTuneStatus();
-        if (status.kind == TuneWatchRequest::Kind::Noise) detectionPanel_->setNoiseMeasurement(status);
+        if (status.kind != TuneWatchRequest::Kind::Noise) return;
+        detectionPanel_->setNoiseMeasurement(status);
+        keepNoiseLevel(status);
     };
     notifications.manualSaveHandled = [this](bool saved) {
         if (saved) { ++manualCaptures_; updateCandidateReadout(); }
@@ -600,10 +602,14 @@ void MainWindow::arrangeTopControls()
         "Open or hide the floating Camera settings window for the selected camera (can also be docked by dragging).");
     toolGuidingButton_ = makeToolBtn("Guiding", "toolGuidingButton",
         "Open or hide the floating Feature lock & Guiding instrument window (Moon & planets; can also be docked by dragging).");
-    toolPolarButton_ = makeToolBtn("Polar alignment", "toolPolarButton", {}); // See updatePolarEntry.
+    toolPolarButton_ = makeToolBtn("Polar alignment", "toolPolarButton", {}); // See updateMountTools.
     toolPolarButton_->setCheckable(false);
     toolPolarButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     connect(toolPolarButton_,&QToolButton::clicked,this,&MainWindow::openPolarAlignment);
+    toolMoonButton_ = makeToolBtn("Go to the Moon", "toolMoonButton", {});
+    toolMoonButton_->setCheckable(false);
+    toolMoonButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    connect(toolMoonButton_, &QToolButton::clicked, this, &MainWindow::openMoonSlew);
     toolDisplayButton_ = makeToolBtn("Display", "toolDisplayButton",
         "Open or hide the floating live Display stretch window (screen only; raw recordings and detection are unchanged).");
     toolCameraButton_->hide();
@@ -1074,7 +1080,7 @@ void MainWindow::applyTestingTools(bool on)
     if (captureStorageDialog_) captureStorageDialog_->setTestingTools(on);
     session_->setTestingTools(on);
     rebuildSourceList();
-    updatePolarEntry();
+    updateMountTools();
     updateControls();
 }
 
@@ -1248,6 +1254,7 @@ void MainWindow::setupDetectionPanel()
     connect(detectionDock_, &QDockWidget::visibilityChanged, this, &MainWindow::updateDetectionDisplay);
     updateDetectionDisplay();
     setupMeasure();
+    setupFlashReady();
     resize(1340, 820);
 }
 
@@ -1383,7 +1390,7 @@ void MainWindow::checkSkyExposure(std::chrono::steady_clock::time_point now)
         detectionPanel_->showFollow("Paused while the camera settings are locked.");
         return;
     }
-    if (plateSolve_ || polar_)
+    if (plateSolve_ || mountDialog_)
     {
         skyExposureState_ = {};
         detectionPanel_->showFollow("Paused during star-field setup.");
@@ -1599,6 +1606,7 @@ void MainWindow::refreshWorkspaceVisuals()
         workspaceToolBar_->setStyleSheet(workspaceToolBarStyle(workspace_, theme));
     if (toolPolarButton_) toolPolarButton_->setIcon(polarMark());
     if (polarAction_) polarAction_->setIcon(polarMark());
+    updateMountMarks();
     if (topModeBadge_)
     {
         topModeBadge_->setMode(workspace_);
@@ -2387,10 +2395,10 @@ void MainWindow::closeEvent(QCloseEvent* event)
         plateSolve_->reject();
         return;
     }
-    if (polar_)
+    if (mountDialog_)
     {
         event->ignore();
-        polar_->reject();
+        mountDialog_->reject();
         return;
     }
     const bool finalizing = session_->timeLapseFinalizing();
@@ -2587,7 +2595,11 @@ void MainWindow::setupSessionMenu()
     polarAction_ = sessionMenu->addAction(polarMark(),"Polar alignment…");
     polarAction_->setObjectName("polarAlignmentAction");
     connect(polarAction_,&QAction::triggered,this,&MainWindow::openPolarAlignment);
-    updatePolarEntry();
+    moonAction_ = sessionMenu->addAction("Go to the Moon…");
+    moonAction_->setObjectName("goToMoonAction");
+    connect(moonAction_, &QAction::triggered, this, &MainWindow::openMoonSlew);
+    updateMountMarks();
+    updateMountTools();
     auto* schedule = sessionMenu->addAction("Schedule a recording…");
     schedule->setObjectName("scheduleAction");
     connect(schedule, &QAction::triggered, this, &MainWindow::onScheduleRecording);
@@ -3025,88 +3037,37 @@ void MainWindow::openPolarAlignment()
 
 void MainWindow::runPolarAlignment(const PolarPlan& plan, QWidget* parent, std::optional<MountPointing> verifiedHome)
 {
-    if (polar_ || plateSolve_) return;
-    const auto run = session_->runId();
-    auto* camera = activeCamera();
-    const auto settings = plateSolveSettings_;
-    const auto guide = session_->guider().status().guide;
-    const auto site = site_;
-    const auto size = latestFrame_ ? QSize(latestFrame_->width,latestFrame_->height) : QSize{};
-    PolarAlignmentDialog::Input input;
-    auto readiness = [this,run,camera,settings,guide,site,size,&plan](bool moving) -> QString {
-        if (!camera || !latestFrame_ || session_->runId() != run || activeCamera() != camera)
-            return "Close the planner, start Preview with a live camera and reopen polar alignment.";
-        // Drawn stars never move a real mount, and no real mount is aligned by them.
-        if (plan.simulated ? !polarPractice() : !kPolarAlignmentEnabled)
-            return "The simulation needs the testing tools, the simulated camera with the stars and a telescope simulator.";
-        if (plan.simulated && !session_->guider().status().guide.mountIsSimulator)
-            return "The connected mount is no telescope simulator. The simulation moves nothing else.";
-        if ((startWhenRead_ || session_->recordingStartPending() || mountStartBlocked() ||
-            !session_->finishingWork().isEmpty() || settings != plateSolveSettings_))
-            return "Check solver settings and finish pending session work before starting again.";
-        if (session_->schedule()) return "Cancel the scheduled recording before alignment.";
-        if (!session_->cameraSettingsEditable()) return "Stop recording or monitoring and use live camera Preview.";
-        if (latestFrame_->testSource != plan.simulated || latestFrame_->replayed || !latestFrame_->timestampKnown
-            || latestFrame_->fallbackTiming || latestFrame_->blip || session_->blipBusy())
-            return "Use live Preview with UTC timestamps and no test flashes.";
-        if (site != site_ || site.latitudeDeg != plan.latitude || site.longitudeDeg != plan.longitude
-            || QSize(latestFrame_->width,latestFrame_->height) != size)
-            return "Site or frame size changed. Close the planner and start again.";
-        if ((settings.useWatney ? settings.watney : settings.astap).isEmpty()
-            && (!settings.fallback || (settings.astap.isEmpty() && settings.watney.isEmpty())))
-            return "Choose a solver in Settings → Configure plate solving.";
-        const auto current = session_->guider().status().guide;
-        if (!guide.liveConnection || current.liveConnection != guide.liveConnection)
-            return "Connect an ASCOM equatorial mount in Guiding, then reopen live alignment.";
-        if (current.mode != GuideMode::Idle || current.pulseInFlight || current.mountNotResponding)
-            return "Wait for guiding, calibration and guide pulses to stop.";
-        if (current.mountConnected != guide.mountConnected || current.mountName != guide.mountName
-            || current.mount.pierSide != guide.mount.pierSide)
-            return "Mount connection or pier side changed. Close the planner and start again.";
-        if (current.mountConnected)
-        {
-            if (!current.mount.connected || !current.mountError.empty()) return "Check the mount connection and reopen alignment.";
-            if (current.mount.altAzimuth) return "Polar alignment needs an equatorial mount.";
-            if (current.mount.parked) return "The mount is parked. Check the surroundings before unparking at the controller.";
-            if (current.mount.pulseGuiding) return "Wait for the guide pulse to finish.";
-            if (current.mount.slewing) return moving ? QString{} : "Wait for the mount to stop moving and settle.";
-            if (!current.mount.tracking) return "Start sidereal tracking at the mount controller.";
-        }
-        return {};
+    if (mountDialog_ || plateSolve_) return;
+    const MountRun run = mountRun(plan.simulated, kPolarAlignmentEnabled);
+    auto input = mountRunInput(run);
+    // The plan holds for one place and one side of the pier.
+    const auto changed = [this,side = run.guide.mount.pierSide,&plan]() -> QString {
+        if (site_.latitudeDeg != plan.latitude || site_.longitudeDeg != plan.longitude)
+            return "Your place changed. Close the planner and start again.";
+        return session_->guider().status().guide.mount.pierSide == side ? QString{}
+            : "The side of the pier changed. Close the planner and start again.";
     };
-    input.unavailable = [readiness] { return readiness(false); };
-    input.capture = [this,settings](PolarCapture& capture) { solvePreview(settings,polar_,&capture); };
-    input.discardCalibration = [this] { session_->guider().discardForPolarAlignment(); };
-    if (camera) input.camera = PolarCameraBox::Camera{camera->controls(), [this] { return !cameraAnswer_.hasExpired(); }};
-    const auto hideStars = [this](bool hidden) { simulatedCamera_->sky().hideStars(hidden); };
-    const auto clearSky = qScopeGuard([&] { hideStars(false); });
-    if (plan.simulated)
-        input.simulation = PolarAlignmentDialog::Simulation{
-            [this](double up, double east) { simulatedCamera_->turnKnobs(up,east); }, hideStars,
-            [this] { simulatorToPoleHome(); }};
-    const auto installed = [&](bool watney) {
-        const auto files = inspectSolver(watney ? settings.watney : settings.astap,watney);
-        return files.executable && (files.database || (testedSettings_ && *testedSettings_ == settings &&
-            testedRun_ == run && testPassed_));
+    const auto both = [changed](std::function<QString()> check) {
+        return [changed,check = std::move(check)] {
+            const auto issue = check();
+            return issue.isEmpty() ? changed() : issue;
+        };
     };
-    const bool solverReady = installed(settings.useWatney) || (settings.fallback && installed(!settings.useWatney));
-    auto unavailable = [readiness,solverReady] {
-        const auto issue = readiness(true);
-        if (!issue.isEmpty() || solverReady) return issue;
-        return QString("Configure ASTAP or Watney and its catalogue, or pass a test solve in this Preview.");
-    };
+    input.unavailable = both(input.unavailable);
+    const auto unavailable = both(mountRunWatch(run));
+    const auto clearSky = qScopeGuard([&] { if (plan.simulated) simulatedCamera_->sky().hideStars(false); });
     for (;;)
     {
         PolarSequenceDialog sequence(plan,session_->guider(),unavailable,input,verifiedHome,parent);
         verifiedHome.reset(); // Measure again requires a fresh pole-home check after returning manually.
-        polar_ = &sequence;
+        mountDialog_ = &sequence;
         const int result = sequence.exec();
-        polar_ = nullptr;
+        mountDialog_ = nullptr;
         if (result != QDialog::Accepted || !sequence.completed()) return;
         PolarAlignmentDialog adjustment(plan,input,sequence.samples(),sequence.lastCapture(),parent);
-        polar_ = &adjustment;
+        mountDialog_ = &adjustment;
         adjustment.exec();
-        polar_ = nullptr;
+        mountDialog_ = nullptr;
         if (adjustment.result() != PolarAlignmentDialog::kMeasureAgain) return;
     }
 }

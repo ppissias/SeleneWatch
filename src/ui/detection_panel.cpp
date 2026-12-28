@@ -464,6 +464,20 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     headerWrap->addWidget(modeHeader_);
     outer->addLayout(headerWrap);
 
+    // Feature-131: above everything else, because it leads through the rest.
+    readyRow_ = new QWidget(this);
+    auto* readyLay = new QHBoxLayout(readyRow_);
+    readyLay->setContentsMargins(6, 0, 6, 2);
+    readyLay->setSpacing(4);
+    readyButton_ = new QPushButton("Get ready", readyRow_);
+    readyButton_->setObjectName("getReadyButton");
+    readyButton_->setToolTip("Opens a list of the preparations for a flash watch, in their order: what is done, what was measured, "
+        "and a button for each step. Several are optional, and Start monitoring works at any time.");
+    connect(readyButton_, &QPushButton::clicked, this, &DetectionPanel::getReadyRequested);
+    readyLay->addWidget(readyButton_, 1);
+    readyLay->addWidget(makeHelpIcon(readyButton_, readyRow_));
+    outer->addWidget(readyRow_);
+
     // Feature-93: quick entry to Watch Lunar Flashes Together directly from Flash Monitoring.
     collabRow_ = new QWidget(this);
     collabRow_->setObjectName("detectionCollabRow");
@@ -1083,10 +1097,7 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     connect(compensateStarDrift_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
     connect(sigmaFine_, &QSlider::valueChanged, this, [this](int p) { if (!updating_) sigma_->setValue(sigmaFine_->number(p)); });
     connect(sigmaFine_, &QSlider::sliderReleased, this, [this] { showFineRange(); });
-    connect(measureNoise_, &QPushButton::clicked, this, [this] {
-        if (measuringNoise_) emit noiseMeasurementCancelled();
-        else emit noiseMeasurementRequested();
-    });
+    connect(measureNoise_, &QPushButton::clicked, this, &DetectionPanel::toggleNoiseMeasurement);
     connect(useNoise_, &QPushButton::clicked, this, [this] {
         const auto suggested = noiseSuggestion();
         if (!suggested) return;
@@ -1317,6 +1328,7 @@ void DetectionPanel::setWatch(Watch watch)
     skyAdvanced_->setVisible(isSky);
     timelapseRow_->setVisible(watch == Watch::SkySlow);
     flashControls_->setVisible(watch == Watch::MoonFlashes);
+    if (readyRow_) readyRow_->setVisible(watch == Watch::MoonFlashes);
     if (collabRow_) collabRow_->setVisible(watch == Watch::MoonFlashes);
     if (lunarCoordsRow_) lunarCoordsRow_->setVisible(watch == Watch::MoonFlashes);
     darkControls_->setVisible(watch == Watch::MoonShadows);
@@ -1945,6 +1957,22 @@ void DetectionPanel::setCollabStatus(const QString& text, bool active)
         collabButton_->setText(text.isEmpty() ? QStringLiteral("Watch together (experimental)…") : text);
         refreshTheme();
     }
+}
+
+void DetectionPanel::setReadiness(int done, int of)
+{
+    const QString text = QString("Get ready · %1 of %2").arg(done).arg(of);
+    if (readyButton_->text() != text) readyButton_->setText(text);
+}
+
+void DetectionPanel::turnOnStabilization() { stabilize_->setChecked(true); }
+
+void DetectionPanel::showLeftOut(bool on) { showExcludedMask_->setChecked(on); }
+
+void DetectionPanel::toggleNoiseMeasurement()
+{
+    if (measuringNoise_) emit noiseMeasurementCancelled();
+    else emit noiseMeasurementRequested();
 }
 
 bool DetectionPanel::showLunarCoordsOverlay() const

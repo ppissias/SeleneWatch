@@ -53,6 +53,12 @@ public:
     void setTimeLapseState(bool active, bool watchingTransits, const QString& statusDetail = {});
     // Feature-93: live status label shown on the Watch together button in Flashes mode.
     void setCollabStatus(const QString& text, bool active);
+    // Feature-131: how many preparations are done, on the Get ready button.
+    void setReadiness(int done, int of);
+    // The same as the panel's own controls, for the buttons of Get ready.
+    void turnOnStabilization();
+    void showLeftOut(bool on);
+    void toggleNoiseMeasurement();
     // Updates the "Determine Lunar Coordinates" button and live status line in Flashes mode.
     // tone: 0=neutral, 1=working, 2=locked, 3=lost/warning.
     void setLunarCoordsState(bool buttonEnabled, const QString& buttonText,
@@ -122,6 +128,8 @@ signals:
     // The observer chose another watch in the choice box.
     void watchRequested(Watch watch);
     void maskDrawingChanged(bool drawing);
+    // Feature-131: open the list of preparations.
+    void getReadyRequested();
     // Feature-93: open the collaborative lunar flash watching window from Flash Monitoring.
     void watchTogetherRequested();
     // Request a deep stabilized offline lunar plate solve ("before solve") in Flashes mode.
@@ -144,6 +152,8 @@ private:
     void onProfileComboChanged(int index);
 
     ModeHeaderBadge* modeHeader_;
+    QWidget* readyRow_{nullptr};
+    QPushButton* readyButton_{nullptr};
     QWidget* collabRow_{nullptr};
     QPushButton* collabButton_{nullptr};
     bool collabActive_{false};

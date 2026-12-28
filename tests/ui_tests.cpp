@@ -3217,7 +3217,7 @@ void UiTest::theReleaseIsShown()
     auto* settingsMenu = window.findChild<QMenu*>("settingsMenu");
     QVERIFY(sessionMenu && resultsMenu && settingsMenu);
     QCOMPARE(actionTexts(sessionMenu),
-        QStringList({"Polar alignment…", "Schedule a recording…", "Status on your phone…",
+        QStringList({"Polar alignment…", "Go to the Moon…", "Schedule a recording…", "Status on your phone…",
             "Watch lunar flashes together (experimental)…", "Exit"}));
     QCOMPARE(actionTexts(resultsMenu),
         QStringList({"Open last nightly report", "Open output folder",
@@ -6643,7 +6643,7 @@ void UiTest::workspaceModesHaveDistinctVisualsAndHeaders()
 
     QTemporaryDir dir;
     MainWindow window(nullptr, dir.path());
-    window.resize(1366, 760);
+    window.resize(1500, 760); // Narrower, the badge gives its place to the buttons.
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
 
