@@ -785,10 +785,17 @@ try {
         Start-Sleep -Milliseconds 250
         $speedCombo = Find-UiaElement -Root $mainWin -IdSuffix "speedComboBox"
         Select-UiaComboItem -Combo $speedCombo -ItemText "Real time" -ProcessId $proc.Id
+        # The recording has only 8.8 seconds. Played to and fro it does not end before the clip is
+        # written, which waits 46 frames, here over 5 seconds, for the faint search (Feature-126).
+        $loopBox = Find-UiaElement -Root $mainWin -IdSuffix "loopCheckBox"
+        Set-UiaCheckBox $loopBox $true
+        Select-UiaComboItem -Combo (Find-UiaElement -Root $mainWin -IdSuffix "loopModeComboBox") -ItemText "Continuous (ping-pong)" -ProcessId $proc.Id
         $null = Start-StreamUi "Start real lunar AVI preview"
         Wait-DetectorAdapted "Real lunar AVI preview"
         Start-MonitoringUi "Start real lunar AVI monitoring"
         Start-Sleep -Milliseconds 400
+        # Again: right after the start of Preview the reading can still be that of the last one.
+        Wait-DetectorAdapted "Real lunar AVI monitoring"
         Click-ElementAtFraction $previewEl 0.5 0.5
         Wait-Until { $injectBtn.Current.IsEnabled } "Inject blip ready on real lunar AVI"
         $realWatch = Get-ChildItem -LiteralPath (Join-Path $TempOut "events\moon") -Directory -Filter "session-*" | Sort-Object Name | Select-Object -Last 1
@@ -800,6 +807,7 @@ try {
         } "Real lunar AVI blip clip written on disk" -TimeoutMs 15000
         Write-Host "  Real lunar AVI blip clip recorded on disk."
         Stop-StreamUi "Stop real lunar AVI monitoring"
+        Set-UiaCheckBox $loopBox $false
 
         # Feature-52: Preview comes first everywhere, even for recordings. Start Preview in
         # Real time, launch Time-lapse from the toolbar, then switch Speed to Fast.

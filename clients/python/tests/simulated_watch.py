@@ -45,7 +45,9 @@ def telescope(name: str, site: str, aperture_mm: int, **more) -> dict:
 
 TELESCOPES = [
     telescope("Athens-200", "athens", 200, moon_radius_px=400, rotation_deg=-5, centre_x=360, centre_y=240, seed=51),
-    telescope("Crete-100", "crete", 100, moon_radius_px=300, rotation_deg=0, centre_x=310, centre_y=240, seed=52),
+    # Finds the faint flash only when told. Its own faint search could find it too, by chance.
+    telescope("Crete-100", "crete", 100, moon_radius_px=300, rotation_deg=0, centre_x=310, centre_y=240, seed=52,
+              faint_search=False),
     # Finds the place of a flash only after its clip: a notice first, and the report many seconds later.
     telescope("Naxos-200", "naxos", 200, moon_radius_px=320, rotation_deg=-20, centre_x=300, centre_y=250, seed=53,
               locks_coordinates=False, post_seconds=12),

@@ -4,7 +4,7 @@ The newest release comes first. Each release is tagged `vYYYY.MM-NN` and publish
 
 ---
 
-## 2026.12-04 (27 December 2026)
+## 2026.12-04 (28 December 2026)
 
 This release is mostly about **lunar impact flashes**: finding fainter ones, knowing where on the Moon they were, and watching for them together with other observers.
 
@@ -125,8 +125,8 @@ Plate solving of a star field ([test it here](MANUAL.md#plate-solve-a-star-field
 
 All 54 automated test suites pass (28 December 2026). The desktop end-to-end test passes too. It works through the program's windows with a drawn Moon, a drawn sky, a time-lapse that is processed and rebuilt, and a real recording of the Moon.
 
-- **Watch together:** five whole group watches passed on one computer: three stations, seven stations, a night on which much goes wrong, real recordings, and the Python client. Together they make about 2,700 checks, and in the last round all of them passed at the first try. In earlier rounds, a watch found an error in the time that the faint search gave to the group, which is corrected. In one round two watches had to be repeated: once the computer paused for a third of a second near a flash, and twice a recording was played more than a second late; the one time it was measured, the disk was slow at that moment.
-- **Guiding:** ten minutes with the simulated mount and with the ASCOM telescope simulator, with the automatic box. Guiding never stopped. In 31 calibrations with the simulated mount, the automatic box was up to 5.5° and 6% off; guiding held the Moon with such a calibration too.
+- **Watch together:** five whole group watches passed on one computer: three stations, seven stations, a night on which much goes wrong, real recordings, and the Python client. Together they make 2,734 checks, and all of them pass. In earlier rounds, a watch found an error in the time that the faint search gave to the group, which is corrected. Some watches had to be repeated: twice the computer itself paused near a flash, for up to 0.9 seconds, and twice a recording was played more than a second late; the one time it was measured, the disk was slow at that moment. In the watch with the Python client, a station once found a flash by itself that it should only find when told. The program was right, and the test was corrected.
+- **Guiding:** ten minutes with the simulated mount and with the ASCOM telescope simulator, with the automatic box. Guiding never stopped. In 31 calibrations with the simulated mount, the automatic box was up to 5.5° and 6% off; guiding held the Moon with such a calibration too. After that the box was made more exact once more: over 28 days of the simulated Moon, its largest error fell from 3.4 to 2.2 pixels.
 - **Practising a polar alignment:** eight whole alignments with ASTAP and the ASCOM telescope simulator, in both hemispheres. Six were up to 3° off: each error was found within 1′ and corrected with the knobs. Two were 7° and 14° off and went through both steps: the turn of the tripod was right to 0.1°, and the knobs corrected the rest. A mount 18° off was refused with the reason. Only automated tests have done this so far, and the EQMOD simulator has not been tried with it.
 - **Flash detection:** measured with the simulated recording and with 65 real clips of two nights, as in the table above. 167 real clips without drawn flashes were searched for false finds.
 - **Stabilization:** measured on 21 real clips of the same two nights.
