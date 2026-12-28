@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -118,6 +119,7 @@ public:
     // when most sharp spots are only a little narrower, they are real light.
     [[nodiscard]] std::optional<double> likelierWidth() const;
     [[nodiscard]] const Counts& counts() const { return counts_; }
+    [[nodiscard]] size_t hotPixelCount() const { return hotCount_; }
 
     // Frames a decision waits for, and the raw frames kept around a spot.
     static constexpr int kDecisionFrames = 40;
@@ -161,6 +163,9 @@ private:
     void moveMaps(int columns, int rows);
     // The mask stays with the camera, so it lies elsewhere on the maps when the scene moves.
     [[nodiscard]] bool maskedOnMap(int column, int row) const;
+    // Learns persistent isolated sensor hot pixels in sensor coordinates (never cleared mid-watch).
+    void updateHotPixels(const Frame& frame);
+    [[nodiscard]] bool isHotPixel(int x, int y) const;
     // The frame in half size as it lies on the maps, and its difference from the mean.
     void halve(const Frame& frame);
     void subtractMean();
@@ -215,6 +220,11 @@ private:
     Map steepness_; // The assumed flicker of the picture as it is now.
     int flickerFrames_{0}; // How many frames the flicker was learned from.
     std::vector<uint8_t> watched_, masked_;
+    // Sensor-coordinate hot pixels: 1 byte per 2x2 cell, bit ((y & 1) << 1) | (x & 1).
+    std::vector<uint8_t> hotCell_;
+    std::unordered_map<size_t, uint8_t> hotHits_;
+    size_t hotCount_{0};
+    int hotScanRow_{2};
     std::deque<Map> matched_;     // The last three frames' matched pictures.
     std::deque<FramePtr> recent_; // The last frames, shared, never copied.
     std::deque<Seen> seen_;       // Spots of the last seconds that are no particles.

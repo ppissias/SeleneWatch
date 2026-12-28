@@ -1164,6 +1164,22 @@ With shake alone and no drift there were 16 false finds, and none with the corre
 - **Real-clip / simulator check:** Re-run `FaintFlashSearch` on existing real lunar clips (verifying sensitivity from `docs/three-searches.md` does not regress) and on a drifting simulated ASI533MM session (verifying 0 hot-pixel false finds, 0 `writer busy` drops from hot pixels, and 0 skipped frames at 6–9 MP).
 - **Report & overview tests:** Mixed clip with 1 automatic trigger + 1 joined faint find + 1 held faint find: verify `00_overview.png` reticle rendering, `comparison-*.png` title, and `event-NNNN.html` section separation.
 
+### Part A implemented and measured (28 December 2026)
+
+Implemented persistent sensor-coordinate hot-pixel detection and correction inside `FaintFlashSearch::halve()` (`src/detection/faint_flash_search.h`, `src/detection/faint_flash_search.cpp`), with **no floor in `shapeAt()`** and **no sensor-coordinate repeat veto**:
+
+- **Detection rule (noise-scaled for 8-bit, 16-bit and all gains):** A pixel must stand out above the median of its 8 immediate neighbours by at least `6.0 * localNoise` **and** at least 6 of those 8 neighbours must stay at or below `outerMed + 3.5 * localNoise`, where `outerMed` and `outerIqrSigma` come from the 16 pixels in the 5 × 5 outer ring and `localNoise = max(pixelNoise, outerIqrSigma)`. `pixelNoise` is estimated deterministically across the frame from 2 × 2 checkerboards (`1.4826 * median(|a - b - c + d| / 2)`). A fast orthogonal pre-filter keeps CPU cost low on 6–9 MP frames.
+- **Persistence & lifecycle:** A pixel must pass on 3 scans to be marked (`kHotConfirmHits = 3`, so 1-frame sharp hits stay rejected as `TooSharp`). Once marked, it stays in `hotCell_` (1 byte per 2 × 2 cell, capped at 16,384 pixels; candidate map capped at 8,192) until `restart()` or `resize()`. Full deterministic row-band scans run on frames 0–7, resetting `age_` at newly confirmed cells during learning; thereafter a 1/64 row slice rotates through the sensor per frame. Original `Frame` bytes are never modified; `halve()` excludes hot pixels from the 2 × 2 average (falling back to non-hot pixels on the 12-pixel perimeter if all 4 pixels in a cell are hot).
+
+**Measurements (Release build):**
+
+- **Unit tests (`faint_flashes`, 50/50 passed):** Includes `hotPixelsUnderDriftGiveNoFalseFinds` (8-bit and 12-bit drifting crater scene with single hot pixels and an adjacent 2-pixel pair, 0 false finds, 0 sharp rejections, flashes on and 3 px beside a hot pixel recovered), `hotPixelsWithShakeOnlyGiveNoFalseFinds`, `hotPixelsAndBrightCratersAndIgnoreAbove` (3–5 px craters untouched), `restartClearsHotPixelList`, and `severalCoresFindTheSame` (bit-for-bit determinism across row-band counts).
+- **9 saved clips from the 28 December simulated watch (read-only):** `possible=5` (all 5 injected flashes, zero hot-pixel leaks), `sharp=0`, `disturbed=0`, `irregular=0`, `satellites=2`, `lasting=18`, `ms_per_frame=12.61`, `longest_ms=43.2`. Re-applying the rule over the first 3 frames alone marked 13–16 pixels per clip (12 common to all 9, union 17).
+- **Real 13 December clips (`test_data/moon-20261213`, 9 clips):** Without drawn flashes: `possible=2`, `sharp=1`, `disturbed=0`, `ms_per_frame=8.97`. With drawn flashes (`height` 10–200, `width` 4–7, 1 or 3 frames): 304/316 (96.2%) found, `sharp=0` on drawn flashes, `ms_per_frame=9.83`.
+- **Public recordings (`FDS_moon_1.avi`, `nasa_msfc_lunar_impact_20130317.ser`, `Flash170201_replay_20s.ser`):** All 3 published flashes found (scores 107.4, 49.1, 27.1), `disturbed=0`, `ms_per_frame=7.10`.
+- **Performance (`SeleneWatchProbe camera-load`, 10 s monitoring):** `ASI178MM RAW8` 30.3 fps (0 lost, 413 searched, 0 skipped, faint search alone 22.7 ms); `ASI533MM RAW8` 20.0 fps (0 lost, 259 searched, 0 skipped, faint search alone 28.1 ms); `ASI533MM RAW16` 20.0 fps (0 lost, 258 searched, 0 skipped, faint search alone 31.1 ms).
+- **Full suite:** `ctest --test-dir out/build/release --output-on-failure` — 56/56 test suites passed.
+
 ## Feature-134 — Clearer observing report wording, and Flash Analysis instead of flash worksheet
 
 **Status: proposed (28 December 2026); rename to Flash Analysis decided by the maintainer.** Raised by the maintainer while reading an observing report: why `flash-1.html` is still called a "flash worksheet", what to rename it to, and an overall review of the report's wording for clarity.

@@ -60,6 +60,10 @@ private slots:
     void theSamePlaceIsCounted();
     void theSamePlaceIsOneOnTheMoon();
     void sixteenBitSamplesGiveTheSame();
+    void hotPixelsUnderDriftGiveNoFalseFinds();
+    void hotPixelsWithShakeOnlyGiveNoFalseFinds();
+    void hotPixelsAndBrightCratersAndIgnoreAbove();
+    void restartClearsHotPixelList();
     void theWatchWritesWhatItFindsAndTheReportShowsIt();
     void theReportNamesTheWeakerFindsToo();
     void eachFindAsksForAClipOnceAndTheListSaysWhatBecameOfIt();
@@ -801,6 +805,118 @@ void FaintFlashTests::sixteenBitSamplesGiveTheSame()
     const auto found = run(search, 140, [](int i, int x, int y) { return i == 80 ? spot(x, y, 201, 143, 15, 5.5) : 0.0; }, 12);
     QCOMPARE(possible(found).size(), size_t{1});
     QVERIFY2(std::abs(found.front().heightAdu - 240) < 90, qPrintable(QString::number(found.front().heightAdu)));
+}
+
+void FaintFlashTests::hotPixelsUnderDriftGiveNoFalseFinds()
+{
+    for (const int bits : {8, 12})
+    {
+        FaintFlashSearch search;
+        const std::vector<std::tuple<int, int, double>> hot{
+            {120, 100, 65}, {250, 140, 100}, {360, 220, 50},
+            {180, 260, 70}, {181, 260, 70}, // Adjacent 2-pixel hot pair.
+        };
+        const auto isHot = [&](int x, int y) -> double {
+            for (const auto& [hx, hy, v] : hot)
+                if (x == hx && y == hy) return v;
+            return 0.0;
+        };
+        const auto moonX = [](int i) { return 0.18 * i + 0.4 * std::sin(i * 1.3); };
+        const auto moonY = [](int i) { return -0.07 * i + 0.4 * std::cos(i * 1.9); };
+        const Light light = [&](int i, int x, int y) {
+            double v = craters(x - moonX(i), y - moonY(i)) + isHot(x, y);
+            // 1-frame flash directly on hot pixel (250, 140).
+            if (i == 120) v += spot(x, y, 250, 140, 16, 4.5);
+            // 3-frame fading flash 3 px beside hot pixel (120, 100).
+            if (i >= 200 && i < 203) v += spot(x, y, 123, 100, 15 * std::pow(0.65, i - 200), 4.5);
+            // 1-frame flash away from hot pixels (in flat ground between craters).
+            if (i == 300) v += spot(x, y, 310, 145, 16, 4.5);
+            return v;
+        };
+        std::vector<FaintFlash> all;
+        for (int i = 0; i < 400; ++i)
+            for (FaintFlash& f : search.add(picture(i, light, bits), moonX(i), moonY(i))) all.push_back(std::move(f));
+        for (FaintFlash& f : search.finish()) all.push_back(std::move(f));
+
+        QCOMPARE(search.hotPixelCount(), hot.size());
+        const auto found = possible(all);
+        QVERIFY2(found.size() == 3, qPrintable(QString("bits=%1 count=%2: %3").arg(bits).arg(found.size()).arg(listed(all))));
+        QCOMPARE(search.counts().sharp, uint64_t{0});
+        const auto has = [&](int frame, int tx, int ty) {
+            return std::any_of(found.begin(), found.end(), [&](const FaintFlash& f) {
+                return std::abs(static_cast<int>(f.frameIndex) - (1000 + frame)) <= 1
+                    && std::abs(f.x - tx) <= 4 && std::abs(f.y - ty) <= 4;
+            });
+        };
+        QVERIFY2(has(120, 250, 140), qPrintable(listed(found)));
+        QVERIFY2(has(200, 123, 100), qPrintable(listed(found)));
+        QVERIFY2(has(300, 310, 145), qPrintable(listed(found)));
+    }
+}
+
+void FaintFlashTests::hotPixelsWithShakeOnlyGiveNoFalseFinds()
+{
+    FaintFlashSearch search;
+    const auto sx = [](int i) { return 0.9 * std::sin(i * 1.7) + 0.4 * std::cos(i * 0.8); };
+    const auto sy = [](int i) { return 0.8 * std::cos(i * 1.3) + 0.3 * std::sin(i * 2.1); };
+    const Light light = [&](int i, int x, int y) {
+        double v = craters(x - sx(i), y - sy(i));
+        if ((x == 140 && y == 120) || (x == 310 && y == 210) || (x == 311 && y == 210)) v += 80;
+        return v;
+    };
+    std::vector<FaintFlash> all;
+    for (int i = 0; i < 320; ++i)
+        for (FaintFlash& f : search.add(picture(i, light), sx(i), sy(i))) all.push_back(std::move(f));
+    for (FaintFlash& f : search.finish()) all.push_back(std::move(f));
+    QCOMPARE(search.hotPixelCount(), size_t{3});
+    QVERIFY2(possible(all).empty(), qPrintable(listed(all)));
+    QCOMPARE(search.counts().sharp, uint64_t{0});
+}
+
+void FaintFlashTests::hotPixelsAndBrightCratersAndIgnoreAbove()
+{
+    FaintSearchSettings settings;
+    settings.ignoreAboveShare = 0.4;
+    settings.ignoreMarginPixels = 10;
+    settings.mask = DetectionMask({DetectionMask::rectangle(360, 220, 40, 40)});
+    FaintFlashSearch search(settings);
+    const Light light = [](int i, int x, int y) {
+        double v = 0;
+        // Small bright craters (3-5 px FWHM) must NOT be treated as hot pixels.
+        v += spot(x, y, 100, 100, 50, 3.0);
+        v += spot(x, y, 160, 140, 60, 4.0);
+        v += spot(x, y, 220, 100, 45, 5.0);
+        // Bright area excluded by ignoreAboveShare (> 102 ADU in 8-bit).
+        if (x > 330 && y < 130) v += 140;
+        // Exactly two real hot pixels.
+        if ((x == 120 && y == 240) || (x == 260 && y == 200)) v += 85;
+        // Flash inside mask (ignored), flash inside bright area (ignored), flash on open ground (found).
+        if (i == 90)
+            v += spot(x, y, 380, 240, 20, 5.5) + spot(x, y, 390, 70, 20, 5.5) + spot(x, y, 200, 260, 20, 5.5);
+        return v;
+    };
+    const auto found = possible(run(search, 160, light));
+    QCOMPARE(search.hotPixelCount(), size_t{2});
+    QVERIFY2(found.size() == 1 && std::abs(found[0].x - 200) <= 3 && std::abs(found[0].y - 260) <= 3, qPrintable(listed(found)));
+}
+
+void FaintFlashTests::restartClearsHotPixelList()
+{
+    FaintFlashSearch search;
+    const Light withHot = [](int, int x, int y) { return x == 200 && y == 140 ? 90.0 : 0.0; };
+    for (int i = 0; i < 60; ++i) search.add(picture(i, withHot));
+    QCOMPARE(search.hotPixelCount(), size_t{1});
+
+    // Simulate an ROI shift: same frame layout, old hot pixel address now shows normal ground.
+    search.restart();
+    QCOMPARE(search.hotPixelCount(), size_t{0});
+    const Light shifted = [](int i, int x, int y) {
+        return i == 80 ? spot(x, y, 200.0, 140.0, 90.0, 1.5) : 0.0;
+    };
+    const auto found = run(search, 140, shifted);
+    QCOMPARE(search.hotPixelCount(), size_t{0});
+    QVERIFY(possible(found).empty());
+    QCOMPARE(search.counts().sharp, uint64_t{1});
 }
 
 void FaintFlashTests::theWatchWritesWhatItFindsAndTheReportShowsIt()

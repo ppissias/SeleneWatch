@@ -47,10 +47,59 @@ constexpr double kFwhm = 2.3548;     // Of a Gaussian, in standard deviations.
 constexpr double kWidestSharp = 0.45, kNarrowestPoint = 0.7;
 constexpr double kOverexposed = 0.98; // Of full scale.
 
+// Persistent sensor hot-pixel detection (Feature-133 Part A).
+constexpr float kHotSigma = 6.0F;
+constexpr float kDarkNeighborSigma = 3.5F;
+constexpr int kDarkNeighborsNeeded = 6;
+constexpr uint8_t kHotConfirmHits = 3;
+constexpr int kHotFullScanFrames = 8;
+constexpr int kHotScanCycle = 64;
+constexpr size_t kMaxHotCandidates = 8192;
+constexpr size_t kMaxHotPixels = 16384;
+
 float sampleAt(const Frame& frame, size_t i, int shift)
 {
     if (frame.format == PixelFormat::Mono8) return frame.data[i];
     return static_cast<float>((frame.data[2 * i] | (frame.data[2 * i + 1] << 8)) >> shift);
+}
+
+// Robust frame-wide pixel noise estimated on a deterministic stride from 2x2
+// checkerboards, excluding dead-zero and saturated quads.
+float framePixelNoise(const Frame& frame, int shift)
+{
+    const int cols = frame.width - 1, rows = frame.height - 1;
+    if (cols < 2 || rows < 2) return 0.5F;
+    const int stepX = std::max(1, cols / 64);
+    const int stepY = std::max(1, rows / 64);
+    const float full = static_cast<float>(kOverexposed * frameMaxCode(frame));
+    const size_t stride = static_cast<size_t>(frame.width);
+    std::vector<float> diffs;
+    diffs.reserve(4300);
+    for (int y = 0; y < rows; y += stepY)
+    {
+        const size_t row = static_cast<size_t>(y) * stride;
+        for (int x = 0; x < cols; x += stepX)
+        {
+            const size_t i = row + static_cast<size_t>(x);
+            const float a = sampleAt(frame, i, shift);
+            const float b = sampleAt(frame, i + 1, shift);
+            const float c = sampleAt(frame, i + stride, shift);
+            const float d = sampleAt(frame, i + stride + 1, shift);
+            if (a == 0.0F && b == 0.0F && c == 0.0F && d == 0.0F) continue;
+            if (a >= full || b >= full || c >= full || d >= full) continue;
+            diffs.push_back(0.5F * std::abs(a - b - c + d));
+        }
+    }
+    if (diffs.empty()) return 0.5F;
+    const size_t mid = diffs.size() / 2;
+    std::nth_element(diffs.begin(), diffs.begin() + static_cast<std::ptrdiff_t>(mid), diffs.end());
+    float median = diffs[mid];
+    if ((diffs.size() & 1U) == 0 && mid > 0)
+    {
+        const float lower = *std::max_element(diffs.begin(), diffs.begin() + static_cast<std::ptrdiff_t>(mid));
+        median = 0.5F * (lower + median);
+    }
+    return std::max(0.5F, 1.4826F * median);
 }
 
 // Work on a map in bands of rows, each on its own thread (Feature-130).
@@ -194,6 +243,10 @@ void FaintFlashSearch::restart()
     recent_.clear();
     seen_.clear();
     open_.clear();
+    hotCell_.clear();
+    hotHits_.clear();
+    hotCount_ = 0;
+    hotScanRow_ = 2;
 }
 
 void FaintFlashSearch::resize(const Frame& frame)
@@ -202,6 +255,10 @@ void FaintFlashSearch::resize(const Frame& frame)
     height_ = frame.height / 2;
     sensorWidth_ = frame.width;
     sensorHeight_ = frame.height;
+    hotCell_.assign(static_cast<size_t>(width_) * static_cast<size_t>(height_), 0);
+    hotHits_.clear();
+    hotCount_ = 0;
+    hotScanRow_ = 2;
     markMasked();
 }
 
@@ -293,6 +350,138 @@ void FaintFlashSearch::moveMaps(int columns, int rows)
     }
 }
 
+bool FaintFlashSearch::isHotPixel(int x, int y) const
+{
+    const int cx = x / 2, cy = y / 2;
+    if (cx < 0 || cy < 0 || cx >= width_ || cy >= height_) return false;
+    const uint8_t bit = static_cast<uint8_t>(1U << (((y & 1) << 1) | (x & 1)));
+    return (hotCell_[static_cast<size_t>(cy) * static_cast<size_t>(width_) + static_cast<size_t>(cx)] & bit) != 0;
+}
+
+void FaintFlashSearch::updateHotPixels(const Frame& frame)
+{
+    if (width_ <= 2 || height_ <= 2 || sensorWidth_ < 5 || sensorHeight_ < 5) return;
+    const size_t cellCount = static_cast<size_t>(width_) * static_cast<size_t>(height_);
+    if (hotCell_.size() != cellCount) hotCell_.assign(cellCount, 0);
+    if (hotCount_ >= kMaxHotPixels) return;
+
+    const int shift = frameBitShift(frame);
+    const float pixelNoise = framePixelNoise(frame, shift);
+    const float preThresh = (kHotSigma - kDarkNeighborSigma) * pixelNoise;
+    const size_t stride = static_cast<size_t>(frame.width);
+
+    const bool fullScan = now_ < static_cast<uint64_t>(kHotFullScanFrames);
+    const int rowBegin = fullScan ? 2 : hotScanRow_;
+    const int rowsPerFrame = std::max(1, (sensorHeight_ - 4 + kHotScanCycle - 1) / kHotScanCycle);
+    const int rowEnd = fullScan ? (sensorHeight_ - 2) : std::min(sensorHeight_ - 2, hotScanRow_ + rowsPerFrame);
+    bool wrapped = false;
+    if (!fullScan)
+    {
+        hotScanRow_ = rowEnd;
+        if (hotScanRow_ >= sensorHeight_ - 2)
+        {
+            hotScanRow_ = 2;
+            wrapped = true;
+        }
+    }
+
+    const auto scanRange = [&](int firstRow, int endRow, std::vector<size_t>& found) {
+        const int xEnd = sensorWidth_ - 2;
+        for (int y = firstRow; y < endRow; ++y)
+        {
+            const size_t row = static_cast<size_t>(y) * stride;
+            for (int x = 2; x < xEnd; ++x)
+            {
+                const size_t i = row + static_cast<size_t>(x);
+                const float v = sampleAt(frame, i, shift);
+                // Fast orthogonal pre-filter: a pixel with >= 6 of 8 dark neighbours
+                // always has at least 2 dark orthogonal neighbours.
+                const int highOrth = (v - sampleAt(frame, i - 1, shift) >= preThresh)
+                    + (v - sampleAt(frame, i + 1, shift) >= preThresh)
+                    + (v - sampleAt(frame, i - stride, shift) >= preThresh)
+                    + (v - sampleAt(frame, i + stride, shift) >= preThresh);
+                if (highOrth < 2) continue;
+                if (x < 2 * width_ && y < 2 * height_ && isHotPixel(x, y)) continue;
+
+                std::array<float, 16> outer{};
+                size_t o = 0;
+                for (int dx = -2; dx <= 2; ++dx) outer[o++] = sampleAt(frame, i - 2 * stride + dx, shift);
+                outer[o++] = sampleAt(frame, i - stride - 2, shift);
+                outer[o++] = sampleAt(frame, i - stride + 2, shift);
+                outer[o++] = sampleAt(frame, i - 2, shift);
+                outer[o++] = sampleAt(frame, i + 2, shift);
+                outer[o++] = sampleAt(frame, i + stride - 2, shift);
+                outer[o++] = sampleAt(frame, i + stride + 2, shift);
+                for (int dx = -2; dx <= 2; ++dx) outer[o++] = sampleAt(frame, i + 2 * stride + dx, shift);
+                std::sort(outer.begin(), outer.end());
+                const float outerMed = 0.5F * (outer[7] + outer[8]);
+                const float outerIqrSigma = 0.7413F * (outer[11] - outer[3]);
+                const float localNoise = std::max(pixelNoise, outerIqrSigma);
+
+                std::array<float, 8> neighbors{
+                    sampleAt(frame, i - stride - 1, shift),
+                    sampleAt(frame, i - stride, shift),
+                    sampleAt(frame, i - stride + 1, shift),
+                    sampleAt(frame, i - 1, shift),
+                    sampleAt(frame, i + 1, shift),
+                    sampleAt(frame, i + stride - 1, shift),
+                    sampleAt(frame, i + stride, shift),
+                    sampleAt(frame, i + stride + 1, shift),
+                };
+                const float darkLimit = outerMed + kDarkNeighborSigma * localNoise;
+                int darkCount = 0;
+                for (const float n : neighbors)
+                    if (n <= darkLimit) ++darkCount;
+                if (darkCount < kDarkNeighborsNeeded) continue;
+                std::sort(neighbors.begin(), neighbors.end());
+                const float med = 0.5F * (neighbors[3] + neighbors[4]);
+                if (v - med >= kHotSigma * localNoise) found.push_back(i);
+            }
+        }
+    };
+
+    std::vector<size_t> hits;
+    if (fullScan)
+    {
+        std::array<std::vector<size_t>, kMostRowBands> bands;
+        forEachRowBand(rowBands(sensorWidth_, rowEnd - rowBegin, BandShare::Quarter), rowBegin, rowEnd,
+            [&](int band, int firstRow, int endRow) { scanRange(firstRow, endRow, bands[static_cast<size_t>(band)]); });
+        for (const auto& band : bands) hits.insert(hits.end(), band.begin(), band.end());
+    }
+    else scanRange(rowBegin, rowEnd, hits);
+
+    for (const size_t key : hits)
+    {
+        const int y = static_cast<int>(key / stride);
+        const int x = static_cast<int>(key - static_cast<size_t>(y) * stride);
+        if (x >= 2 * width_ || y >= 2 * height_) continue;
+        const size_t cell = static_cast<size_t>(y / 2) * static_cast<size_t>(width_) + static_cast<size_t>(x / 2);
+        const uint8_t bit = static_cast<uint8_t>(1U << (((y & 1) << 1) | (x & 1)));
+        if (hotCell_[cell] & bit) continue;
+        auto it = hotHits_.find(key);
+        if (it == hotHits_.end())
+        {
+            if (hotHits_.size() >= kMaxHotCandidates) continue;
+            hotHits_.emplace(key, uint8_t{1});
+            continue;
+        }
+        if (++it->second >= kHotConfirmHits && hotCount_ < kMaxHotPixels)
+        {
+            hotCell_[cell] |= bit;
+            ++hotCount_;
+            hotHits_.erase(it);
+            if (now_ > 0 && now_ < static_cast<uint64_t>(kLearningFrames) && age_.size() == cellCount)
+            {
+                const int mx = x / 2 - atX_, my = y / 2 - atY_;
+                if (mx >= 0 && my >= 0 && mx < width_ && my < height_)
+                    age_[static_cast<size_t>(my) * static_cast<size_t>(width_) + static_cast<size_t>(mx)] = 0;
+            }
+        }
+    }
+    if (wrapped)
+        std::erase_if(hotHits_, [](const auto& entry) { return entry.second <= 1; });
+}
+
 void FaintFlashSearch::halve(const Frame& frame)
 {
     const int shift = frameBitShift(frame);
@@ -301,13 +490,47 @@ void FaintFlashSearch::halve(const Frame& frame)
     inBands(width_, height_, [&](int firstRow, int endRow) {
         for (int y = firstRow; y < endRow; ++y)
         {
-            const size_t top = 2 * static_cast<size_t>(std::clamp(y + atY_, 0, height_ - 1)) * stride;
+            const int sy = std::clamp(y + atY_, 0, height_ - 1);
+            const size_t top = 2 * static_cast<size_t>(sy) * stride;
+            const size_t hotRow = static_cast<size_t>(sy) * static_cast<size_t>(width_);
             float* row = half_.data() + static_cast<size_t>(y) * static_cast<size_t>(width_);
             for (int x = 0; x < width_; ++x)
             {
-                const size_t i = top + 2 * static_cast<size_t>(std::clamp(x + atX_, 0, width_ - 1));
-                row[x] = 0.25F * (sampleAt(frame, i, shift) + sampleAt(frame, i + 1, shift)
-                    + sampleAt(frame, i + stride, shift) + sampleAt(frame, i + stride + 1, shift));
+                const int sx = std::clamp(x + atX_, 0, width_ - 1);
+                const size_t i = top + 2 * static_cast<size_t>(sx);
+                const uint8_t hot = hotCell_[hotRow + static_cast<size_t>(sx)];
+                if (hot == 0)
+                {
+                    row[x] = 0.25F * (sampleAt(frame, i, shift) + sampleAt(frame, i + 1, shift)
+                        + sampleAt(frame, i + stride, shift) + sampleAt(frame, i + stride + 1, shift));
+                    continue;
+                }
+                float sum = 0.0F;
+                int count = 0;
+                if (!(hot & 1U)) { sum += sampleAt(frame, i, shift); ++count; }
+                if (!(hot & 2U)) { sum += sampleAt(frame, i + 1, shift); ++count; }
+                if (!(hot & 4U)) { sum += sampleAt(frame, i + stride, shift); ++count; }
+                if (!(hot & 8U)) { sum += sampleAt(frame, i + stride + 1, shift); ++count; }
+                if (count > 0)
+                {
+                    row[x] = sum / static_cast<float>(count);
+                    continue;
+                }
+                // All 4 pixels in the 2x2 cell are hot: average non-hot pixels on the 12-pixel perimeter.
+                const int x0 = 2 * sx, y0 = 2 * sy;
+                for (int dy = -1; dy <= 2; ++dy)
+                    for (int dx = -1; dx <= 2; ++dx)
+                    {
+                        if (dx >= 0 && dx <= 1 && dy >= 0 && dy <= 1) continue;
+                        const int px = x0 + dx, py = y0 + dy;
+                        if (px < 0 || py < 0 || px >= frame.width || py >= frame.height) continue;
+                        if (px < 2 * width_ && py < 2 * height_ && isHotPixel(px, py)) continue;
+                        sum += sampleAt(frame, static_cast<size_t>(py) * stride + static_cast<size_t>(px), shift);
+                        ++count;
+                    }
+                row[x] = count > 0 ? sum / static_cast<float>(count)
+                    : 0.25F * (sampleAt(frame, i, shift) + sampleAt(frame, i + 1, shift)
+                        + sampleAt(frame, i + stride, shift) + sampleAt(frame, i + stride + 1, shift));
             }
         }
     });
@@ -887,6 +1110,7 @@ std::vector<FaintFlash> FaintFlashSearch::add(const FramePtr& frame, double scen
         resize(*frame);
     }
     const bool moved = follow(sceneX, sceneY);
+    updateHotPixels(*frame);
     halve(*frame);
     subtractMean();
     recent_.push_back(frame);
