@@ -25,6 +25,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-132 — The coordinates stay with the watch](#feature-132--the-coordinates-stay-with-the-watch) | **Built**, for 2026.12-04. Coordinates found in Preview are found again after **Start monitoring**, and the nightly report gives the place of each flash. |
 | Known issues | [Feature-133 — Hot pixels in the faint search, and how faint finds appear in clips](#feature-133--hot-pixels-in-the-faint-search-and-how-faint-finds-appear-in-clips) | **Proposed**: stop permanent sensor hot pixels from leaking through the faint search when the Moon drifts, and clearly separate joined faint finds from live detector triggers in overviews, frame comparisons and event pages. |
 | Future enhancements | [Feature-134 — Clearer observing report wording, and Flash Analysis instead of flash worksheet](#feature-134--clearer-observing-report-wording-and-flash-analysis-instead-of-flash-worksheet) | **Proposed**: rename "flash worksheet" to **Flash Analysis** (decided by the maintainer) and clean up confusing counts, verdicts, raw dumps and jargon across the observing report and event pages. |
+| Future enhancements | [Feature-135 — Flash evidence for faint finds](#feature-135--flash-evidence-for-faint-finds) | **Proposed.** Show rises on faint flash overviews, open **Flash evidence** by default and show which frames and spot width led to a faint find. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -2732,6 +2733,75 @@ Keep **Aperture SNR at peak 7.6 σ** with Analysis 1. For a mixed event the simp
   - Strong test-signal flash no longer mislabelled `review neighbouring light`.
   - Regenerating reports on older saved clips (with legacy `flash_support_*` values and pre-rename `flash-*.html`) succeeds cleanly.
 - **Documentation & link checks:** Update `MANUAL.md`, `README.md`, and `FLASH_DETECTION.md` in the same change and run the `ui` suite's MANUAL anchor check.
+
+## Feature-135 — Flash evidence for faint finds
+
+**Status — proposed, 28 December 2026.** The maintainer requested the same brightening overlay on faint and automatic flash overviews, and **Flash evidence** open by default in **Flash Analysis**. How best to show what the faint search measured is open for discussion. This follows the presentation work in [Feature-133](#feature-133--hot-pixels-in-the-faint-search-and-how-faint-finds-appear-in-clips) and the rename in [Feature-134](#feature-134--clearer-observing-report-wording-and-flash-analysis-instead-of-flash-worksheet).
+
+### How it fits
+
+**1. What the observer gets.** Open a candidate and see which frames and how wide a spot made it stand out. See separately whether light was present just before or after those frames.
+
+**2. Where it joins.** [EventWriter](src/recording/event_writer.cpp) already chooses which changes the [overview](src/recording/clip_overview.cpp) shows. [FaintFlashSearch](src/detection/faint_flash_search.cpp) already measures the spot. Pass the few extra facts needed for display with the find through [FaintFlashWatch](src/session/faint_flash_watch.cpp) and [FaintFind](src/capture/event_clip.h). [Flash photometry](src/recording/flash_photometry.cpp) writes the [self-contained page](src/recording/flash_review.html) while it has the original frames. Use the existing [neighbour check](src/recording/flash_neighbours.cpp) for context.
+
+**3. Checks against the project rules**
+
+| Row | What must hold |
+| --- | --- |
+| Evidence, test flashes, time | Keep the original frames, source indices, times, gaps and test marks. An unknown time stays unknown. Keep search score, local σ and aperture SNR distinct. None confirms a flash. |
+| Modes and watches, three flash checks | Same result in Monitoring and a batch scan with evidence. No change to Preview, detection, the mask, brightness limit, margin or which candidates are kept. Preserve the direction of shadow and sky overviews. |
+| Place, colour | Use the search position on the drifting Moon. A fixed sensor defect stays with the camera. The faint search uses mono 8 or 16 bits. Keep existing colour pages and reasons for unavailable measurements. |
+| All clips, more than one, ending | Keep each find’s own ID and measurements when clips overlap. Handle a short tail, a partial clip and a clip whose video stays in the recording. Never attach a late result to another watch. |
+| Frame path, window, memory and disk | Carry at most three frame indices and a few numbers per find. No new frame queue, full-frame copy, source-thread wait or separate recording. Any extra fitting belongs on the writer and must be measured for cost under the RAM ceiling and Disk reserve. |
+| Group watch, output | One recording and one notice per eligible flash as today. No change to confidence filters, group messages or stored `flash_support_N`. Cover the nightly and batch reports, event links, MANUAL and FLASH_DETECTION. |
+| Settings, privacy | No new preference or personal information. |
+
+No other checklist rows remain.
+
+**4. What could be left out.** Start with the two display changes and the actual search measurements. Decide on a second fit only after measuring what it adds. No new detection threshold, candidate rating or separate analysis page.
+
+### Two requested display changes
+
+1. **Show rises only on faint flash overviews.** In the simulated watch, compare events 0001 and 0002, or 0006 and 0007. The blue rim follows the bright limb where pixels darken as the Moon moves. The overview measures changes at fixed sensor addresses over the clip. Orange means a rise and blue a fall. `EventWriter::overviewRequest()` sets the direction only when the first trigger is automatic. A faint opener leaves it unset, which shows both. Use the same rise-only direction for a faint opener, including one later joined by an automatic flash. Keep manual **Save now** and shadow behaviour. Check the strip, caption and activity counts too, since the direction affects the overview’s measurements. Leave the separate signed frame comparison alone.
+2. **Open Flash evidence by default.** Today the ordinary **Open worksheet** link opens the page with the section folded. Only the `#evidence` link explicitly opens it. Set `open` on the existing `<details id="evidence">` for all new **Flash Analysis** pages. Allow folding and reopening, preserve direct links to other sections and show any reason the measurement was unavailable. The calculation already runs when the clip is written. For old pages, the existing `#evidence` link is a way to open the section without rewriting the clip. Leave previously saved pictures and pages intact.
+
+### What the current evidence measures
+
+**The suspicion is partly right.** The seven-frame strip uses the same check for standard, enhanced and faint candidates. It fits a Gaussian spot 3 pixels wide at half maximum (FWHM), weighting native pixels out to a radius of 6 pixels. It compares the fitted light with fluctuations in quiet frames at the same sensor position. The 17 × 17 tiles show the surroundings. The standard detector’s individual pixel threshold plays a different role.
+
+The graph and before/after averages omit the trigger. **Neighbouring light** grades the brighter of the two immediate neighbours when alignment succeeds. The separate aperture light curve already adapts to a faint find’s fitted width. Its radius is 0.85 times that width rounded up, at least 3 pixels.
+
+The faint search instead weights a spot of the configured width on a half-size map, follows the Moon when stabilized and scores one frame or the last three searched frames together. It learns local noise and flicker separately for those two cases. For a three-frame find the logged frame ends the window. Two contributing frames appear as “before” in the ordinary strip. One of them can even supply the neighbour rating. The existing display does not explain that overlap.
+
+**Reproduced on the 28 December simulated watch.** Match `faint/faint.txt` and the trigger lines in `event.txt` to `neighbours.sequence` in the corresponding `flash-N.html`. The search width was 3.32 px. All ten separate faint entries used the 3 px neighbour fit. The following values are from that fit in σ, in frame order.
+
+| Find | Search score and frames used | Fitted width | Frame −2 | Frame −1 | Logged frame | Frame +1 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 012, injected test | 9.0 on frame 2283 | 2.3 px | +0.70 | +10.89 | +10.76 | +0.36 |
+| 016, near a hot pixel | 8.0 over 3 frames ending at 3462 | 2.3 px | −1.12 | +0.09 | 0.00 | +0.77 |
+| 017, near a hot pixel | 7.1 over 3 frames ending at 3462 | 5.0 px | −0.78 | −0.19 | +0.96 | −1.21 |
+
+The low readings on 016 and 017 are useful evidence of the discrepancy investigated in Feature-133. They do not demonstrate a missed celestial flash.
+
+### Recommended evidence for a faint find
+
+**First show what triggered it.** At the top of **Flash evidence**, show the find ID, original score, actual local threshold if recorded, search width, fitted width and one or three contributing frame numbers. Mark those tiles as a group. Keep the indication of the logged frame. Distinguish the frames used for the score from the estimated duration of the light. For example, 012 won on one frame although the injection lasted two.
+
+- Capture the actual frame indices alongside the matched maps. A skipped search frame can be present in the clip. Never infer the inputs by subtracting two from the last frame. If they cannot be identified, show the recorded count and end frame only.
+- Save the threshold applied at that place and the width used for the search with the winning score. The later shape fit can choose a different width. The rounded `light=` values in the journal use the single-frame scale. Adding them cannot recover the three-frame score. Do not reconstruct a live score from a short clip.
+- For a separate find, show the facts on its own page, including in a mixed clip. For a `held` find, link the saved faint entry from the event. Only associate it with a particular analysis when the match is known. A clip may already be written when the faint search decides.
+
+**Then test a measurement over the same area and time.** A wider box also adds noise. A simple calculation for a centred Gaussian on independent, equally noisy pixels gives the present 3 px fit about 99.5% of the matched signal-to-noise ratio at a true width of 3.32 px, 84% at 5.5 px and 72% at 7 px. These are idealized ratios from the normalized dot product of the two profiles, with the current fit cut off at 6 px. They are not recovery rates on lunar recordings.
+
+Try a weighted fit at the original search width and position, following the Moon without choosing a new brightest pixel or trying several widths until one scores highest. Combine only the contributing frames and compare that result with quiet windows of the same length and spacing measured the same way. Use the original samples, with enough room for the fit and a background ring outside it. Check the present 7–11 px ring before using it for wide spots. Show a combined background-removed picture beside a quiet comparison on the same stretch.
+
+Label the result **Light in the search frames**, in units of the measured local noise. Show the number of usable comparison windows. Keep the existing 2 σ and 4 σ neighbour thresholds out of this new measurement. Mark the first frames outside the search window on each side so the observer can look for additional light. A frame already in the sum cannot independently support that sum. Retain the original neighbour reading for comparison. Never bridge a gap. Missing frames, unreliable alignment, too little background or an edge can leave the extra measurement unavailable. Give the reason and keep the original score. An isolated one-frame flash remains a candidate.
+
+### Checks before accepting the changes
+
+- Compare faint-first, automatic-first and mixed clips of the same drifting crescent. Check the colours and the distinct marks from Feature-133. Verify manual and darkening examples in [overview tests](tests/overview_tests.cpp).
+- Open ordinary, direct and batch links with and without a measurement. Check initial expansion, folding, navigation, older pages and a clip without `event.ser`. Exercise two distant finds on the same frame and a held match.
+- Use [faint search tests](tests/faint_flash_tests.cpp) and the [real-clip injection comparison](docs/three-searches.md#flashes-drawn-into-real-clips). Include one-frame flashes, flashes detectable only in the three-frame sum, several widths, drift, hot pixels, skipped frames and the end of a watch. Compare known injections and quiet windows before recommending the extra fit. Verify unchanged scores, clips, filters, notices and test labels, and measure writer time, memory, skipped frames and refused saves.
 
 ## Ideas not yet proposed
 
