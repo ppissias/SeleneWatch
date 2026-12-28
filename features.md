@@ -14,6 +14,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Known issues | [Feature-133 — Hot pixels in the faint search, and how faint finds appear in clips](#feature-133--hot-pixels-in-the-faint-search-and-how-faint-finds-appear-in-clips) | **Proposed**: stop permanent sensor hot pixels from leaking through the faint search when the Moon drifts, and clearly separate joined faint finds from live detector triggers in overviews, frame comparisons and event pages. |
 | Future enhancements | [Feature-134 — Clearer observing report wording, and Flash Analysis instead of flash worksheet](#feature-134--clearer-observing-report-wording-and-flash-analysis-instead-of-flash-worksheet) | **Proposed**: rename "flash worksheet" to **Flash Analysis** (decided by the maintainer) and clean up confusing counts, verdicts, raw dumps and jargon across the observing report and event pages. |
 | Future enhancements | [Feature-135 — Flash evidence for faint finds](#feature-135--flash-evidence-for-faint-finds) | **Decided, to be built.** Show only rises on faint flash overviews with the small pictures at the find, open **Flash evidence** by default, and show the frames, the spot width and the readings of the faint search. |
+| Future enhancements | [Feature-136 — Export a flash candidate for the LIF website](#feature-136--export-a-flash-candidate-for-the-lif-website) | **Proposed.** Review one candidate in SeleneWatch and save its original frames, pictures, analysis and LIF form data in a ZIP for manual upload. Confirm the import rules with LIF. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1508,6 +1509,102 @@ The sum reads about 1.8 times as much. The search needs a score of 7, so in a st
 **Also change:** "(planned)" in the line of AGENTS.md, the section **Flash evidence** of the MANUAL, which explains the numbers under the pictures, and a test with a drifting bright edge, where the small pictures must stay at the find.
 
 **Not tried:** a faint find that an automatic flash joins later, 16 bits, and real clips.
+
+## Feature-136 — Export a flash candidate for the LIF website
+
+**Proposed on 28 December 2026.** The observer chooses a flash in the report, checks the evidence in SeleneWatch and saves one ZIP to upload by hand to the Lunar Impact Flashes (LIF) website. Confirm the import rules with LIF before calling the file ready to upload.
+
+### How it fits
+
+Add **Prepare LIF ZIP…** beside **Flash Analysis** for each Moon flash in the nightly and batch reports. The observer sees the exact frames, pictures, measurements and personal details that would leave the computer. Saving stays local.
+
+Use the per-trigger panel in `src/recording/report_cards.cpp`, the checked report links in `report_links.cpp` and the application handler in `src/app/main.cpp`. Read the saved clip facts, reuse the measurements behind Flash Analysis, the SER clip exporter and the existing MP4 writer. Nothing new runs on arrival of a frame.
+
+| Check | Answer |
+| --- | --- |
+| Evidence, test flashes | Export a candidate. Keep full original samples separate from marked pictures. Block submission packages for simulated, injected or mixed test material. |
+| Time, place | Use the selected source frame's UTC and keep the clock and gap warnings. Distinguish the observing site, a camera pixel and a position on the Moon. |
+| Modes and watches, all clips | Work from a finished Moon flash report, including one made by the CLI. Require an identifiable local candidate and retrievable original frames. A manual save or recovered clip alone establishes no detection. Exclude shadows, sky watches and time-lapses. |
+| Three flash checks, more than one | A joint find has one export. Every separate candidate in the same clip has its own selection, even at the same pixel. A faint find keeps its actual search window. |
+| Colour | Preserve mono, Bayer order or RGB and the original 8 or 16 bits. Apply stretching, debayering and marks only to labelled viewing copies. |
+| Frame path, window, memory and disk, ending | Run a cancellable worker on saved files, with bounded buffers, RAM ceiling and Disk reserve. Defer heavy work during capture. On close, cancellation or error discard the unfinished export. |
+| Group watch, privacy | No partner message or transfer. Review identity, exact site, notes and embedded media metadata before saving. Leave partner information out. |
+| Output | Explain the action, eligibility, file contents and manual upload in MANUAL §8 and the batch instructions. Keep the report and evidence files unchanged when exporting. |
+| Does not apply | No change to detection settings, camera operation, mount, collaboration protocol or live capture. No new saved preference needed for the first version. |
+| Simpler | Start with one selected candidate, a timed SER source and one ZIP. Leave account storage, network submission, whole-night export, calibration packages and multipart ZIPs out. |
+
+### What the example establishes
+
+Compared the 28 December archive with its unpacked copy, the 15-page print of the LIF form, the MoonStrike 0.3.6 Technical Manual §10.1 (pp. 13–14), the User Guide and the originating SeleneWatch clip. All seven files passed the ZIP integrity check and matched the extracted files byte for byte. The archive is 55,729,891 bytes. Keep the private examples out of the repository.
+
+**The web form and ZIP importer are different routes.** The printed survey asks for the campaign, observer and site, preparation checks, equipment, recording, conditions, interruptions and comments, then up to four videos and four pictures with their own descriptions. It shows whole seconds, a 300 MB limit per attachment and no SER choice in the displayed video formats. The ZIP carries millisecond event times and a SER. The print and JSON even refer to different campaigns. Use the form to explain fields and identify missing observations. It cannot establish the ZIP schema or supply defaults for another night.
+
+**MoonStrike packages a source video.** Its manual describes one ZIP per qualifying video, full clips for up to ten events and parts under 300 MB each with separate manifests. The observer uploads these by hand. MoonStrike's separate **Submit** operation sends more data to its archive. Our desired unit is one selected candidate. Agree with LIF how two exports from one video should be identified and counted before releasing this workflow.
+
+The sample has a flat root. Five files appear under `events[0].documents`. Their common stem is UTC to seconds and an event identifier, like `YYYY-MM-DDTHH-mm-ss_E0000001`. The ID matters when two flashes occur in the same second.
+
+| Member | What was found | Proposed SeleneWatch output |
+| --- | --- | --- |
+| `lif_upload.json` | UTF-8 header, one event and five document records. MoonStrike format version `1.0`. | Write only agreed fields, with the actual producer and version. Validate all references before saving. |
+| `…_H.png` | `IMG/H`, brightened peak, 1880 × 1812. | Clean full-resolution view of the selected frame with the display stretch described. |
+| `…_L.png` | `IMG/L`, 1024 × 987, a small ring. | Same frame and stretch, scaled to 1024 pixels wide, with a ring clear of the flash. |
+| `…_summary.png` | `IMG` with empty `DOCS`, measurements, field, crops and differences. | A static SeleneWatch analysis sheet, readable without HTML or the application. |
+| `…_L.mp4` | `VID/L`, 24 frames at 6 fps, 1400 × 1348. Acquisition was 29.39 fps. | Small preview around the flash. State playback rate and any alignment. Preserve the order and disclose gaps. |
+| `…_f115-138.ser` | `VID/H`, 24 original full frames, 81,757,810 bytes before compression. | Lossless original excerpt. Show the inclusive source indices and times before saving. |
+| `MS_other_detections.json.gz` | Separate data for 84 other detections, outside the five documents. | Ask whether this member can be omitted. Never classify unselected finds as rejected or send the rest of the watch implicitly. |
+
+### What comparing the frames revealed
+
+**This example is test data.** The source `event.txt` records a test source and a four-frame injected flash. MoonStrike labelled it **High Confidence**. Its score cannot establish the origin of the light. Check `contains_test_signal`, frame and source markers including `test_source` and `test_blip`, and available recording metadata before preparing a ZIP. Preserve the meaning of `hasTestFlash` and `isTestFrame`. Block known tests even if an observer changes the frame range. If provenance conflicts or cannot be verified, explain what is missing and keep the analysis local.
+
+The source clip has 248 frames and two triggers. The later faint find on watch frame 4294 belongs to a different candidate. The earlier event gives three defensible times for three different measurements.
+
+| Measurement | Watch frame | Zero-based clip frame | UTC on 28 December |
+| --- | ---: | ---: | --- |
+| SeleneWatch trigger and beginning of the injection | 4235 | 125 | 13:25:17.225 |
+| Peak of the SeleneWatch aperture measurement | 4236 | 126 | 13:25:17.258 |
+| MoonStrike representative frame and `DORI` | 4237 | 127 | 13:25:17.288 |
+
+All 24 pixel arrays and per-frame timestamp entries match source indices 115 through 138 inclusive. The example uses 12 frames before its representative frame and 11 after. Use this as a starting view for a short flash. The manual specifies no fixed frame count for a candidate. The excerpt's SER header still gives the parent start at 13:25:12.972 although its first timestamp is 13:25:16.880841. Write the excerpt's actual start and preserve the original frame times at full available precision. Check both header and trailer on reopening.
+
+**Recommendation.** Show onset, trigger, measured peak and the frame proposed for LIF side by side. Start on the selected candidate's measured peak when reliable. Ask the observer to review the choice, particularly for a summed faint find. Keep the marked interval and its surrounding baseline in view. Use the agreed LIF definition of `DORI` and label any difference from the illustrated frame. Never substitute a stronger event elsewhere in the clip, the faint search's later decision time, file time or today's clock.
+
+### What can be filled in
+
+Treat these as observed mappings to check against LIF's field dictionary (`scheda_lif1.xlsx`, referenced in the manual). Show where each value came from. Keep missing optional form strings empty when the schema calls for it. Preserve numeric types and nulls where specified. Require a value or stop for a missing mandatory field.
+
+| Fields in the example | Source and review |
+| --- | --- |
+| `CPA`, `CTY`, `GEPG`, `GEPL`, `GEPA` | Observer selects the campaign and confirms country code, site longitude east-positive, latitude and altitude. Offer the recorded site only with review. The example includes LIF username and email for cross-checking. Ask for the agreed identity fields locally. |
+| `CAMY CAMS CAMF CAMX CAMN` | Prefill recorded camera facts. Check model, pixel size in µm, IR blocking, other filters and notes. Unknown filter state stays unknown. |
+| `TELY TELA TELF TELC TELN`, `MNTY MNTA MNTG` | Review telescope, aperture and focal length in mm, optical accessories, notes, mount, alignment and guiding. Use the setup at capture. |
+| `RESY RESV REDF REDX` | Original acquisition software and version, acquisition fps and exposure in ms if known. A batch scan may have been recorded by another program. Frame spacing alone cannot supply exposure. |
+| `REDB REDE TRT` | Review source interval in UTC and effective recording time after interruptions. The example reports 13:25:12–13:25:21 and 00:00:09 for the parent clip. Its excerpt spans under a second. Neither establishes the entire night's coverage. Avoid double counting repeated or overlapping exports. |
+| `REDT REDS REVS REVC REVO OSS` | Observer reviews transparency and seeing (1 best to 5 worst, or blank), slews, clouds, other events and comments. Never infer the form's preparation checks from a successful capture. |
+| `events[].DORI DORM DORG DORL` | UTC as `YYYY-MM-DD hh:mm:ss.sss`. Leave magnitude empty without calibration. Supply lunar coordinates only from a checked solution for this candidate. Confirm the two field assignments, sign and precision with LIF. Both are blank here. Never use site coordinates or sensor pixels. |
+| `documents[]` | `DOCP` and `DOCS` follow the table above. `DOCT` describes the actual file. `DOCR` and `DOCN` both match its exact basename. The example uses `DOCV=Local`, `DOCW=Y`, `DOCD` matching the campaign and `DOCY=High`. Confirm meanings and allowed values before using them. |
+
+MoonStrike maps **High Confidence** to **High** and **Needs Review** to **Low** in `DOCY`. Its `MS_*` entries include producer, identity, score, class, time source, frame, duration and other analysis details. SeleneWatch has different measurements. Do not copy that identity, claim a MoonStrike score, convert σ into a probability or treat a faint find as automatically low confidence. Request an accepted way to record a reviewed candidate and identify SeleneWatch. Keep measurements on the sheet unless LIF agrees to corresponding machine-readable fields.
+
+### Observer workflow and implementation
+
+1. **Open the selected flash.** Extend the checked local report link to request review only. Resolve the saved watch or batch entry, clip and one-based trigger number. Cross-check the saved candidate ID, frame and position where available. Reject stale or ambiguous matches. No output path, command, upload or automatic save from HTML. A copied report with missing originals explains how to locate them.
+2. **Check the source and range.** Prefer `event.ser`. For [video left in the recording](implemented%20features.md#feature-106--evidence-without-videos), verify the original and its frame mapping before reading. Show indices in the actual source, UTC, gaps and missing context at either edge. Let the observer extend or trim context while retaining the complete selected signal. Preserve each available frame once. Stop on missing signal frames, unverifiable mapping or unknown absolute time. Dated replay uses original UTC. Reject ambiguous loops and nominal timing presented as measured.
+3. **Review the sheet.** Reuse `flash_photometry.cpp`, `flash_light_curve.cpp` and `flash_neighbours.cpp`. Show the marked field, before / during / after crops on one scale, labelled differences, a light curve with axes and the selected interval, frame numbers, UTC and timing quality. Include aperture and background definitions, saturation, gaps and relevant warnings. For a faint find show [Feature-135](#feature-135--flash-evidence-for-faint-finds)'s saved spot width, one- or three-frame window and search readings separately from aperture photometry. Label a summed view and its constituent frames. Leave unavailable measurements out. Say **candidate** throughout.
+4. **Review disclosure.** Show the proposed name, manifest values and all attachments, including any identifying SER header fields. Use an explicit list of permitted data. Exclude local paths, serial numbers, credentials, unrelated events and private notes. Never bundle the complete `event.txt`, interactive analysis HTML or report. Let the observer cancel before writing.
+5. **Save and verify.** Reuse `clipSerBytes` and `exportSerClipSer` in `src/timelapse/clip_ser.cpp` with the full frame and check `nominalTimes`. Test native samples and timestamp precision through the writer. Use `Mp4Stream` in `src/recording/ffmpeg_video.h` and check playback with LIF. Use a maintained streaming ZIP writer, reviewing any new dependency under `THIRD_PARTY_LICENSES.md`. Stage privately, check free space for temporary files and archive, then reopen and validate CRCs, JSON, unique safe basenames, media, counts and references. Publish atomically to the observer's chosen location without silent replacement.
+6. **Keep the finished ZIP under 300 MB.** Use a conservative 300,000,000-byte limit pending confirmation. A 24-frame, 9-megapixel, 16-bit excerpt alone takes about 432 MB uncompressed. Estimate first and measure the final ZIP. Offer a shorter reviewed context if safe, otherwise stop. Never drop the signal, reduce the raw depth, substitute the MP4 or silently split the event. On success offer **Show in folder** for manual upload.
+
+### First decision and acceptance
+
+**Ask LIF for a field dictionary and a private import test.** Confirm whether another producer can use this route, the filename (MoonStrike uses `MoonStrike_LIF_<username>_<UT date>_<video>.zip`), version, required extensions and identity, document codes, event time convention, allowed media, size limit and omission of other detections. Resolve the video versus candidate question and how repeat submissions affect coverage. If one record per source is required, let the selected flash start a list of reviewed candidates for that source. If the importer is restricted, the sheet, pictures, preview and field list are still useful for manual entry. Do not label such a bundle upload-compatible.
+
+- Build a synthetic, anonymous fixture for offline tests. Match the root layout, field types, UTC precision, document links and file contents. Test Unicode, empty optional values, collisions within a second and a UTC date change. Verify a permitted sample with LIF outside the production database before advertising compatibility.
+- Select each of two flashes in one clip, a joint find, a three-frame faint find, a single-frame find and two at the same place. Check the chosen frame, range, time, ring, sheet and light curve against the originals. No unrelated candidate or duplicate document appears.
+- Compare every exported sample and timestamp with the source for mono, Bayer and RGB at supported depths, including a dated replay and an externally retained SER. Test a gap, missing trailer, replaced recording, short context, undated input and a loop. A failed check gives a reason and leaves the originals untouched.
+- Verify that simulated, injected and mixed test clips cannot produce a submission ZIP, including the pattern found here. Exercise missing metadata, oversized output, disk full, encoder failure, cancellation, closing and malicious report links. Check no partial archive, unintended personal data or network traffic remains.
+
+**Verification to date.** File inspection and source comparison only. No website import, production upload or LIF approval has been attempted.
 
 ## Ideas not yet proposed
 
