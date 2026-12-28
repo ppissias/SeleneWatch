@@ -1181,9 +1181,19 @@ Implemented persistent sensor-coordinate hot-pixel detection and correction insi
 - **Performance (`SeleneWatchProbe camera-load`, 10 s monitoring):** `ASI178MM RAW8` 30.3 fps (0 lost, 413 searched, 0 skipped, faint search alone 22.7 ms); `ASI533MM RAW8` 20.0 fps (0 lost, 259 searched, 0 skipped, faint search alone 28.1 ms); `ASI533MM RAW16` 20.0 fps (0 lost, 258 searched, 0 skipped, faint search alone 31.1 ms).
 - **Full suite:** `ctest --test-dir out/build/release --output-on-failure` — 56/56 test suites passed.
 
+### Part B implemented and verified (28 December 2026)
+
+Implemented the mixed-clip presentation changes while keeping clip length, group messages, filter rules, and event counts unchanged across all three checks:
+
+- **Faint ID propagation (`src/recording/clip_groups.h`, `src/recording/event_metadata.cpp`, `src/recording/event_writer.cpp`):** Added `int faintId{0};` to `TriggerPoint` and populated it from `kind == "faint"` entries in both `event_metadata.cpp` and `event_writer.cpp`. Updated `EventWriter::overviewRequest()` so faint-first mixed clips use the first live trigger's detector settings for the overview header.
+- **Overview reticles & comparison labels (`src/recording/clip_overview.cpp`, `src/recording/frame_comparison.cpp`):** Mixed clips draw solid yellow marks for live triggers (numbered only when more than one live mark is present) and dashed cyan marks (`QColor(92, 214, 255)`) labelled `F016`/`F017` for separate faint finds; faint-only clips keep yellow marks. `frame_comparison.cpp` updates all three labels (`Faint search frame <N>`, middle panel `Faint search frame`, and `Difference is faint search frame minus previous frame`) when every trigger on the frame is `TriggerKind::Faint`.
+- **Event page & report cross-references (`src/recording/report_cards.h/.cpp`, `src/recording/nightly_report.cpp`):** Added `heldFaintIds` on `Event` and `held` tracking in `FaintFinds`, labelling held links `(already covered by this clip)`. Mixed clips keep live triggers open under **Triggers & evidence** and fold separate faint finds under a collapsed `<details class='sec'><summary>Also found in this clip by the faint search (N): ...</summary>`, linking available `faint/<id>.png` 7-frame strips and keeping **Flash Analysis** panels when a strip is absent.
+- **Docs & tests:** Updated the standing decision in `AGENTS.md` and the explanation in `MANUAL.md`. Added `mixedClipDrawsSecondaryFaintMarks` in `tests/overview_tests.cpp` and mixed-clip + held-link checks (including a two-trigger clip with only a `held` faint link and missing strip safety) in `tests/manual_capture_tests.cpp`, plus updated assertions in `tests/faint_flash_tests.cpp` and `tests/sky_extras_tests.cpp`.
+- **Full suite:** `ctest --test-dir out/build/release --output-on-failure` — 56/56 test suites passed.
+
 ## Feature-134 — Clearer observing report wording, and Flash Analysis instead of flash worksheet
 
-**Status: proposed (28 December 2026); rename to Flash Analysis decided by the maintainer.** Raised by the maintainer while reading an observing report: why `flash-1.html` is still called a "flash worksheet", what to rename it to, and an overall review of the report's wording for clarity.
+**Status: implemented (28 December 2026).** Raised by the maintainer while reading an observing report: why `flash-1.html` is still called a "flash worksheet", what to rename it to, and an overall review of the report's wording for clarity.
 
 ### Findings
 
@@ -1396,6 +1406,17 @@ Maintainer decisions: Please go ahead as per your recommendation. 1. Agreed. 2. 
   - Strong test-signal flash no longer mislabelled `review neighbouring light`.
   - Regenerating reports on older saved clips (with legacy `flash_support_*` values and pre-rename `flash-*.html`) succeeds cleanly.
 - **Documentation & link checks:** Update `MANUAL.md`, `README.md`, and `FLASH_DETECTION.md` in the same change and run the `ui` suite's MANUAL anchor check.
+
+### Implemented and verified (28 December 2026)
+
+Implemented in full accordance with the maintainer's decisions and **Check before the implementation** above (leaving `flash-1.html` filenames and `flash_support_N` metadata fields unchanged for compatibility with saved clips):
+
+- **Rename to Flash Analysis:** Replaced user-facing "worksheet(s)" wording with **Flash Analysis** / **Open Flash Analysis** / `flash analysis` / `flash analyses` in `src/recording/report_cards.cpp`, `src/recording/nightly_report.cpp`, `src/recording/flash_photometry.cpp`, `src/recording/flash_review.html`, `src/ui/batch_scan_dialog.cpp`, `src/ui/detection_panel.cpp`, `src/cli/cli_options.cpp`, `tools/flash_replay_main.cpp`, `MANUAL.md`, `README.md`, `DEVELOPER.md`, and `PROJECT_DESCRIPTION.md` (preserving all heading anchors).
+- **JSON/CSV key rename:** Renamed `worksheetPath` → `analysisPath` and `worksheet_path` → `analysis_path` in `src/collab/collab_session_log.h/.cpp`, `src/recording/nightly_report.cpp`, and `tests/watch_scenario_checks.cpp` with no fallback for the old key.
+- **Structured clock summary (`src/recording/metadata_text.h/.cpp`):** Added `clockCheckSummary()`, parsing only structured fields (`at=`, English `"status:"` prefix on `windows_time=`, `ntp=`, `server_minus_pc_ms=`, `round_trip_ms=`), passing short legacy notes through, never parsing localized `w32tm` output and never emitting server IP/host or raw dumps. Used in all four places: the `report.html` header, Setup **Clock check** row, `conditions()` under **Stream starts**, and `flash_photometry.cpp`'s JSON `clock_check` field shown in `flash_review.html`.
+- **Decoupled filters, cache bump, and clearer report wording (`src/recording/report_cards.cpp`, `src/recording/nightly_report.cpp`, `src/recording/clip_groups.cpp`, `src/recording/flash_review.html`):** Decoupled `viewOf()` from displayed strings via `ReviewKind` / `classifyFlashTrigger()`; bumped `kDigestVersion` to `3` and included `trigger_frame` in `sheetDigest()`; switched to **Neighbouring light: strong / weak / below 2 σ** (keeping `alignment failed`, `unavailable`, `not recorded`), **automatic trigger**, **unclassified**, **strong neighbouring light · test signal**, `Review: ...`, and kept **Peak SNR (annulus)**, **3σ photometric range**, and **Integrated 3σ excess** with tooltips and a short explanation. Labelled full-clip fallback peaks as **Full-clip peak (frame N)**, rounded trigger σ to 1 decimal, formatted trigger UTC times, dropped `.zzz` from the session hero timestamp, cleaned up Exposure and ROI formatting, reconciled stats-bar vs filter counters (singular/plural, never subtracting `j.exceptions` from `j.automatic`), updated faint-section prose (`Look under Events for saved clips. Several finds can share one clip.`, `No faint finds.` / `All finds occurred at repeated positions.`), and tightened `clip_groups.cpp` wording (`clip-only check saw activity on ...`).
+- **Manual screenshots & tests:** Retook `docs/images/manual-flash-report.png` and `docs/images/manual-flash-event.png` from a real earthshine recording (`test-recording.ser`, marked two-frame test flash, no local paths or private info), updated their captions in `MANUAL.md`, and verified regression checks in `tests/session_record_tests.cpp` and `tests/manual_capture_tests.cpp` (including `clock_check` JSON assertion, stale v2 cache refresh to v3, unchanged original clip files, and zero visible `worksheet` text).
+- **Full suite:** `ctest --test-dir out/build/release --output-on-failure` — 56/56 test suites passed.
 
 ## Feature-135 — Flash evidence for faint finds
 

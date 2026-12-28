@@ -5,6 +5,7 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QMap>
+#include <QtCore/QSet>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 
@@ -17,7 +18,7 @@ class QTextStream;
 // batch) shows each event as a compact card in a grid: the overview, the
 // facts, one summary line and an Event details button. The event's own page,
 // written under the watch's events/ folder, holds the evidence: the trigger
-// frames at full size, each trigger's measurements and flash worksheet, the
+// frames at full size, each trigger's measurements and Flash Analysis, the
 // motion, the pictures, the recording and the files, with Previous and Next.
 // Thumbnails and display copies are derived files under thumbs/; the
 // originals are never changed and stay the linked files.
@@ -84,6 +85,8 @@ struct Event
     // Feature-104: the possible faint flashes (their numbers in faint.txt)
     // that its clips hold. They are no triggers.
     QStringList faintIds;
+    // Faint IDs attached only via result=held (no separate kind=faint trigger line).
+    QSet<QString> heldFaintIds;
     // The clip whose trigger was strongest, for the picture.
     size_t shown{0};
 };

@@ -223,7 +223,7 @@ function showNeighbours(n){
       +'All seven tiles share the same '+surfaceLow.toFixed(1)+'–'+surfaceHigh.toFixed(1)+' ADU display range taken from the '
       +'six quiet neighbour frames, so the same lunar surface features look alike in the quiet frames; the flash can clip to white.';
   }else{
-    byId('surfaceNote').textContent='Aligned surface tiles were not stored in this worksheet.';
+    byId('surfaceNote').textContent='Aligned surface tiles were not stored in this Flash Analysis.';
   }
   byId('flashScale').textContent='Both top rows cover the same 17 × 17 pixels. The first row and the background comparison below '
     +'use one shared ±'+range.toFixed(1)+' ADU scale with the '
@@ -426,17 +426,24 @@ function addKvRow(table,label,value,warn=false){
 function renderStats(rec){
     const box=byId("stats");
     box.replaceChildren();
-    const metric=(val,name)=>{
+    const metric=(val,name,tip)=>{
         const div=document.createElement("div");
+        if(tip) div.title=tip;
         const st=document.createElement("strong");st.textContent=val;
         div.append(st,document.createTextNode(name));
         box.append(div);
     };
-    metric(rec.peak_snr!=null?fmt(rec.peak_snr,1)+" σ":"—","Peak SNR (annulus)");
-    metric(rec.peak_excess_adu!=null?fmt(rec.peak_excess_adu,0)+" ADU":"—","Peak excess");
-    metric(rec.measured_frame_count?rec.measured_frame_count+(rec.measured_frame_count===1?" frame":" frames"):"—","3σ photometric range");
-    metric("("+data.x+", "+data.y+")","Trigger pixel");
-    metric(data.pixel_format+" · "+data.significant_bits+"-bit","Native format");
+    const noRangePeak=!rec.measured_frame_count && rec.peak_frame!=null;
+    metric(rec.peak_snr!=null?fmt(rec.peak_snr,1)+" σ":"—",
+        noRangePeak?"Full-clip peak (frame "+rec.peak_frame+")":"Peak SNR (annulus)",
+        noRangePeak?"No contiguous 3σ range at the trigger frame; highest aperture SNR in the clip."
+            :"Highest aperture brightness above baseline divided by the noise of the surrounding background ring (annulus).");
+    metric(rec.peak_excess_adu!=null?fmt(rec.peak_excess_adu,0)+" ADU":"—","Peak excess",
+        "Peak brightness inside the aperture above the pre-onset baseline.");
+    metric(rec.measured_frame_count?rec.measured_frame_count+(rec.measured_frame_count===1?" frame":" frames"):"—","3σ photometric range",
+        "Consecutive frames at or above 3σ starting at the trigger, without bridging frame gaps.");
+    metric("("+data.x+", "+data.y+")","Trigger pixel","Native sensor pixel coordinates.");
+    metric(data.pixel_format+" · "+data.significant_bits+"-bit","Native format","Pixel format and bit depth.");
 }
 
 function renderSummary(rec){

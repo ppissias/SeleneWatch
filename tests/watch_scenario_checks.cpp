@@ -459,7 +459,7 @@ private:
             about(keeps == !row["ser_path"].isEmpty()
                     && (!keeps || (!saved.isEmpty() && QFileInfo(row["ser_path"]) == QFileInfo(saved[0]))),
                 keeps ? "Its list leads to the clip" : "Its list names no clip", row["ser_path"]);
-            about(!keeps || QFileInfo::exists(row["worksheet_path"]), "Its list leads to the flash's page", row["worksheet_path"]);
+            about(!keeps || QFileInfo::exists(row["analysis_path"]), "Its list leads to the flash's page", row["analysis_path"]);
         }
 
         const QStringList pages = files(home + "/output", {"client_report.html", "group_report.html", "report.html"});

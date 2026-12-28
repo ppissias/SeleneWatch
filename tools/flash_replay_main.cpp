@@ -329,11 +329,11 @@ bool loadClip(const QDir& watchRoot, const QString& name, Loaded& loaded, QStrin
 
 void usage(QTextStream& out)
 {
-    out << "SeleneWatchFlashReplay - rebuild the flash candidate worksheets of a saved Moon watch\n"
+    out << "SeleneWatchFlashReplay - rebuild the Flash Analysis pages of a saved Moon watch\n"
            "Usage: SeleneWatchFlashReplay <watch-folder> [--clip <clip-folder-name>]...\n"
            "Rewrites clips/<clip>/flash-N.html from each clip's event.ser and event.txt with the\n"
            "current writeFlashPhotometry, including the neighbour-light evidence and lunar solve.\n"
-           "The SER, event.txt and other clip files are only read. Back up old worksheets first.\n";
+           "The SER, event.txt and other clip files are only read. Back up old Flash Analysis pages first.\n";
 }
 
 } // namespace
@@ -374,7 +374,7 @@ int main(int argc, char** argv)
     for (const QString& name : only)
         if (!names.contains(name)) err << "No such clip folder: " << name << "\n";
 
-    int processed = 0, failed = 0, worksheets = 0, mismatches = 0, skipped = 0;
+    int processed = 0, failed = 0, analyses = 0, mismatches = 0, skipped = 0;
     QMap<QString, int> supportCounts;
     for (const QString& name : names)
     {
@@ -397,13 +397,13 @@ int main(int argc, char** argv)
         const QString note = writeFlashPhotometry(clipDir, loaded.clip, nullptr, nullptr, &support);
         if (note.isEmpty())
         {
-            err << name << ": no worksheet written\n";
+            err << name << ": no Flash Analysis written\n";
             ++failed;
             continue;
         }
         const int sheets = static_cast<int>(clipDir.entryList({"flash-*.html"}, QDir::Files).size());
         ++processed;
-        worksheets += sheets;
+        analyses += sheets;
         QString changed;
         for (qsizetype i = 0; i < support.size(); ++i)
         {
@@ -422,7 +422,7 @@ int main(int argc, char** argv)
     QStringList counts;
     for (auto it = supportCounts.cbegin(); it != supportCounts.cend(); ++it)
         counts << it.key() + " " + QString::number(it.value());
-    out << "Clips: " << processed << ", skipped: " << skipped << ", worksheets: " << worksheets << ", failed: " << failed
+    out << "Clips: " << processed << ", skipped: " << skipped << ", analyses: " << analyses << ", failed: " << failed
         << ", support: " << counts.join(", ") << ", support differs from event.txt: " << mismatches << "\n";
     return failed ? 1 : 0;
 }

@@ -38,10 +38,10 @@ namespace {
 constexpr int kThumbMaxSide = 320;
 constexpr int kThumbMaxBytes = 59000; // under 60 KB each
 constexpr int kCardMaxSide = 640;   // the card's overview, a display copy
-constexpr int kSheetMaxSide = 720;  // the worksheet's trigger picture on the event page
+constexpr int kSheetMaxSide = 720;  // the Flash Analysis trigger picture on the event page
 constexpr int kPageMaxBytes = 200000;
 constexpr size_t kSparkPoints = 240;
-constexpr int kDigestVersion = 2; // 2: the place on the Moon
+constexpr int kDigestVersion = 3; // 3: Flash Analysis wording and trigger_frame
 const QString kCardStem = QStringLiteral("00_overview_card");
 
 QString overviewField(const Clip& clip, const QString& key)
@@ -83,23 +83,69 @@ bool repeatsAtOnePlace(const Clip& clip, qsizetype i)
     return field(" " + clip.triggers.value(i), "pixel_fired_before").toInt() > 0;
 }
 
-// Combine two measurements only for the same trigger, after the whole
-// event's track fit. Older clips have just the original spot verdict.
-QString flashTag(const Clip& clip, qsizetype i)
+// Structured classification for a flash trigger, independent of displayed
+// wording so filter membership cannot shift when report phrasing changes.
+enum class ReviewKind { None, HighConfidence, Review, BelowTwoSigma, LimitedEvidence, NearGlare };
+
+ReviewKind classifyFlashTrigger(const Clip& clip, qsizetype i)
 {
     const auto& spot = clip.spotLabels[i];
-    if (spot.isEmpty() || spot == "moving_track") return {};
+    if (spot.isEmpty() || spot == "moving_track") return ReviewKind::None;
     const QString support = clip.info.value(QString("flash_support_%1").arg(i + 1));
-    if (support.isEmpty()) return {};
-    if (support == "unregistered" || support == "unavailable") return "limited flash evidence";
-    if (!field(" " + clip.triggers[i], "spot_glare_px").isEmpty()) return "near glare";
+    if (support.isEmpty()) return ReviewKind::None;
+    if (support == "unregistered" || support == "unavailable") return ReviewKind::LimitedEvidence;
+    if (!field(" " + clip.triggers[i], "spot_glare_px").isEmpty()) return ReviewKind::NearGlare;
     // Feature-92: where the same sensor pixel fired before, a strong flash is
     // reviewed rather than called high confidence.
     if (support == "bright" && spot == "strong" && !repeatsAtOnePlace(clip, i) && clip.info.value("complete") == "yes"
         && clip.info.value("contains_test_signal") == "no")
-        return "high-confidence candidate";
-    if (support == "weak" || support == "bright") return "review neighbouring light";
-    if (support == "low") return "no clear neighbouring light";
+        return ReviewKind::HighConfidence;
+    if (support == "weak" || support == "bright") return ReviewKind::Review;
+    if (support == "low") return ReviewKind::BelowTwoSigma;
+    return ReviewKind::None;
+}
+
+QString neighbourLightText(const QString& support)
+{
+    if (support == "bright") return QStringLiteral("strong");
+    if (support == "weak") return QStringLiteral("weak");
+    if (support == "low") return QStringLiteral("below 2 σ");
+    if (support == "unregistered") return QStringLiteral("alignment failed");
+    if (support == "unavailable") return QStringLiteral("unavailable");
+    return support.isEmpty() ? QStringLiteral("not recorded") : support;
+}
+
+QString flashReviewText(const Clip& clip, qsizetype i)
+{
+    const QString support = clip.info.value(QString("flash_support_%1").arg(i + 1));
+    switch (classifyFlashTrigger(clip, i))
+    {
+    case ReviewKind::None:
+        return {};
+    case ReviewKind::HighConfidence:
+        return QStringLiteral("high-confidence candidate · strong neighbouring light");
+    case ReviewKind::Review:
+    {
+        QStringList parts{neighbourLightText(support) + QStringLiteral(" neighbouring light")};
+        if (clip.info.value("contains_test_signal") == "yes") parts << QStringLiteral("test signal");
+        if (clip.info.value("complete") != "yes") parts << QStringLiteral("partial clip");
+        if (repeatsAtOnePlace(clip, i)) parts << QStringLiteral("repeats at one place");
+        return parts.join(QStringLiteral(" · "));
+    }
+    case ReviewKind::BelowTwoSigma:
+        return QStringLiteral("neighbouring light below 2 σ");
+    case ReviewKind::LimitedEvidence:
+        return QStringLiteral("limited flash evidence (") + neighbourLightText(support) + QStringLiteral(")");
+    case ReviewKind::NearGlare:
+    {
+        QString text = QStringLiteral("near glare");
+        if (support == "bright" || support == "weak")
+            text += QStringLiteral(" · ") + neighbourLightText(support) + QStringLiteral(" neighbouring light");
+        else if (support == "low")
+            text += QStringLiteral(" · neighbouring light below 2 σ");
+        return text;
+    }
+    }
     return {};
 }
 
@@ -132,9 +178,16 @@ QString viewOf(const Clip& clip, qsizetype i, bool movingEvent)
     const QString label = clip.spotLabels.value(i);
     if (label.isEmpty()) return {};
     if (label == "moving_track") return "moving";
-    const QString tag = flashTag(clip, i);
-    if (tag == "high-confidence candidate") return "high";
-    if (tag == "review neighbouring light") return "review";
+    switch (classifyFlashTrigger(clip, i))
+    {
+    case ReviewKind::HighConfidence: return "high";
+    case ReviewKind::Review: return "review";
+    case ReviewKind::None:
+    case ReviewKind::BelowTwoSigma:
+    case ReviewKind::LimitedEvidence:
+    case ReviewKind::NearGlare:
+        break;
+    }
     return movingEvent ? "moving" : "other";
 }
 
@@ -161,10 +214,10 @@ void setFlashViews(Event& event, const QList<Clip>& clips)
 QString counted(int n, const QString& one, const QString& many) { return QString::number(n) + " " + (n == 1 ? one : many); }
 
 // Feature-92: the event's flash triggers counted by their own verdicts: the
-// spot check's label, then the worksheet's reading of neighbouring light.
+// spot check's label, then the Flash Analysis reading of neighbouring light.
 QStringList verdictLines(const QList<Clip>& clips, const Event& event)
 {
-    QMap<QString, int> labels, tags;
+    QMap<QString, int> labels, reviews;
     int flashes = 0, repeats = 0;
     for (size_t c : event.clips)
     {
@@ -175,7 +228,16 @@ QStringList verdictLines(const QList<Clip>& clips, const Event& event)
             ++flashes;
             ++labels[clip.spotLabels[i]];
             if (repeatsAtOnePlace(clip, i)) ++repeats;
-            if (const QString tag = flashTag(clip, i); !tag.isEmpty()) ++tags[tag];
+            const QString support = clip.info.value(QString("flash_support_%1").arg(i + 1));
+            switch (classifyFlashTrigger(clip, i))
+            {
+            case ReviewKind::None: break;
+            case ReviewKind::HighConfidence: ++reviews["high-confidence candidate"]; break;
+            case ReviewKind::Review: ++reviews[neighbourLightText(support) + " neighbouring light"]; break;
+            case ReviewKind::BelowTwoSigma: ++reviews["neighbouring light below 2 σ"]; break;
+            case ReviewKind::LimitedEvidence: ++reviews["limited flash evidence"]; break;
+            case ReviewKind::NearGlare: ++reviews["near glare"]; break;
+            }
         }
     }
     if (!flashes) return {};
@@ -187,12 +249,13 @@ QStringList verdictLines(const QList<Clip>& clips, const Event& event)
     QString first = counted(flashes, "flash trigger", "flash triggers") + ": " + parts.join(" · ");
     if (repeats) first += "; " + counted(repeats, "repeats at one place", "repeat at one place");
     QStringList lines{first};
-    QStringList sheets;
-    for (const QString tag : {"high-confidence candidate", "review neighbouring light", "no clear neighbouring light",
-             "limited flash evidence", "near glare"})
-        if (const int n = tags.value(tag))
-            sheets << QString::number(n) + " " + (n > 1 && tag.endsWith("candidate") ? tag + "s" : tag);
-    if (!sheets.isEmpty()) lines << "Flash worksheets: " + sheets.join(" · ");
+    QStringList reviewParts;
+    for (const QString& key : {QStringLiteral("high-confidence candidate"), QStringLiteral("strong neighbouring light"),
+             QStringLiteral("weak neighbouring light"), QStringLiteral("neighbouring light below 2 σ"),
+             QStringLiteral("limited flash evidence"), QStringLiteral("near glare")})
+        if (const int n = reviews.value(key))
+            reviewParts << QString::number(n) + " " + (n > 1 && key.endsWith("candidate") ? key + "s" : key);
+    if (!reviewParts.isEmpty()) lines << "Review: " + reviewParts.join(" · ");
     return lines;
 }
 
@@ -208,20 +271,31 @@ qsizetype triggersOf(const Clip& clip)
 void linkFaintFinds(const QDir& root, Gallery& gallery)
 {
     QMap<QString, qsizetype> clipOf;
+    QSet<QString> directIds;
     for (qsizetype c = 0; c < gallery.clips.size(); ++c)
         for (const QString& trigger : gallery.clips[c].triggers)
-            if (isFaint(trigger)) clipOf[field(" " + trigger, "faint_id")] = c;
+            if (isFaint(trigger))
+            {
+                const QString id = field(" " + trigger, "faint_id");
+                clipOf[id] = c;
+                directIds.insert(id);
+            }
     QFile list(root.filePath("faint/faint.txt"));
     if (list.open(QIODevice::ReadOnly | QIODevice::Text))
         while (!list.atEnd())
         {
             const QString line = QString::fromUtf8(list.readLine()).trimmed();
             if (!line.contains(" clip id=") || field(line, "result") != "held") continue;
+            const QString id = field(line, "id");
+            if (clipOf.contains(id)) continue;
             for (qsizetype c = 0; c < gallery.clips.size(); ++c)
             {
                 const QString first = " " + gallery.clips[c].triggers.value(0);
                 if (field(first, "trigger_frame_index") == field(line, "clip_frame") && field(first, "trigger_time") == field(line, "clip_time"))
-                    clipOf[field(line, "id")] = c;
+                {
+                    clipOf[id] = c;
+                    break;
+                }
             }
         }
     for (auto find = clipOf.cbegin(); find != clipOf.cend(); ++find)
@@ -231,6 +305,7 @@ void linkFaintFinds(const QDir& root, Gallery& gallery)
             if (std::find(event.clips.begin(), event.clips.end(), static_cast<size_t>(find.value())) == event.clips.end()) continue;
             gallery.faintEvents[find.key()] = e;
             event.faintIds << find.key();
+            if (!directIds.contains(find.key())) event.heldFaintIds.insert(find.key());
             if (event.description.group != ClipGroup::Faint && !event.tags.contains("faint search")) event.tags << "faint search";
         }
 }
@@ -339,7 +414,7 @@ void ensureImageThumbnail(const Assets& assets, const QString& clipName, const Q
     writeJpegThumbnail(reader.read(), thumbPath, maxSide, maxBytes);
 }
 
-// The JSON a worksheet keeps in <script id="..." type="application/json">.
+// The JSON a Flash Analysis page keeps in <script id="..." type="application/json">.
 QJsonObject scriptJson(const QByteArray& html, const QByteArray& id)
 {
     const QByteArray start = "<script id=\"" + id + "\" type=\"application/json\">";
@@ -351,7 +426,7 @@ QJsonObject scriptJson(const QByteArray& html, const QByteArray& id)
     return QJsonDocument::fromJson(html.mid(from, end - from)).object();
 }
 
-QByteArray worksheetImage(const QByteArray& html)
+QByteArray analysisImage(const QByteArray& html)
 {
     const qsizetype idPos = html.indexOf("id=\"image\"");
     if (idPos < 0) return {};
@@ -376,7 +451,7 @@ QString neighbourReading(const QJsonObject& n)
     return notes.join("; ");
 }
 
-// Where the flash of a worksheet is on the Moon, from the position that is saved in it. Its
+// Where the flash of a Flash Analysis is on the Moon, from the position that is saved in it. Its
 // own page works it out in the same way. Empty without a position, or outside the disk.
 std::optional<SelenographicCoord> flashPlace(const QJsonObject& data, const QJsonObject& solve)
 {
@@ -406,7 +481,7 @@ QString lunarPositionNote(const QJsonObject& data, const QJsonObject& solve)
         QString by = local.value("is_local").toBool(true) ? "Compared with the NASA LRO maps" : "Compared by SkySolver";
         if (local.value("path").toString().endsWith("-locked")) by += ", with the coordinates found before the flash";
         if (local.value("undated_estimate").toBool()) by += ". An estimate, because the time of the recording is not known";
-        by += ". The worksheet shows the crater names on the picture: check that they fit.";
+        by += ". Check the crater labels in the Flash Analysis.";
         const auto place = flashPlace(data, solve);
         if (!place) return "The Moon was found, but not the place of the flash on it. " + by;
         LunarView view;
@@ -418,7 +493,7 @@ QString lunarPositionNote(const QJsonObject& data, const QJsonObject& solve)
     return status.isEmpty() ? QString() : status;
 }
 
-// The worksheet light curve for the report, at most kSparkPoints values: in
+// The Flash Analysis light curve for the report, at most kSparkPoints values: in
 // each stretch of frames, the one furthest from zero.
 QJsonObject sparkOf(const FlashCurve& curve, const FlashCurveInput& input)
 {
@@ -451,8 +526,8 @@ QJsonObject sparkOf(const FlashCurve& curve, const FlashCurveInput& input)
     return spark;
 }
 
-// What the event page shows of one flash worksheet, worked out from the
-// worksheet itself and kept under thumbs/ until the worksheet changes (its
+// What the event page shows of one Flash Analysis, worked out from the
+// analysis page itself and kept under thumbs/ until the page changes (its
 // lunar position is filled in later, in the background).
 QJsonObject sheetDigest(const Assets& assets, const Clip& clip, const QString& sheet)
 {
@@ -478,10 +553,11 @@ QJsonObject sheetDigest(const Assets& assets, const Clip& clip, const QString& s
     const QJsonArray frames = header.take("frames").toArray();
     const FlashCurveInput input = flashCurveInput(header, frames);
     const QJsonArray stored = header.value("photometry").toObject().value("channels").toArray();
-    // A worksheet saved before SeleneWatch stored its results gets them the same way now.
+    // A Flash Analysis saved before SeleneWatch stored its results gets them the same way now.
     const FlashCurve curve = stored.isEmpty() ? flashCurve(input, 0) : storedFlashCurve(stored.first().toObject());
     QJsonObject digest{{"version", kDigestVersion}, {"channel", input.frames.empty() ? QString() : flashChannelNames(input).value(0)},
                        {"stored", !stored.isEmpty()},
+                       {"trigger_frame", header.value("trigger_frame").toString()},
                        {"x", header.value("x")}, {"y", header.value("y")}, {"width_px", header.value("width_px")}};
     const auto value = [](const std::vector<std::optional<double>>& v, std::optional<size_t> i) {
         return i && *i < v.size() && v[*i] ? QJsonValue(*v[*i]) : QJsonValue();
@@ -516,8 +592,8 @@ QJsonObject sheetDigest(const Assets& assets, const Clip& clip, const QString& s
     digest["lunar"] = lunarPositionNote(header, solve);
     if (const auto place = flashPlace(header, solve)) digest["place"] = lunarPlaceText(*place);
     digest["spark"] = sparkOf(curve, input);
-    // The worksheet's trigger picture, as a display copy for the event page.
-    QImage image = QImage::fromData(worksheetImage(html));
+    // The Flash Analysis trigger picture, as a display copy for the event page.
+    QImage image = QImage::fromData(analysisImage(html));
     if (!image.isNull())
     {
         digest["image_width"] = image.width();
@@ -903,8 +979,12 @@ QString factsHtml(const Gallery& gallery, const Event& event, const QString& fai
     {
         QStringList links;
         for (const QString& id : event.faintIds)
-            links << QString(faintList.isEmpty() ? "<a class='indexJump'" : "<a target='_blank' rel='noopener'") + " href='" + h(faintList)
+        {
+            QString item = QString(faintList.isEmpty() ? "<a class='indexJump'" : "<a target='_blank' rel='noopener'") + " href='" + h(faintList)
                 + "#faint-" + h(id) + "'>" + h(id) + "</a>";
+            if (event.heldFaintIds.contains(id)) item += " (already covered by this clip)";
+            links << item;
+        }
         out += "<p class='facts'>In the list of possible faint flashes: " + links.join(", ") + "</p>";
     }
     return out;
@@ -939,7 +1019,10 @@ QStringList recordingFacts(const Assets& assets, const Clip& clip, bool withSpli
     const QString before = clip.info.value("frames_before");
     const QString after = clip.info.value("frames_after");
     if (withSplit && !before.isEmpty() && !after.isEmpty()) span += QString(" (%1 before, %2 after)").arg(before, after);
-    QStringList facts{frames, span, clip.info.value("complete") == "yes" ? "complete" : "partial"};
+    QStringList facts;
+    if (clip.frameCount > 0 && span != "duration unknown") facts << frames + " (" + span + ")";
+    else facts << frames << span;
+    facts << (clip.info.value("complete") == "yes" ? "complete" : "partial");
     const QFileInfo ser(QDir(assets.watchRoot).filePath(clip.path + "/event.ser"));
     if (withSplit && ser.isFile()) facts << "SER " + humanSize(ser.size());
     // Feature-106: the frames stayed in the recording that was played.
@@ -949,11 +1032,12 @@ QStringList recordingFacts(const Assets& assets, const Clip& clip, bool withSpli
     return facts;
 }
 
-// The triggers of one clip by trigger frame, in the order the frames first appear.
-QList<QPair<QString, QList<qsizetype>>> triggersByFrame(const Clip& clip)
+// The triggers of one clip (or a chosen subset) by trigger frame, in the order
+// the frames first appear.
+QList<QPair<QString, QList<qsizetype>>> triggersByFrame(const Clip& clip, const QList<qsizetype>& indices)
 {
     QList<QPair<QString, QList<qsizetype>>> frames;
-    for (qsizetype i = 0; i < clip.triggers.size(); ++i)
+    for (const qsizetype i : indices)
     {
         const QString frame = field(" " + clip.triggers[i], "trigger_frame_index");
         auto it = std::find_if(frames.begin(), frames.end(), [&](const auto& f) { return f.first == frame; });
@@ -967,24 +1051,41 @@ QString plural(qsizetype n, const QString& one, const QString& many) { return QS
 
 QString triggerSummary(const Assets& assets, const Clip& clip)
 {
+    Q_UNUSED(assets);
     if (clip.triggers.isEmpty()) return {};
     double strongest = 0, bestScore = 0;
     QSet<QString> frames;
+    qsizetype automaticCount = 0, manualCount = 0, faintCount = 0;
     for (const QString& t : clip.triggers)
     {
-        strongest = std::max(strongest, field(" " + t, "peak_sigma").toDouble());
-        bestScore = std::max(bestScore, field(" " + t, "faint_score").toDouble());
-        if (!isFaint(t)) frames.insert(field(" " + t, "trigger_frame_index"));
+        const QString line = " " + t;
+        strongest = std::max(strongest, field(line, "peak_sigma").toDouble());
+        bestScore = std::max(bestScore, field(line, "faint_score").toDouble());
+        if (isFaint(t)) ++faintCount;
+        else
+        {
+            frames.insert(field(line, "trigger_frame_index"));
+            if (field(line, "kind") == "manual") ++manualCount;
+            else ++automaticCount;
+        }
     }
     QStringList parts;
-    const qsizetype triggers = triggersOf(clip), finds = clip.triggers.size() - triggers;
-    if (triggers) parts << plural(triggers, "trigger", "triggers") + " on " + plural(frames.size(), "frame", "frames");
-    if (strongest > 0) parts << "strongest " + QString::number(strongest, 'f', 1) + " σ";
-    if (finds) parts << plural(finds, "find", "finds") + " of the faint search, score " + QString::number(bestScore, 'f', 1);
-    QString text = parts.join(" · ");
-    const qsizetype sheets = clipSheetNames(QDir(QDir(assets.watchRoot).filePath(clip.path))).size();
-    if (sheets) text += " · " + plural(sheets, "flash worksheet", "flash worksheets");
-    return text;
+    const qsizetype liveCount = automaticCount + manualCount;
+    if (automaticCount == 1 && manualCount == 0) parts << QStringLiteral("1 detector trigger");
+    else if (automaticCount > 1 && manualCount == 0)
+        parts << plural(automaticCount, "detector trigger", "detector triggers") + " on " + plural(frames.size(), "frame", "frames");
+    else if (liveCount > 0 && automaticCount == 0) parts << plural(manualCount, "manual save", "manual saves");
+    else if (liveCount > 0)
+        parts << plural(liveCount, "trigger", "triggers") + " on " + plural(frames.size(), "frame", "frames");
+    if (strongest > 0) parts << "detector peak " + QString::number(strongest, 'f', 1) + " σ";
+    if (faintCount > 0)
+    {
+        const QString label = liveCount > 0
+            ? plural(faintCount, "separate faint find", "separate faint finds")
+            : plural(faintCount, "faint find", "faint finds");
+        parts << label + (faintCount > 1 ? ", best score " : ", score ") + QString::number(bestScore, 'f', 1);
+    }
+    return parts.join(" · ");
 }
 
 QString quickLinks(const Assets& assets, const Clip& clip)
@@ -1005,20 +1106,28 @@ QString triggerText(const Clip& clip, qsizetype i)
     QString out;
     if (const auto label = spotTitle(clip.spotLabels.value(i)); !label.isEmpty()) out += "<b class='tag'>" + h(label) + "</b> ";
     if (!clip.spotLabels.value(i).isEmpty() && repeatsAtOnePlace(clip, i)) out += "<b class='tag'>repeats at one place</b> ";
-    out += h(field(line, "trigger_time"));
+    const QString rawTime = field(line, "trigger_time");
+    if (!rawTime.isEmpty())
+    {
+        const QDateTime parsed = QDateTime::fromString(rawTime, Qt::ISODateWithMs);
+        out += h(parsed.isValid() ? readableTime(rawTime) + " UTC" : rawTime);
+    }
     if (const auto offset = field(line, "relative_s"); !offset.isEmpty()) out += h(" (+" + offset + " s)");
     if (field(line, "timing_estimated") == "yes") out += " (estimated)";
     if (isFaint(clip.triggers[i]))
         return out + " · found by the faint search · score " + h(field(line, "faint_score")) + " · " + h(field(line, "faint_height_adu"))
             + " ADU above a background of " + h(field(line, "faint_background_adu")) + " · " + h(field(line, "faint_width_px"))
             + " px wide at " + h(field(line, "peak")) + (field(line, "faint_frames_summed") == "3" ? " · seen only in the sum of three frames" : "");
-    out += " · " + h(field(line, "kind"));
+    const QString kind = field(line, "kind");
+    const QString kindLabel = kind == "automatic" ? QStringLiteral("automatic trigger")
+        : kind == "manual" ? QStringLiteral("manual save") : kind;
+    out += " · " + h(kindLabel);
     if (const QString fall = field(line, "fall_adu"); !fall.isEmpty())
         out += " · fall " + QString::number(fall.toDouble(), 'f', 1) + " ADU";
     if (const QString share = field(line, "share"); !share.isEmpty())
         out += " · share " + QString::number(share.toDouble() * 100, 'f', 1) + "%";
     if (!field(line, "peak_sigma").isEmpty())
-        out += " · " + QString::number(field(line, "peak_sigma").toDouble()) + " σ · " + h(field(line, "bright_pixel_count"))
+        out += " · " + QString::number(field(line, "peak_sigma").toDouble(), 'f', 1) + " σ · " + h(field(line, "bright_pixel_count"))
             + " px at " + h(field(line, "peak"));
     if (!field(line, "flash_score").isEmpty())
         out += " · score " + QString::number(field(line, "flash_score").toDouble(), 'f', 2) + " · FWHM "
@@ -1031,7 +1140,7 @@ QString triggerText(const Clip& clip, qsizetype i)
         out += "<br>Its own spot check: " + h(spotTitle(own)) + ".";
     if (const QString facts = field(line, "spot_facts"); !facts.isEmpty()) out += "<br>" + h(facts);
     if (i < clip.spotLabels.size())
-        if (const auto tag = flashTag(clip, i); !tag.isEmpty()) out += "<br><b>" + h(tag) + "</b>";
+        if (const auto review = flashReviewText(clip, i); !review.isEmpty()) out += "<br><b>" + h(review) + "</b>";
     if (const QString ctx = trigContext(line); !ctx.isEmpty()) out += "<br><span class='ctx'>" + h(ctx) + "</span>";
     return out;
 }
@@ -1068,7 +1177,7 @@ QString sparkSvg(const QJsonObject& spark)
 
 QString fixed(const QJsonValue& v, int digits) { return v.isDouble() ? QString::number(v.toDouble(), 'f', digits) : QString(); }
 
-QString worksheetPanel(const Assets& assets, const Clip& clip, qsizetype trigger)
+QString analysisPanel(const Assets& assets, const Clip& clip, qsizetype trigger)
 {
     const QString sheet = QString("flash-%1.html").arg(trigger + 1);
     const QString rel = clip.path + "/" + sheet;
@@ -1080,8 +1189,8 @@ QString worksheetPanel(const Assets& assets, const Clip& clip, qsizetype trigger
     if (QFileInfo(QDir(assets.thumbsDir).filePath(thumbFileName(clip.name, stem))).isFile())
     {
         const QString src = assets.thumbHref(clip.name, stem);
-        pics = "<a class='wsImg' href='" + h(href) + "#trigger' target='_blank' rel='noopener' title='Open the worksheet at its "
-            "trigger frame'><img loading='lazy' alt='Worksheet trigger frame with the aperture and background ring marked' src='"
+        pics = "<a class='wsImg' href='" + h(href) + "#trigger' target='_blank' rel='noopener' title='Open Flash Analysis at its "
+            "trigger frame'><img loading='lazy' alt='Flash Analysis trigger frame with the aperture and background ring marked' src='"
             + h(src) + "'></a>";
         const double imageWidth = d.value("image_width").toDouble(), imageHeight = d.value("image_height").toDouble();
         const double nativeWidth = d.value("width_px").toDouble();
@@ -1097,47 +1206,109 @@ QString worksheetPanel(const Assets& assets, const Clip& clip, qsizetype trigger
                         .arg(side / 2 - cx, 0, 'f', 0).arg(side / 2 - cy, 0, 'f', 0);
         }
     }
-    const auto stat = [](const QString& value, const QString& name) {
-        return "<div><strong>" + h(value.isEmpty() ? QStringLiteral("—") : value) + "</strong>" + h(name) + "</div>";
+    const auto stat = [](const QString& value, const QString& name, const QString& tip) {
+        return "<div title='" + h(tip) + "'><strong>" + h(value.isEmpty() ? QStringLiteral("—") : value) + "</strong>" + h(name) + "</div>";
     };
     QString peakExcess = fixed(d.value("peak_excess_adu"), 0);
     if (!peakExcess.isEmpty() && d.value("peak_sigma_adu").isDouble()) peakExcess += " ± " + fixed(d.value("peak_sigma_adu"), 0);
     const int rangeFrames = d.value("range_frames").toInt();
-    QString stats = stat(d.value("peak_snr").isDouble() ? fixed(d.value("peak_snr"), 1) + " σ" : QString(), "Peak SNR (annulus)")
-        + stat(peakExcess.isEmpty() ? peakExcess : peakExcess + " ADU", "Peak excess")
-        + stat(rangeFrames ? plural(rangeFrames, "frame", "frames") : QString(), "3σ photometric range")
+    const QString peakFrame = d.value("peak_frame").toString();
+    const QString triggerFrame = d.value("trigger_frame").toString();
+    const QString peakLabel = (rangeFrames == 0 && !peakFrame.isEmpty())
+        ? QString("Full-clip peak (frame %1)").arg(peakFrame)
+        : QStringLiteral("Peak SNR (annulus)");
+    const QString peakTip = (rangeFrames == 0 && !peakFrame.isEmpty())
+        ? QStringLiteral("No contiguous 3σ range at the trigger frame; this is the highest aperture SNR anywhere in the clip.")
+        : QStringLiteral("Highest aperture brightness above baseline divided by the noise of the surrounding background ring (annulus).");
+    QString stats = stat(d.value("peak_snr").isDouble() ? fixed(d.value("peak_snr"), 1) + " σ" : QString(), peakLabel, peakTip)
+        + stat(peakExcess.isEmpty() ? peakExcess : peakExcess + " ADU", "Peak excess",
+            QStringLiteral("Peak brightness inside the aperture above the pre-onset baseline."))
+        + stat(rangeFrames ? plural(rangeFrames, "frame", "frames") : QString(), "3σ photometric range",
+            QStringLiteral("Consecutive frames at or above 3σ starting at the trigger, without bridging frame gaps."))
         + stat(d.value("integrated_excess_adu").isDouble() ? fixed(d.value("integrated_excess_adu"), 0) + " ADU" : QString(),
-            "Integrated 3σ excess");
+            "Integrated 3σ excess",
+            QStringLiteral("Sum of excess brightness across the consecutive 3σ range."));
+    const QString explain = "<div class='k' style='margin:-4px 0 8px'>Annulus = surrounding background ring. "
+        "3σ photometric range = consecutive frames ≥ 3σ starting at the trigger (no gap bridging).</div>";
     const auto fact = [](const QString& key, const QString& value, const QString& cls = {}) {
         return "<div class='fact'><span class='k'>" + h(key) + "</span><span class='v" + (cls.isEmpty() ? QString() : " " + cls)
             + "'>" + h(value) + "</span></div>";
     };
     const QString support = clip.info.value(QString("flash_support_%1").arg(trigger + 1));
-    QString facts = fact("Flash support", support.isEmpty() ? QStringLiteral("not recorded") : support, "sup " + support);
+    QString facts = fact("Neighbouring light", neighbourLightText(support), "sup " + support);
     if (const QString reading = d.value("reading").toString(); !reading.isEmpty()) facts += fact("Neighbour frames", reading);
     QStringList flags;
     for (const QJsonValue& f : d.value("flags").toArray()) flags << f.toString();
     facts += fact("Quality flags", flags.isEmpty() ? QStringLiteral("none") : flags.join(" · "), flags.isEmpty() ? QString() : "warn");
     if (const QString lunar = d.value("lunar").toString(); !lunar.isEmpty()) facts += fact("Lunar position", lunar);
-    if (d.value("range_frames").toInt())
+    if (rangeFrames)
         facts += fact("3σ range", "frames " + d.value("range_first_frame").toString() + " – " + d.value("range_last_frame").toString());
+    else if (!peakFrame.isEmpty())
+        facts += fact("Peak frame", "frame " + peakFrame + " (full-clip peak; no 3σ range at trigger frame "
+            + (triggerFrame.isEmpty() ? field(" " + clip.triggers.value(trigger), "trigger_frame_index") : triggerFrame) + ")");
     const QString channel = d.value("channel").toString();
     QString curve;
     if (const QString svg = sparkSvg(d.value("spark").toObject()); !svg.isEmpty())
         curve = "<div class='wsCurve'>" + svg + "<div class='k'>Light curve in the aperture"
             + (channel.isEmpty() || channel == "mono" ? QString() : " (" + h(channel) + " channel)")
             + (d.value("spark").toObject().value("excess").toBool() ? ", above the pre-onset baseline" : ", background removed")
-            + ". The orange line marks the trigger frame, the dashed green one 3σ. The worksheet has every frame.</div></div>";
+            + ". The orange line marks the trigger frame, the dashed green one 3σ. Open Flash Analysis for every frame.</div></div>";
     QString buttons;
     for (const auto& [anchor, label] : std::initializer_list<std::pair<const char*, const char*>>{
-             {"", "Open worksheet"}, {"#evidence", "Flash evidence"}, {"#lightcurve", "Light curve"},
+             {"", "Open Flash Analysis"}, {"#evidence", "Flash evidence"}, {"#lightcurve", "Light curve"},
              {"#location", "Lunar position"}, {"#summarySection", "Measured summary"}})
         buttons += "<a class='wsBtn' href=\"" + h(href) + QLatin1String(anchor) + "\" target=\"_blank\" rel=\"noopener\">"
             + QLatin1String(label) + "</a>";
-    return "<div class='worksheet'><div class='wsHead'>Flash worksheet " + QString::number(trigger + 1)
+    return "<div class='worksheet'><div class='wsHead'>Flash Analysis " + QString::number(trigger + 1)
         + (channel.isEmpty() || channel == "mono" ? QString() : " · " + h(channel) + " channel") + "</div><div class='wsBody'>"
         + (pics.isEmpty() ? QString() : "<div class='wsPics'>" + pics + "</div>") + "<div class='wsInfo'><div class='wsStats'>"
-        + stats + "</div>" + facts + "</div></div>" + curve + "<div class='wsBtns'>" + buttons + "</div></div>";
+        + stats + "</div>" + explain + facts + "</div></div>" + curve + "<div class='wsBtns'>" + buttons + "</div></div>";
+}
+
+QString faintStripHtml(const Assets& assets, const QString& faintId)
+{
+    if (faintId.isEmpty()) return {};
+    const QString rel = "faint/" + faintId + ".png";
+    if (!assets.exists(rel)) return {};
+    const QString href = assets.fileHref(rel);
+    return "<p class='facts'><a href=\"" + h(href) + "\" target=\"_blank\" rel=\"noopener\" "
+        "title='Open the seven-frame strip from the faint search'>7-frame strip (Faint ID " + h(faintId)
+        + ")</a></p><a href=\"" + h(href) + "\" target=\"_blank\" rel=\"noopener\">"
+        "<img loading='lazy' style='max-width:100%;margin:4px 0 8px;border:1px solid var(--line);border-radius:4px' "
+        "alt='Seven frames around faint find " + h(faintId) + "' src=\"" + h(href) + "\"></a>";
+}
+
+void writeFrameBlocks(QTextStream& out, const Assets& assets, const Clip& clip,
+    const QList<QPair<QString, QList<qsizetype>>>& frames, bool showComparisons)
+{
+    const QString base = clip.path + "/";
+    for (const auto& [frame, members] : frames)
+    {
+        out << "<div class='frameBlock'><div class='frameThumb'>";
+        const QString comparison = base + "comparison-" + frame + ".png";
+        if (showComparisons && !frame.isEmpty() && assets.exists(comparison))
+            out << "<a href=\"" << h(assets.fileHref(comparison)) << "\" target=\"_blank\" rel=\"noopener\" title=\"Open frame "
+                << h(frame) << " full size\"><img loading='lazy' alt='Before, during and after frame " << h(frame)
+                << "' src=\"" << h(assets.fileHref(comparison)) << "\"></a>";
+        const auto finds = std::count_if(members.begin(), members.end(), [&](qsizetype i) { return isFaint(clip.triggers[i]); });
+        QStringList counts;
+        if (members.size() > finds) counts << plural(members.size() - finds, "trigger", "triggers");
+        if (finds) counts << plural(finds, "faint find", "faint finds");
+        out << "<div class='fcap'>Frame " << h(frame.isEmpty() ? QStringLiteral("unknown") : frame) << " · "
+            << counts.join(", ") << "</div></div><div class='trigs'>";
+        for (const qsizetype i : members)
+        {
+            const bool faint = isFaint(clip.triggers[i]);
+            const QString faintId = faint ? field(" " + clip.triggers[i], "faint_id") : QString();
+            out << "<div class='trig'><div class='tnum'>" << (faint
+                    ? "Faint find " + faintId : "Trigger " + QString::number(i + 1))
+                << "</div><div class='ttext'>"
+                << triggerText(clip, i) << "</div>"
+                << (faint ? faintStripHtml(assets, faintId) : QString())
+                << analysisPanel(assets, clip, i) << "</div>";
+        }
+        out << "</div></div>";
+    }
 }
 
 // The evidence sections of one clip on its event page.
@@ -1147,7 +1318,14 @@ void writeClipSections(QTextStream& out, const Assets& assets, const Clip& clip,
     const QString base = clip.path + "/";
     if (clip.info.contains("meteor_result"))
         out << "<p class='meteor'><b>Meteor filter:</b> " << h(clip.info.value("meteor_result")) << "</p>";
-    const auto frames = triggersByFrame(clip);
+    QList<qsizetype> liveIndices, faintIndices;
+    for (qsizetype i = 0; i < clip.triggers.size(); ++i)
+        (isFaint(clip.triggers[i]) ? faintIndices : liveIndices) << i;
+    const auto liveFrames = triggersByFrame(clip, liveIndices);
+    const auto faintFrames = triggersByFrame(clip, faintIndices);
+    const auto hasFrame = [](const QList<QPair<QString, QList<qsizetype>>>& list, const QString& frame) {
+        return std::any_of(list.begin(), list.end(), [&](const auto& f) { return f.first == frame; });
+    };
 
     QStringList pictures;
     pictures << thumbItem(assets, clip, "01_baseline", base + "01_baseline.png", "Baseline", "Baseline preview", "Open the baseline frame")
@@ -1162,7 +1340,7 @@ void writeClipSections(QTextStream& out, const Assets& assets, const Clip& clip,
     for (const QString& file : comparisons)
     {
         const QString frame = comparisonFrame(file);
-        if (std::any_of(frames.begin(), frames.end(), [&](const auto& f) { return f.first == frame; })) continue;
+        if (hasFrame(liveFrames, frame) || hasFrame(faintFrames, frame)) continue;
         pictures << thumbItem(assets, clip, QFileInfo(file).completeBaseName(), base + file, "Frame " + frame,
             "Frame " + frame + " preview", "Open the comparison image for frame " + frame);
     }
@@ -1173,30 +1351,48 @@ void writeClipSections(QTextStream& out, const Assets& assets, const Clip& clip,
         out << "<details class='sec' open><summary>Pictures (" << pictures.size() << ")</summary><div class='thumbs'>"
             << pictures.join("") << "</div></details>";
 
-    if (!clip.triggers.isEmpty())
+    if (!liveIndices.isEmpty() && !faintIndices.isEmpty())
+    {
+        // Mixed clip: live triggers stay open; separate faint finds are folded below.
+        double strongest = 0;
+        for (const qsizetype i : liveIndices) strongest = std::max(strongest, field(" " + clip.triggers[i], "peak_sigma").toDouble());
+        QString liveSummary = plural(liveIndices.size(), "trigger", "triggers") + " on " + plural(liveFrames.size(), "frame", "frames");
+        if (strongest > 0) liveSummary += " · detector peak " + QString::number(strongest, 'f', 1) + " σ";
+        out << "<details class='sec' open><summary>Triggers &amp; evidence · " << h(liveSummary) << "</summary>";
+        writeFrameBlocks(out, assets, clip, liveFrames, true);
+        out << "</details>";
+
+        QStringList ids;
+        for (const qsizetype i : faintIndices) ids << field(" " + clip.triggers[i], "faint_id");
+        ids.removeAll(QString());
+        out << "<details class='sec'><summary>Also found in this clip by the faint search (" << faintIndices.size() << ")"
+            << (ids.isEmpty() ? QString() : ": " + h(ids.join(", "))) << "</summary>";
+        QList<QPair<QString, QList<qsizetype>>> faintOnlyFrames;
+        for (const auto& entry : faintFrames)
+        {
+            if (hasFrame(liveFrames, entry.first))
+            {
+                // Live comparison already rendered above; render faint items without duplicating it.
+                writeFrameBlocks(out, assets, clip, {entry}, false);
+            }
+            else
+            {
+                faintOnlyFrames.append(entry);
+            }
+        }
+        if (!faintOnlyFrames.isEmpty()) writeFrameBlocks(out, assets, clip, faintOnlyFrames, true);
+        out << "</details>";
+    }
+    else if (!liveIndices.isEmpty())
     {
         out << "<details class='sec' open><summary>Triggers &amp; evidence · " << h(triggerSummary(assets, clip)) << "</summary>";
-        for (const auto& [frame, members] : frames)
-        {
-            out << "<div class='frameBlock'><div class='frameThumb'>";
-            const QString comparison = base + "comparison-" + frame + ".png";
-            if (!frame.isEmpty() && assets.exists(comparison))
-                out << "<a href=\"" << h(assets.fileHref(comparison)) << "\" target=\"_blank\" rel=\"noopener\" title=\"Open frame "
-                    << h(frame) << " full size\"><img loading='lazy' alt='Before, during and after frame " << h(frame)
-                    << "' src=\"" << h(assets.fileHref(comparison)) << "\"></a>";
-            const auto finds = std::count_if(members.begin(), members.end(), [&](qsizetype i) { return isFaint(clip.triggers[i]); });
-            QStringList counts;
-            if (members.size() > finds) counts << plural(members.size() - finds, "trigger", "triggers");
-            if (finds) counts << plural(finds, "faint find", "faint finds");
-            out << "<div class='fcap'>Frame " << h(frame.isEmpty() ? QStringLiteral("unknown") : frame) << " · "
-                << counts.join(", ") << "</div></div><div class='trigs'>";
-            for (const qsizetype i : members)
-                out << "<div class='trig'><div class='tnum'>" << (isFaint(clip.triggers[i])
-                        ? "Faint find " + field(" " + clip.triggers[i], "faint_id") : "Trigger " + QString::number(i + 1))
-                    << "</div><div class='ttext'>"
-                    << triggerText(clip, i) << "</div>" << worksheetPanel(assets, clip, i) << "</div>";
-            out << "</div></div>";
-        }
+        writeFrameBlocks(out, assets, clip, liveFrames, true);
+        out << "</details>";
+    }
+    else if (!faintIndices.isEmpty())
+    {
+        out << "<details class='sec' open><summary>Triggers &amp; evidence · " << h(triggerSummary(assets, clip)) << "</summary>";
+        writeFrameBlocks(out, assets, clip, faintFrames, true);
         out << "</details>";
     }
     if (!motion.isEmpty()) out << motion;
@@ -1242,20 +1438,43 @@ QString motionSection(const Gallery& gallery, const Event& event)
     return "<details class='sec' open><summary>Motion</summary>" + body + "</details>";
 }
 
-// The best worksheet of an event, for its card: the highest peak SNR. Empty when there is none.
-QJsonObject bestSheet(const Assets& assets, const Gallery& gallery, const Event& event)
+// The best Flash Analysis of an event, for its card: the highest peak SNR.
+// On mixed events (live triggers + faint finds), only live triggers' analyses
+// are considered for the card's lunar position, and no mixed peak SNR is printed.
+struct BestAnalysis
 {
-    QJsonObject best;
+    QJsonObject digest;
+    int number{0}; // 1-based flash-N.html number
+    int count{0};  // number of candidate analyses considered
+    bool mixed{false};
+};
+
+BestAnalysis bestAnalysis(const Assets& assets, const Gallery& gallery, const Event& event)
+{
+    BestAnalysis result;
+    bool hasLive = false, hasFaint = false;
+    for (size_t c : event.clips)
+        for (const QString& t : clipAt(gallery, c).triggers)
+            (isFaint(t) ? hasFaint : hasLive) = true;
+    result.mixed = hasLive && hasFaint;
+
     for (size_t c : event.clips)
     {
         const Clip& clip = clipAt(gallery, c);
         for (const QString& sheet : clipSheetNames(QDir(QDir(assets.watchRoot).filePath(clip.path))))
         {
+            const int num = sheet.section('-', 1).section('.', 0, 0).toInt();
+            if (result.mixed && num >= 1 && num <= clip.triggers.size() && isFaint(clip.triggers[num - 1])) continue;
             const QJsonObject d = sheetDigest(assets, clip, sheet);
-            if (best.isEmpty() || d.value("peak_snr").toDouble(-1e9) > best.value("peak_snr").toDouble(-1e9)) best = d;
+            ++result.count;
+            if (result.digest.isEmpty() || d.value("peak_snr").toDouble(-1e9) > result.digest.value("peak_snr").toDouble(-1e9))
+            {
+                result.digest = d;
+                result.number = num;
+            }
         }
     }
-    return best;
+    return result;
 }
 
 QString eventLine(const Assets& assets, const Gallery& gallery, const Event& event)
@@ -1273,10 +1492,23 @@ QString eventLine(const Assets& assets, const Gallery& gallery, const Event& eve
         const QString end = last.triggers.isEmpty() ? QString() : field(" " + last.triggers.back(), "trigger_time");
         parts << QString("%1 clips, %2 – %3 UTC").arg(event.clips.size()).arg(shortTime(timeOf(first)), shortTime(end));
     }
-    const QJsonObject best = bestSheet(assets, gallery, event);
-    if (const QJsonValue snr = best.value("peak_snr"); snr.isDouble())
-        parts << "best worksheet peak " + QString::number(snr.toDouble(), 'f', 1) + " σ";
-    if (const QString place = best.value("place").toString(); !place.isEmpty()) parts << "at " + place;
+    const BestAnalysis best = bestAnalysis(assets, gallery, event);
+    if (!best.mixed)
+    {
+        if (const QJsonValue snr = best.digest.value("peak_snr"); snr.isDouble())
+        {
+            const int rangeFrames = best.digest.value("range_frames").toInt();
+            const QString peakFrame = best.digest.value("peak_frame").toString();
+            QString label = rangeFrames > 0 ? QStringLiteral("aperture peak ") : QStringLiteral("full-clip peak ");
+            label += QString::number(snr.toDouble(), 'f', 1) + " σ";
+            QStringList where;
+            if (best.count > 1 && best.number > 0) where << QString("Analysis %1").arg(best.number);
+            if (rangeFrames == 0 && !peakFrame.isEmpty()) where << "frame " + peakFrame;
+            if (!where.isEmpty()) label += " (" + where.join(", ") + ")";
+            parts << label;
+        }
+    }
+    if (const QString place = best.digest.value("place").toString(); !place.isEmpty()) parts << "at " + place;
     return parts.join(" · ");
 }
 

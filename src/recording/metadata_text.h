@@ -48,3 +48,7 @@ void writeSiteLines(QTextStream& out, const ObservingSite& site);
 // the server. Advice only: it never blocks a watch.
 inline constexpr double kClockWarningMs = 100;
 [[nodiscard]] std::string clockWarning(const std::string& record);
+// Concise one-line summary built only from structured clock-check fields
+// (time of check, server minus PC offset, round trip, and NTP/service state).
+// Never parses localized w32tm output and never includes NTP server addresses.
+[[nodiscard]] std::string clockCheckSummary(const std::string& record);

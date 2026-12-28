@@ -442,13 +442,36 @@ void writeGuidingChart(QTextStream& out, const GuidingSummary& g)
     out << "</div></div>";
 }
 
+QString formatExposure(const QString& raw)
+{
+    static const QRegularExpression usRe(R"(^\s*(\d+(?:\.\d+)?)\s*us\s*$)", QRegularExpression::CaseInsensitiveOption);
+    if (const auto m = usRe.match(raw); m.hasMatch())
+    {
+        const double us = m.captured(1).toDouble();
+        if (us >= 1000.0) return QString::number(us / 1000.0, 'f', 1) + " ms";
+    }
+    return raw;
+}
+
+QString formatRoi(const QString& raw)
+{
+    static const QRegularExpression roiRe(R"((?:ROI\s+)?x=(\d+)\s+y=(\d+)\s+width=(\d+)\s+height=(\d+))");
+    if (const auto m = roiRe.match(raw); m.hasMatch())
+        return QString("%1 × %2 at (%3, %4)").arg(m.captured(3), m.captured(4), m.captured(1), m.captured(2));
+    return raw;
+}
+
 QString conditions(const QString& line)
 {
     QStringList values;
     for (const QString key : {"camera", "exposure", "gain", "offset", "binning", "roi", "observer", "site", "clock_check", "playback"})
     {
-        const QString value = field(line, key);
-        if (!value.isEmpty()) values << h(key) + " <b>" + h(value) + "</b>";
+        QString value = field(line, key);
+        if (value.isEmpty()) continue;
+        if (key == "clock_check") value = QString::fromStdString(clockCheckSummary(value.toStdString()));
+        else if (key == "exposure") value = formatExposure(value);
+        else if (key == "roi") value = formatRoi(value);
+        values << h(key) + " <b>" + h(value) + "</b>";
     }
     return values.join(" · ");
 }
@@ -493,6 +516,7 @@ struct FaintFinds
     QString end;
     bool present{false};
     QMap<QString, QString> noClip; // The reason for each find without a clip.
+    QSet<QString> held;            // Find IDs already covered by an existing clip.
 };
 
 FaintFinds readFaintFinds(const QDir& root)
@@ -508,6 +532,7 @@ FaintFinds readFaintFinds(const QDir& root)
         if (line.startsWith('#')) continue;
         if (line.contains(" possible id=")) all << line;
         else if (line.contains(" clip id=") && field(line, "result") == "none") finds.noClip[field(line, "id")] = field(line, "reason");
+        else if (line.contains(" clip id=") && field(line, "result") == "held") finds.held.insert(field(line, "id"));
         else if (line.contains(" end searched_frames=")) finds.end = line;
     }
     // Lists from before Feature-126 name only the place on the camera.
@@ -534,7 +559,8 @@ QString faintClipText(const QString& find, const FaintFinds& finds, const QMap<Q
 {
     const QString id = field(find, "id");
     if (const auto event = events.constFind(id); event != events.cend())
-        return QString("Clip: <a class='indexJump' href='#event-%1'>event %2</a>").arg(*event).arg(*event + 1);
+        return QString("Clip: <a class='indexJump' href='#event-%1'>event %2</a>%3").arg(*event).arg(*event + 1)
+            .arg(finds.held.contains(id) ? QStringLiteral(" (already covered by this clip)") : QString());
     const QString reason = finds.noClip.value(id);
     QString why;
     if (const QString notSaved = journal.faintNotSaved.value(id); !notSaved.isEmpty()) why = notSaved;
@@ -555,9 +581,8 @@ void writeFaintFinds(QTextStream& out, const QDir& root, const FaintFinds& finds
         return;
     }
     out << "<section id='faint'><h2>Possible faint flashes</h2><p class='hint'>Spots with the shape of a point of light, from "
-           "a search that goes fainter than the live detection. Each has a clip under <a href='#findings'>Events</a>, and a group "
-           "hears of it like of every other flash. A flash that the live detection caught as well is also listed, with the clip that it "
-           "has already. One telescope alone cannot tell a faint spot "
+           "a search that goes fainter than the live detection. Look under <a href='#findings'>Events</a> for saved clips. "
+           "Several finds can share one clip. One telescope alone cannot tell a faint spot "
            "from noise: ask whether a second one saw light at the same second and place.</p>";
     const auto list = [&](const QStringList& lines) {
         for (const QString& line : lines.mid(0, kMostShown))
@@ -583,12 +608,12 @@ void writeFaintFinds(QTextStream& out, const QDir& root, const FaintFinds& finds
             weaker << "<span id='faint-" + h(field(line, "id")) + "'>" + h(field(line, "id")) + "</span>";
         out << "<p>" << weaker.size() << " weaker ones are in " << link(root, "faint/faint.txt", "faint.txt") << ": " << weaker.join(", ") << "</p>";
     };
-    if (finds.single.isEmpty()) out << "<p>None at a place of its own.</p>";
+    if (finds.single.isEmpty())
+        out << (finds.repeated.isEmpty() ? "<p>No faint finds.</p>" : "<p>All finds occurred at repeated positions.</p>");
     list(finds.single);
     if (!finds.repeated.isEmpty())
     {
-        out << "<details class='folded'><summary>" << finds.repeated.size() << " came back at the same place, so they are "
-               "probably flickering ground</summary>";
+        out << "<details class='folded'><summary>" << finds.repeated.size() << " came back at the same place</summary>";
         list(finds.repeated);
         out << "</details>";
     }
@@ -668,10 +693,8 @@ QString keptArtifactsNote(const QString& configuration, const QList<Clip>& clips
 
 void flashFilters(QTextStream& out, const std::vector<ReportCards::Event>& events)
 {
-    out << "<p class='hint'>An event can include a crossing and a separate flash. "
-           "A trigger marks the start of a detection. A light followed across many frames can have one trigger. "
-           "Each selection counts its events, then the flash triggers in it; an event is in every selection "
-           "one of its flash triggers is in.</p>"
+    out << "<p class='hint'>Related clips are grouped into one event; a moving object tracked over many frames can have a single "
+           "trigger. Filters can overlap, and <b>Faint search</b> counts separate faint entries.</p>"
            "<div class='flashFilters' role='group' aria-label='Filter lunar events'>";
     const auto button = [&](const QString& key, const QString& title, const QString& hint) {
         const auto count = std::count_if(events.begin(), events.end(), [&](const ReportCards::Event& ev) {
@@ -684,7 +707,7 @@ void flashFilters(QTextStream& out, const std::vector<ReportCards::Event>& event
         const bool finds = key == "faint";
         out << "<button type='button' value='" << key << "' aria-pressed='" << (key.isEmpty() ? "true" : "false")
             << "' title='" << h(hint) << "'>" << title << " <b>" << count << "</b> <small>" << triggers
-            << (finds ? (triggers == 1 ? " find" : " finds") : triggers == 1 ? " trigger" : " triggers") << "</small></button>";
+            << (finds ? (triggers == 1 ? " separate find" : " separate finds") : triggers == 1 ? " trigger" : " triggers") << "</small></button>";
     };
     button({}, "All events", "Every event, counted once, and every flash trigger.");
     button("high", "High confidence", "A strong candidate with at least 4σ in a Moon-aligned neighbour, at a sensor pixel "
@@ -841,7 +864,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
         << "<title>" << label << " watch · " << h(first) << "</title><style>"
         << QString::fromUtf8(reportBaseCss) << QString::fromUtf8(reportNightlyCss) << "</style>"
         << "<main><header><div class='brand'>SELENEWATCH &nbsp; / &nbsp; OBSERVING REPORT</div><h1>" << label << " watch</h1>"
-        << "<p>" << h(readableTime(first)) << " &nbsp;·&nbsp; UTC</p>";
+        << "<p>" << h(shortTime(first, "dd MMM yyyy, HH:mm:ss")) << " &nbsp;·&nbsp; UTC</p>";
     if (likely || uncertain || !filtered.isEmpty())
     {
         out << "<p>Meteor filter · " << likely << " likely · " << uncertain << " uncertain, kept · "
@@ -866,8 +889,9 @@ QString writeNightlyReport(const QString& folder, QString& error)
     if (const QString clock = field(firstStart, "clock_check"); !clock.isEmpty() && clock != "not made")
     {
         const auto warning = clockWarning(clock.toStdString());
+        const QString summary = QString::fromStdString(clockCheckSummary(clock.toStdString()));
         out << "<p class='clock" << (warning.empty() ? "" : " warn") << "'>"
-            << h(warning.empty() ? QString("Clock: checked at Start, no problem found.") : QString::fromStdString(warning))
+            << h(warning.empty() ? ("Clock: " + summary + ".") : QString::fromStdString(warning))
             << "</p>";
     }
     out << "</header><div class='stats'>";
@@ -876,12 +900,16 @@ QString writeNightlyReport(const QString& folder, QString& error)
     };
     const bool completeCoverage = starts == ends && (starts > 0 || transitEnded);
     metric(completeCoverage ? duration(seconds) : "Unknown", "Monitoring time");
-    metric(QString::number(events.size()), "Events");
-    metric(QString::number(clips.size()), "Clips");
-    metric(QString::number(j.automatic), "Automatic triggers");
-    if (j.manual) metric(QString::number(j.manual), "Manual saves");
-    if (!gallery.faintEvents.isEmpty()) metric(QString::number(gallery.faintEvents.size()), "Faint finds with a clip");
-    if (!j.exceptions.isEmpty()) metric(QString::number(j.exceptions.size()), "Unsaved or unresolved triggers");
+    metric(QString::number(events.size()), events.size() == 1 ? "Event" : "Events");
+    metric(QString::number(clips.size()), clips.size() == 1 ? "Clip" : "Clips");
+    metric(QString::number(j.automatic), j.automatic == 1 ? "Automatic trigger logged" : "Automatic triggers logged");
+    if (j.manual) metric(QString::number(j.manual), j.manual == 1 ? "Manual save" : "Manual saves");
+    if (!gallery.faintEvents.isEmpty())
+        metric(QString::number(gallery.faintEvents.size()),
+            gallery.faintEvents.size() == 1 ? "Faint find with a clip" : "Faint finds with a clip");
+    if (!j.exceptions.isEmpty())
+        metric(QString::number(j.exceptions.size()),
+            j.exceptions.size() == 1 ? "Unsaved or unresolved trigger" : "Unsaved or unresolved triggers");
     if (hasFrames)
     {
         const double avgFps = seconds > 0.0 ? static_cast<double>(totalFrames) / seconds : 0.0;
@@ -912,13 +940,13 @@ QString writeNightlyReport(const QString& folder, QString& error)
         const auto sf = [&](const QString& key) { return field(firstStart, key); };
         if (hasRealValue(sf("camera"))) kvRow(out, "Camera", sf("camera"));
         QStringList expGain;
-        if (hasRealValue(sf("exposure"))) expGain << sf("exposure");
+        if (hasRealValue(sf("exposure"))) expGain << formatExposure(sf("exposure"));
         if (hasRealValue(sf("gain"))) expGain << "gain " + sf("gain");
         if (hasRealValue(sf("offset"))) expGain << "offset " + sf("offset");
         if (!expGain.isEmpty()) kvRow(out, "Exposure / gain", expGain.join(" · "));
         QStringList geom;
         if (hasRealValue(sf("binning"))) geom << "bin " + sf("binning");
-        if (hasRealValue(sf("roi"))) geom << "ROI " + sf("roi");
+        if (hasRealValue(sf("roi"))) geom << "ROI " + formatRoi(sf("roi"));
         if (!geom.isEmpty()) kvRow(out, "Binning / ROI", geom.join(" · "));
         QStringList format;
         if (hasRealValue(sf("sensor_adc_bits"))) format << sf("sensor_adc_bits") + "-bit ADC";
@@ -1013,7 +1041,9 @@ QString writeNightlyReport(const QString& folder, QString& error)
         // Card 3: Timing & Stream Health
         out << "<div class='configCard'><h3>Timing &amp; stream health</h3><table class='kv'>";
         const QString clk = sf("clock_check");
-        kvRow(out, "Clock check", clk.isEmpty() ? "Not recorded" : clk);
+        const bool clkWarn = !clk.isEmpty() && !clockWarning(clk.toStdString()).empty();
+        kvRow(out, "Clock check", clk.isEmpty() ? "Not recorded" : QString::fromStdString(clockCheckSummary(clk.toStdString())),
+            clkWarn ? "warn" : nullptr);
         if (hasRealValue(sf("frame_time"))) kvRow(out, "Frame timestamps", sf("frame_time"));
         if (hasRealValue(sf("frame_index"))) kvRow(out, "Frame index", sf("frame_index"));
         if (sf("testing_tools") == "on") kvRow(out, "Testing tools", "On (test signals enabled)", "warn");
@@ -1169,18 +1199,18 @@ QString writeNightlyReport(const QString& folder, QString& error)
             const QJsonArray matchedClips = cs.value(QStringLiteral("clips")).toArray();
             if (!matchedClips.isEmpty())
             {
-                out << "<table class='kv'><tr><th>Clip</th><th>Event</th><th>Verdict</th><th>Stations</th><th>Worksheet</th></tr>";
+                out << "<table class='kv'><tr><th>Clip</th><th>Event</th><th>Verdict</th><th>Stations</th><th>Analysis</th></tr>";
                 for (const QJsonValue& cv : matchedClips)
                 {
                     const QJsonObject co = cv.toObject();
-                    const QString ws = co.value(QStringLiteral("worksheet_path")).toString();
+                    const QString analysis = co.value(QStringLiteral("analysis_path")).toString();
                     out << "<tr><td>" << h(co.value(QStringLiteral("clip_name")).toString())
                         << "</td><td>EV-" << h(co.value(QStringLiteral("event_id")).toString())
                         << "</td><td>" << h(co.value(QStringLiteral("tier_label")).toString())
                         << "</td><td>" << h(co.value(QStringLiteral("stations")).toString())
                         << "</td><td>";
-                    if (!ws.isEmpty() && QFileInfo::exists(ws))
-                        out << "<a href=\"" << h(QUrl::fromLocalFile(QFileInfo(ws).absoluteFilePath()).toString(QUrl::FullyEncoded)) << "\">Open worksheet</a>";
+                    if (!analysis.isEmpty() && QFileInfo::exists(analysis))
+                        out << "<a href=\"" << h(QUrl::fromLocalFile(QFileInfo(analysis).absoluteFilePath()).toString(QUrl::FullyEncoded)) << "\">Open Flash Analysis</a>";
                     else
                         out << "—";
                     out << "</td></tr>";

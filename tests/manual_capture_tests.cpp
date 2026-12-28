@@ -226,14 +226,19 @@ private slots:
         QVERIFY(!weak.contains("<select id='filter'"));
         QVERIFY(!weak.contains("id='confidence'"));
         QVERIFY(weak.contains("data-views='review'"));
-        QVERIFY(weak.contains("review neighbouring light</b>"));
+        QVERIFY(weak.contains("weak neighbouring light</b>"));
         QVERIFY(!weak.contains("high-confidence candidate</b>"));
         const auto mixed = report("bright", "no");
-        QCOMPARE(mixed.count("high-confidence candidate</b>"), 1);
+        QCOMPARE(mixed.count("high-confidence candidate · strong neighbouring light</b>"), 1);
         QVERIFY(mixed.contains("data-views='high review'"));
         QVERIFY(mixed.contains("All events <b>1</b>"));
-        QVERIFY(!report("bright", "yes").contains("high-confidence candidate</b>"));
-        QVERIFY(report("unregistered", "no").contains("limited flash evidence</b>"));
+        const auto strongTest = report("bright", "yes");
+        QVERIFY(!strongTest.contains("high-confidence candidate"));
+        QVERIFY(strongTest.contains("data-views='review'"));
+        QVERIFY(strongTest.contains("strong neighbouring light · test signal</b>"));
+        QVERIFY(report("unregistered", "no").contains("limited flash evidence (alignment failed)</b>"));
+        QVERIFY(report("unavailable", "no").contains("limited flash evidence (unavailable)</b>"));
+        QVERIFY(report("low", "no").contains("neighbouring light below 2 σ</b>"));
     }
 
     void flashViewsUniteTracksAndMovingEvents()
@@ -286,9 +291,9 @@ private slots:
         // keep what the clip shows as a whole.
         QVERIFY(html.contains("data-tags=\"other\""));
         QVERIFY(html.contains("3 flash triggers: 1 strong candidate · 1 looks like a sensor hit · 1 unclassified"));
-        QVERIFY(html.contains("strong candidate</b> 2026-12-13T21:00:00.000Z"));
-        QVERIFY(html.contains("looks like a sensor hit</b> 2026-12-13T21:00:01.000Z"));
-        QVERIFY(html.contains("unclassified</b> 2026-12-13T21:00:02.000Z"));
+        QVERIFY(html.contains("strong candidate</b> 13 Dec 2026, 21:00:00.000 UTC"));
+        QVERIFY(html.contains("looks like a sensor hit</b> 13 Dec 2026, 21:00:01.000 UTC"));
+        QVERIFY(html.contains("unclassified</b> 13 Dec 2026, 21:00:02.000 UTC"));
     }
 
     // Feature-92: flashes on one line across separate clips are a moving
@@ -327,10 +332,11 @@ private slots:
         QVERIFY(html.contains("Review neighbouring light <b>1</b> <small>1 trigger</small>"));
         QVERIFY(html.contains("Moving objects <b>3</b> <small>3 triggers</small>"));
         QVERIFY(html.contains("Other events <b>0</b> <small>0 triggers</small>"));
+        QVERIFY(html.contains("Review: 1 strong neighbouring light"));
         QVERIFY(html.contains("data-views='review moving'"));
         QVERIFY(html.contains("repeats at one place</b>"));
         QVERIFY(html.contains("2 flash triggers: 1 strong candidate · 1 on a moving track; 1 repeats at one place"));
-        QVERIFY(html.contains("Flash worksheets: 1 review neighbouring light"));
+        QVERIFY(!html.contains("Flash worksheets:"));
     }
 
     void reportSeparatesAMovingTrackFromAnIndependentFlash()
@@ -359,10 +365,10 @@ private slots:
         QCOMPARE(html.count("<article id="), 1);
         QVERIFY(html.contains("Moving objects <b>1</b>"));
         QVERIFY(html.contains("High confidence <b>1</b>"));
-        QCOMPARE(html.count("high-confidence candidate</b>"), 1);
+        QCOMPARE(html.count("high-confidence candidate · strong neighbouring light</b>"), 1);
         QCOMPARE(html.count("moving track</b>"), 5);
         QCOMPARE(html.count("strong candidate</b>"), 1);
-        QVERIFY(html.contains("strong candidate</b> 2026-12-13T21:00:04.100Z"));
+        QVERIFY(html.contains("strong candidate</b> 13 Dec 2026, 21:00:04.100 UTC"));
         QCOMPARE(read(metadata.fileName()), original);
     }
 
@@ -383,6 +389,7 @@ private slots:
         clip.stream.offset = "10";
         clip.stream.sensorBits = "12";
         clip.stream.sampleLayout = "12-bit low-aligned";
+        clip.clockRecord = "at=2026-12-28T13:11:19.000Z windows_time='status: localized-dump ReferenceId: 198.51.100.9' ntp_server=198.51.100.9 server_minus_pc_ms=35.2 round_trip_ms=210.3";
         const auto worksheetFile = [&](const QString& fileName) {
             const QString html = read(dir.filePath(fileName));
             const QString json = html.section("<script id=\"data\" type=\"application/json\">",1).section("</script>",0,0);
@@ -390,7 +397,7 @@ private slots:
         };
         const auto worksheet = [&] {
             const QString note = writeFlashPhotometry(QDir(dir.path()),clip);
-            if (!note.contains("candidate")) return QJsonObject{};
+            if (!note.contains("flash analys")) return QJsonObject{};
             return worksheetFile("flash-1.html");
         };
         // The worksheet leads to the video only when the clip has one.
@@ -432,6 +439,8 @@ private slots:
         QCOMPARE(data["code_ceiling"].toInt(),255);
         QCOMPARE(data["camera_serial"].toString(),QString("SN-123"));
         QCOMPARE(data["camera_offset"].toString(),QString("10"));
+        QCOMPARE(data["clock_check"].toString(), QString("Checked at 13:11:19 UTC · server minus PC +35.2 ms · round trip 210.3 ms"));
+        QVERIFY(!htmlText.contains("198.51.100.9") && !htmlText.contains("localized-dump"));
         QCOMPARE(data["sensor_adc_bits"].toString(),QString("12"));
         QCOMPARE(data["sample_layout_policy"].toString(),QString("12-bit low-aligned"));
         QCOMPARE(data["stabilization"].toString(),QString("off"));
@@ -479,7 +488,7 @@ private slots:
         earlier.triggerFrameIndex = 2;
         clip.triggers[0].onsetFrameIndex = clip.triggers[0].triggerFrameIndex = 2;
         clip.triggers.push_back(earlier);
-        QCOMPARE(writeFlashPhotometry(QDir(dir.path()),clip), QString("2 candidate worksheets"));
+        QCOMPARE(writeFlashPhotometry(QDir(dir.path()),clip), QString("2 flash analyses"));
         QCOMPARE(worksheetFile("flash-2.html")["baseline_before_frame"].toString(), QString("1"));
         clip.triggers.resize(1);
         clip.triggers[0].onsetFrameIndex = clip.triggers[0].triggerFrameIndex = 1;
@@ -1133,7 +1142,7 @@ private slots:
         const QString path = writeNightlyReport(folder, error);
         QVERIFY2(!path.isEmpty(), qPrintable(error));
         const auto html = read(path);
-        QVERIFY(html.contains("<strong>2</strong>Automatic triggers"));
+        QVERIFY(html.contains("<strong>2</strong>Automatic triggers logged"));
         QVERIFY(!html.contains("Manual saves"));
         QVERIFY(html.contains("<strong>2</strong>Unsaved or unresolved triggers"));
         QVERIFY(html.contains("outcome unknown") && html.contains("disk reserve"));
@@ -1374,7 +1383,7 @@ private slots:
         // summary line, the event page and the clip's own files.
         QVERIFY(html.contains("<a class='overview' href='clips/" + clip + "/00_overview.png' target='_blank' rel='noopener'"));
         QVERIFY(html.contains("src='thumbs/" + clip + "__00_overview_card.jpg'"));
-        QVERIFY(html.contains("1 trigger on 1 frame · strongest 50.3 σ · 1 flash worksheet · 3 frames · 0.1 s · complete"));
+        QVERIFY(html.contains("1 detector trigger · detector peak 50.3 σ · 3 frames (0.1 s) · complete"));
         QVERIFY(html.contains("<a class='detailsBtn' href=\"events/event-0001.html\" target='_blank' rel='noopener'"));
         for (const QString& title : {QString("Open in SeleneWatch"), QString("Open SER"), QString("Show in folder"),
                  QString("Clip metadata")})
@@ -1401,15 +1410,15 @@ private slots:
                 + QRegularExpression::escape(thumb) + "\"");
             QVERIFY2(linkRe.match(page).hasMatch(), qPrintable(file + " thumbnail link missing"));
         }
-        // The trigger frame at full size, its trigger, and its worksheet.
+        // The trigger frame at full size, its trigger, and its Flash Analysis.
         QVERIFY(page.contains("<div class='fcap'>Frame 1188 · 1 trigger</div>"));
         QVERIFY(page.contains("<a href=\"../clips/" + clip + "/comparison-1188.png\" target=\"_blank\" rel=\"noopener\" "
             "title=\"Open frame 1188 full size\"><img loading='lazy' alt='Before, during and after frame 1188' src=\"../clips/"
             + clip + "/comparison-1188.png\">"));
-        QVERIFY(page.contains("<div class='wsHead'>Flash worksheet 1</div>"));
+        QVERIFY(page.contains("<div class='wsHead'>Flash Analysis 1</div>"));
         QVERIFY(page.contains("href='../clips/" + clip + "/flash-1.html#trigger' target='_blank' rel='noopener'"));
         QVERIFY(page.contains("src='../thumbs/" + clip + "__flash-1_page.jpg'"));
-        QVERIFY(page.contains("<span class='v sup low'>low</span>"));
+        QVERIFY(page.contains("<span class='v sup low'>below 2 σ</span>"));
         for (const QString& anchor : {QString(""), QString("#evidence"), QString("#lightcurve"),
                  QString("#location"), QString("#summarySection")})
             QVERIFY2(page.contains("href=\"../clips/" + clip + "/flash-1.html" + anchor + "\" target=\"_blank\" rel=\"noopener\""),
@@ -1420,8 +1429,8 @@ private slots:
         QVERIFY(page.contains("stabilizer shift (-8.091,-19.131) px (locked)"));
         QVERIFY(page.contains("mount correction: yes"));
         // Recording and file sizes; the SER opens through SeleneWatch, not the browser.
-        QVERIFY(page.contains("Recording · 3 frames · 0.1 s · complete"));
-        QVERIFY(page.contains("Clip <code>" + clip + "</code> · 3 frames · 0.1 s (1 before, 1 after) · complete · SER 1 KB"));
+        QVERIFY(page.contains("Recording · 3 frames (0.1 s) · complete"));
+        QVERIFY(page.contains("Clip <code>" + clip + "</code> · 3 frames (0.1 s (1 before, 1 after)) · complete · SER 1 KB"));
         QVERIFY(page.contains("All files ("));
         QVERIFY(page.contains("data-open='view'") && page.contains("href=\"../clips/" + clip + "/event.ser\">Open in SeleneWatch</a>"));
         QVERIFY(page.contains("<li><code>event.ser</code>"));
@@ -1545,6 +1554,144 @@ private slots:
                 const auto log=read(refused+"/candidates.txt");
                 QVERIFY(log.contains("manual_pending")); QVERIFY(log.contains("kind=manual")); QVERIFY(log.contains("not_saved=writer busy"));
             }
+    }
+
+    void mixedClipEventPageAndFeature134Checks()
+    {
+        const auto writeBytes = [](const QString& path, const QByteArray& bytes) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        QTemporaryDir temp;
+        const QString watch = temp.filePath("moon/session-mixed");
+        const QString clip = "20261228-132451-319";
+        const QString clipDir = watch + "/clips/" + clip;
+        const QString secondClip = "20261228-132500-000";
+        const QString secondDir = watch + "/clips/" + secondClip;
+        QVERIFY(QDir().mkpath(clipDir));
+        QVERIFY(QDir().mkpath(secondDir));
+        QVERIFY(QDir().mkpath(watch + "/faint"));
+        QVERIFY(QDir().mkpath(watch + "/thumbs"));
+
+        // Faint find 016 opens the clip before the automatic trigger arrives; 017 has no strip (disk reserve);
+        // 018 is held on clip 1; 019 is held on secondClip's recovered trigger.
+        QVERIFY(writeBytes(watch + "/faint/016.png", QByteArray("PNG-STRIP")));
+        QVERIFY(writeBytes(watch + "/faint/faint.txt",
+            "2026-12-28T13:24:50.900Z possible id=016 frame=3462 x=120 y=140 score=8.0 frames_summed=3 height_adu=2.7 background_adu=22 width_px=2.3 same_place=0 png=016.png\n"
+            "2026-12-28T13:24:50.900Z clip id=016 result=own clip_frame=3462 clip_time=2026-12-28T13:24:50.900Z\n"
+            "2026-12-28T13:24:50.900Z possible id=017 frame=3462 x=300 y=240 score=7.1 frames_summed=3 height_adu=2.0 background_adu=22 width_px=5.0 same_place=0\n"
+            "2026-12-28T13:24:50.900Z clip id=017 result=joined clip_frame=3462 clip_time=2026-12-28T13:24:50.900Z\n"
+            "2026-12-28T13:24:51.319Z possible id=018 frame=3473 x=200 y=200 score=11.5 frames_summed=1 height_adu=16.4 background_adu=22 width_px=3.3 same_place=0\n"
+            "2026-12-28T13:24:51.319Z clip id=018 result=held clip_frame=3462 clip_time=2026-12-28T13:24:50.900Z\n"
+            "2026-12-28T13:25:00.000Z possible id=019 frame=3700 x=100 y=100 score=9.0 frames_summed=1 height_adu=15.0 background_adu=22 width_px=3.3 same_place=0\n"
+            "2026-12-28T13:25:00.000Z clip id=019 result=held clip_frame=3700 clip_time=2026-12-28T13:25:00.000Z\n"
+            "2026-12-28T13:26:00.000Z end searched_frames=500 skipped_frames=0 disturbed_frames=0 sharp=0 irregular=0 satellites=0 lasting=0 reason=stopped\n"));
+
+        const QString rawClock1 = "at=2026-12-28T13:11:19.000Z windows_time='status: localized-dump ReferenceId: 198.51.100.7' ntp_server=198.51.100.7 server_minus_pc_ms=35.2 round_trip_ms=210.3";
+        const QString rawClock2 = "at=2026-12-28T13:22:56.000Z windows_time='status: localized-dump ReferenceId: 198.51.100.8' ntp_server=198.51.100.8 server_minus_pc_ms=-4.5 round_trip_ms=42.0";
+        QVERIFY(writeBytes(watch + "/candidates.txt",
+            ("2026-12-28T13:22:53.193Z session_start camera=\"TestCam\" exposure=\"34000 us\" roi=\"ROI x=601 y=603 width=1880 height=1812 in output pixels after binning\" clock_check=\"" + rawClock1 + "\"\n"
+             "2026-12-28T13:23:10.000Z session_start camera=\"TestCam\" exposure=\"34000 us\" clock_check=\"" + rawClock2 + "\"\n"
+             "2026-12-28T13:24:51.319Z record_id=1 trigger_frame_index=3473 kind=automatic clip=" + clip + "\n"
+             "2026-12-28T13:25:00.000Z candidate_pending record_id=2 trigger_frame_index=3700 kind=manual\n").toUtf8()));
+
+        const QByteArray eventTxt =
+            "mode: moon\ncomplete: yes\ncontains_test_signal: yes\n"
+            "trigger: trigger_time=2026-12-28T13:24:50.900Z trigger_frame_index=3462 kind=faint faint_id=016 faint_score=8.0 faint_height_adu=2.7 faint_background_adu=22 faint_width_px=2.3 peak=(120,140)\n"
+            "trigger: trigger_time=2026-12-28T13:24:50.900Z trigger_frame_index=3462 kind=faint faint_id=017 faint_score=7.1 faint_height_adu=2.0 faint_background_adu=22 faint_width_px=5.0 peak=(300,240)\n"
+            "trigger: trigger_time=2026-12-28T13:24:51.319Z trigger_frame_index=3473 kind=automatic peak_sigma=7.06273 bright_pixel_count=8 peak=(200,200) spot_label=strong\n"
+            "flash_support_1: low\nflash_support_2: low\nflash_support_3: bright\n"
+            "0000 3460 2026-12-28T13:24:50.834Z\n0001 3473 2026-12-28T13:24:51.319Z\n";
+        QVERIFY(writeBytes(clipDir + "/event.txt", eventTxt));
+        QVERIFY(writeBytes(clipDir + "/00_overview.png", QByteArray("PNG-OV")));
+        QVERIFY(writeBytes(clipDir + "/comparison-3462.png", QByteArray("PNG-C1")));
+        QVERIFY(writeBytes(clipDir + "/comparison-3473.png", QByteArray("PNG-C2")));
+        const QByteArray sheetNoRange =
+            "<!doctype html><script id=\"data\" type=\"application/json\">"
+            "{\"trigger_frame\":\"3462\",\"width_px\":400,\"height_px\":300,\"x\":120,\"y\":140,"
+            "\"photometry\":{\"channels\":[{\"flash_excess_adu\":[3.2],\"excess_sigma_adu\":[1.0],\"excess_snr\":[3.2],"
+            "\"peak_index\":0,\"range_first_index\":null,\"range_last_index\":null}]},"
+            "\"frames\":[{\"frame\":\"3389\",\"bands\":[{\"net_adu\":3.2}]}]}"
+            "</script><script id=\"solve_images\" type=\"application/json\">{}</script>";
+        const QByteArray sheetLive =
+            "<!doctype html><script id=\"data\" type=\"application/json\">"
+            "{\"trigger_frame\":\"3473\",\"width_px\":400,\"height_px\":300,\"x\":200,\"y\":200,"
+            "\"photometry\":{\"channels\":[{\"flash_excess_adu\":[7.6],\"excess_sigma_adu\":[1.0],\"excess_snr\":[7.6],"
+            "\"peak_index\":0,\"range_first_index\":0,\"range_last_index\":0}]},"
+            "\"frames\":[{\"frame\":\"3473\",\"bands\":[{\"net_adu\":7.6}]}]}"
+            "</script><script id=\"solve_images\" type=\"application/json\">"
+            "{\"local_solve_status\":\"solved\",\"local_solve\":{\"is_local\":true,\"path\":\"local-locked\","
+            "\"scale_km_px\":1.0,\"view\":{\"cx\":200,\"cy\":150,\"R\":120,\"rho\":0,\"par\":1,\"lon0\":0,\"lat0\":0}}}</script>";
+        QVERIFY(writeBytes(clipDir + "/flash-1.html", sheetNoRange));
+        QVERIFY(writeBytes(clipDir + "/flash-2.html", sheetNoRange));
+        QVERIFY(writeBytes(clipDir + "/flash-3.html", sheetLive));
+
+        // Second clip with two automatic triggers and a held-only faint link (019), plus a stale v2 thumbs cache on clip 1.
+        QVERIFY(writeBytes(secondDir + "/event.txt",
+            "mode: moon\ncomplete: yes\ncontains_test_signal: no\n"
+            "trigger: trigger_time=2026-12-28T13:25:00.000Z trigger_frame_index=3700 kind=automatic peak_sigma=12.0 bright_pixel_count=10 peak=(100,100) spot_label=strong\n"
+            "trigger: trigger_time=2026-12-28T13:25:00.066Z trigger_frame_index=3702 kind=automatic peak_sigma=9.0 bright_pixel_count=9 peak=(120,120) spot_label=strong\n"
+            "flash_support_1: bright\nflash_support_2: low\n"
+            "0000 3700 2026-12-28T13:25:00.000Z\n0001 3702 2026-12-28T13:25:00.066Z\n"));
+        QVERIFY(writeBytes(watch + "/thumbs/" + clip + "__flash-3.json",
+            "{\"version\":2,\"lunar\":\"The worksheet shows the crater names on the picture: check that they fit.\",\"peak_snr\":7.6}"));
+        QVERIFY(writeBytes(watch + "/collab_summary.json",
+            ("{\"group_name\":\"TestGroup\",\"nickname\":\"A\",\"station_id\":\"s1\",\"site_group\":\"G1\",\"role\":\"observer\","
+             "\"counts\":{\"confirmed_multi_site\":1,\"faint_recovery\":0,\"my_reports\":1,\"my_checks\":0},"
+             "\"clips\":[{\"clip_name\":\"" + clip + "\",\"event_id\":\"1\",\"tier_label\":\"Confirmed\",\"stations\":\"A\","
+             "\"analysis_path\":\"" + clipDir + "/flash-3.html\"}]}").toUtf8()));
+
+        const QByteArray eventBefore = read(clipDir + "/event.txt").toUtf8();
+        const QByteArray sheetBefore = read(clipDir + "/flash-3.html").toUtf8();
+        const QByteArray ovBefore = read(clipDir + "/00_overview.png").toUtf8();
+
+        QString error;
+        const QString reportPath = writeNightlyReport(watch, error);
+        QVERIFY2(!reportPath.isEmpty(), qPrintable(error));
+        const QString report = read(reportPath);
+        const QString evPage = read(watch + "/events/event-0001.html");
+
+        // Second regeneration reuses refreshed v3 cache and leaves originals untouched.
+        QVERIFY(!writeNightlyReport(watch, error).isEmpty());
+        QCOMPARE(read(clipDir + "/event.txt").toUtf8(), eventBefore);
+        QCOMPARE(read(clipDir + "/flash-3.html").toUtf8(), sheetBefore);
+        QCOMPARE(read(clipDir + "/00_overview.png").toUtf8(), ovBefore);
+        const QString cached = read(watch + "/thumbs/" + clip + "__flash-3.json");
+        QVERIFY2(cached.contains("\"version\":3") && cached.contains("Flash Analysis") && !cached.contains("worksheet"), qPrintable(cached));
+
+        // Feature-134: clock summary, exposure/ROI polish, counts, faint prose, no raw IP/dump, no visible "worksheet".
+        QVERIFY(report.contains("28 Dec 2026, 13:22:53 &nbsp;·&nbsp; UTC"));
+        QVERIFY(report.contains("Checked at 13:11:19 UTC · server minus PC +35.2 ms · round trip 210.3 ms"));
+        QVERIFY(report.contains("Checked at 13:22:56 UTC · server minus PC -4.5 ms · round trip 42.0 ms"));
+        QVERIFY(!report.contains("198.51.100.") && !report.contains("localized-dump"));
+        QVERIFY(report.contains("34.0 ms") && report.contains("1880 × 1812 at (601, 603)"));
+        QVERIFY(report.contains("<strong>1</strong>Automatic trigger logged"));
+        QVERIFY(report.contains("<strong>1</strong>Unsaved or unresolved trigger"));
+        QVERIFY(report.contains("<strong>4</strong>Faint finds with a clip"));
+        QVERIFY(report.contains("Faint search <b>1</b> <small>2 separate finds</small>"));
+        QVERIFY(report.contains("Look under <a href='#findings'>Events</a> for saved clips. Several finds can share one clip."));
+        QVERIFY(report.contains("Open Flash Analysis") && report.contains("<th>Analysis</th>"));
+        QVERIFY(report.contains("1 detector trigger · detector peak 7.1 σ · 2 separate faint finds, best score 8.0"));
+        QVERIFY(!report.contains("best worksheet peak"));
+
+        // Feature-133 Part B: mixed event page splits live open vs faint folded, strip link, missing strip safe, held wording.
+        QVERIFY(evPage.contains("<details class='sec' open><summary>Triggers &amp; evidence · 1 trigger on 1 frame · detector peak 7.1 σ</summary>"));
+        QVERIFY(evPage.contains("<details class='sec'><summary>Also found in this clip by the faint search (2): 016, 017</summary>"));
+        QVERIFY(evPage.contains("7-frame strip (Faint ID 016)") && evPage.contains("../faint/016.png"));
+        QVERIFY(evPage.contains("Flash Analysis 2") && evPage.contains("Flash Analysis 3"));
+        QVERIFY(evPage.contains("Full-clip peak (frame 3389)"));
+        QVERIFY(evPage.contains("already covered by this clip"));
+        QVERIFY(evPage.contains("strong neighbouring light · test signal"));
+        const QString evPage2 = read(watch + "/events/event-0002.html");
+        QVERIFY(evPage2.contains("already covered by this clip"));
+        QVERIFY(!evPage2.contains("Also found in this clip by the faint search"));
+        QString visibleReport = report;
+        visibleReport.remove(QRegularExpression("<style>.*?</style>", QRegularExpression::DotMatchesEverythingOption));
+        QVERIFY2(!visibleReport.contains("worksheet", Qt::CaseInsensitive), "Visible worksheet word leaked in report");
+        QString visibleEv = evPage;
+        visibleEv.remove(QRegularExpression("<style>.*?</style>", QRegularExpression::DotMatchesEverythingOption));
+        visibleEv.remove("class='worksheet'");
+        QVERIFY2(!visibleEv.contains("worksheet", Qt::CaseInsensitive), "Visible worksheet word leaked in event page");
     }
 };
 int main(int argc,char** argv) { QGuiApplication app(argc,argv); ManualCaptureTest test; return QTest::qExec(&test,argc,argv); }

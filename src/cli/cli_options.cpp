@@ -297,7 +297,7 @@ QString cliUsageText()
         "                             width at half height, 1-50). Used by --faint-search and the check for\n"
         "                             sensor hits, and by --auto-tune-patch in every mode. Without it, both\n"
         "                             assume 5.5 px.\n"
-        "  --no-lunar-solve           Skip offline NASA lunar plate solving on flash worksheets.\n"
+        "  --no-lunar-solve           Skip offline NASA lunar plate solving on Flash Analysis pages.\n"
         "  --no-warmup                Disable the initial detector learning period (Feature-52).\n"
         "\n"
         "Settings Base (read-only; at most one):\n"

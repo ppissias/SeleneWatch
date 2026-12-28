@@ -1312,7 +1312,7 @@ private slots:
             clip.triggers.push_back(tp);
             PendingFlashSolve pending;
             const QString photNote = writeFlashPhotometry(QDir(flashDir.path()), clip, nullptr, &pending);
-            QVERIFY2(photNote.contains("1 candidate"), qPrintable(photNote));
+            QVERIFY2(photNote.contains("1 flash analysis"), qPrintable(photNote));
             QVERIFY(!pending.htmlPaths.isEmpty());
             QVERIFY(applyOfflineFlashSolve(pending, solver));
             QFile htmlFile(QDir(flashDir.path()).filePath("flash-1.html"));
@@ -1559,7 +1559,7 @@ private slots:
             makeTrig(9999, 180, 140), // Missing trigger frame must NEVER register via substitute frame
         };
         const QString multiNote = writeFlashPhotometry(QDir(multiDir.path()), multiClip, &solver);
-        QVERIFY2(multiNote.contains("4 candidate"), qPrintable(multiNote));
+        QVERIFY2(multiNote.contains("4 flash analyses"), qPrintable(multiNote));
 
         auto extractScriptJson = [](const QString& path, const QByteArray& id) -> QJsonObject {
             QFile f(path);
@@ -2845,7 +2845,7 @@ private slots:
         QString lockedNote;
         const QString photNote = writeFlashPhotometry(
             QDir(flashDir.path()), clip, nullptr, &pending, nullptr, &locked, &lockedNote);
-        QVERIFY2(photNote.contains("1 candidate"), qPrintable(photNote));
+        QVERIFY2(photNote.contains("1 flash analysis"), qPrintable(photNote));
         QVERIFY2(pending.htmlPaths.isEmpty(), "Locked pre-solve must skip post-clip after-solve queue");
         QVERIFY2(lockedNote.startsWith("locked lat=") && lockedNote.contains("lon="), qPrintable(lockedNote));
 
@@ -2875,7 +2875,7 @@ private slots:
             PendingFlashSolve faintPending;
             QString faintNote;
             QVERIFY(writeFlashPhotometry(QDir(faintDir.path()), faintClip, nullptr, &faintPending, nullptr, &locked, &faintNote)
-                .contains("1 candidate"));
+                .contains("1 flash analysis"));
             QCOMPARE(faintNote, lockedNote);
             QVERIFY(faintPending.htmlPaths.isEmpty());
             QCOMPARE(faintPending.outcome.flashes.size(), size_t{1});
@@ -2892,7 +2892,7 @@ private slots:
             QTemporaryDir lastDir;
             PendingFlashSolve lastPending;
             QVERIFY(writeFlashPhotometry(QDir(lastDir.path()), lastClip, nullptr, &lastPending, nullptr, &locked, &faintNote)
-                .contains("1 candidate"));
+                .contains("1 flash analysis"));
             QVERIFY(lastPending.outcome.flashes.empty());
 
             // When the live detection saw something in the same moment, its

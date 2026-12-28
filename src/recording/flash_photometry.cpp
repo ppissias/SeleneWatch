@@ -478,7 +478,7 @@ try
                          {"camera_gain_setting", string(clip.stream.gain)},
                          {"camera_offset", string(clip.stream.offset)},
                          {"binning", string(clip.stream.binning)},
-                         {"clock_check", string(clip.clockRecord)},
+                         {"clock_check", QString::fromStdString(clockCheckSummary(clip.clockRecord))},
                          {"frame_time", string(clip.stream.frameTime)},
                          {"frame_index_basis", string(clip.stream.frameIndex)},
                          {"width_px", first.width},
@@ -612,7 +612,7 @@ try
             pendingSolveOut->options = solveOpts;
         }
     }
-    return written ? QString("%1 candidate worksheets").arg(written) : QString{};
+    return written ? QString("%1 %2").arg(written).arg(written == 1 ? "flash analysis" : "flash analyses") : QString{};
 }
 catch (const std::exception& error)
 {

@@ -547,7 +547,11 @@ TriggerPoint triggerPointOf(const ClipTrigger& trigger)
         point.change = TriggerPoint::Change::Manual;
         return point;
     }
-    if (trigger.kind == TriggerKind::Faint) point.change = TriggerPoint::Change::Faint;
+    if (trigger.kind == TriggerKind::Faint)
+    {
+        point.change = TriggerPoint::Change::Faint;
+        point.faintId = trigger.faint.id;
+    }
     else switch (trigger.change)
     {
     case ChangeKind::Rise: point.change = TriggerPoint::Change::Rise; break;
@@ -1754,13 +1758,16 @@ bool EventWriter::writeVideo(const EventClip& clip, const QDir& folder, std::chr
 OverviewRequest EventWriter::overviewRequest(const EventClip& clip) const
 {
     const ClipTrigger& first = clip.triggers.front();
+    const auto liveIt = std::find_if(clip.triggers.begin(), clip.triggers.end(),
+        [](const ClipTrigger& t) { return t.kind != TriggerKind::Faint; });
+    const ClipTrigger& settingsTrigger = liveIt != clip.triggers.end() ? *liveIt : first;
     OverviewRequest request;
-    request.sigma = first.settings.sigma;
-    request.referenceTimeConstantSeconds = first.settings.referenceTimeConstantSeconds;
-    request.minNoiseAdu = first.settings.minNoiseAdu;
-    request.minPixels = first.settings.minPixels;
-    request.onsetFrameIndex = first.onsetFrameIndex;
-    if (first.kind == TriggerKind::Automatic) request.darkening = first.settings.darkening;
+    request.sigma = settingsTrigger.settings.sigma;
+    request.referenceTimeConstantSeconds = settingsTrigger.settings.referenceTimeConstantSeconds;
+    request.minNoiseAdu = settingsTrigger.settings.minNoiseAdu;
+    request.minPixels = settingsTrigger.settings.minPixels;
+    request.onsetFrameIndex = settingsTrigger.onsetFrameIndex;
+    if (settingsTrigger.kind == TriggerKind::Automatic) request.darkening = settingsTrigger.settings.darkening;
     if (clip.peak.ready)
     {
         request.peakFrameIndex = clip.peak.frameIndex;
@@ -1771,7 +1778,7 @@ OverviewRequest EventWriter::overviewRequest(const EventClip& clip) const
         request.peakFrameIndex = first.triggerFrameIndex;
         request.peakPoint = QPoint(first.peakX, first.peakY);
     }
-    request.referenceTime = first.triggerTime;
+    request.referenceTime = settingsTrigger.triggerTime;
     request.arcsecPerPixel = clip.site.arcsecPerPixel();
     request.trackRules = clip.captureSettings.target == Target::Moon ? TrackRules::Moon : TrackRules::Sky;
     bool duringCorrection = false;
@@ -1780,7 +1787,7 @@ OverviewRequest EventWriter::overviewRequest(const EventClip& clip) const
         request.triggers.push_back(triggerPointOf(trigger));
         duringCorrection = duringCorrection || (trigger.timestampKnown && duringMountCorrection(trigger.triggerTime));
     }
-    request.mask = first.settings.mask;
+    request.mask = settingsTrigger.settings.mask;
     request.caption = overviewCaption(clip, duringCorrection);
     if (clip.patchesRecorded) request.patches = patchPointsOf(clip);
     return request;

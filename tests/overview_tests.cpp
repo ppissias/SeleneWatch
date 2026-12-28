@@ -65,6 +65,19 @@ bool isMarkColour(QRgb pixel)
     return qRed(pixel) > 200 && qGreen(pixel) > 160 && qBlue(pixel) < 110;
 }
 
+bool isFaintMarkColour(QRgb pixel)
+{
+    return qRed(pixel) < 150 && qGreen(pixel) > 170 && qBlue(pixel) > 210;
+}
+
+bool faintMarkNear(const QImage& image, QPoint at, int radius)
+{
+    for (int y = std::max(0, at.y() - radius); y <= std::min(image.height() - 1, at.y() + radius); ++y)
+        for (int x = std::max(0, at.x() - radius); x <= std::min(image.width() - 1, at.x() + radius); ++x)
+            if (isFaintMarkColour(image.pixel(x, y))) return true;
+    return false;
+}
+
 // Whether a pixel of the mark's colour lies within radius of a point.
 bool markNear(const QImage& image, QPoint at, int radius)
 {
@@ -116,6 +129,7 @@ private slots:
     void aSaveWithNothingInItSaysSo();
     void aSlowDriftMarksAlmostNothing();
     void twoTriggersAreBothMarked();
+    void mixedClipDrawsSecondaryFaintMarks();
     void gifFrameSelectionRespectsPaddingAndCapsAtTen();
     void theWriterSavesTheOverviewBesideTheEvidence();
     void largeEventClipProducesDownscaledBoundedAnimatedGif();
@@ -346,6 +360,60 @@ void OverviewTest::twoTriggersAreBothMarked()
     QCOMPARE(overview.activeFrames, 2);
     QVERIFY(markNear(overview.image, QPoint(21 * 5, 21 * 5), 30));
     QVERIFY(markNear(overview.image, QPoint(101 * 5, 71 * 5), 30));
+}
+
+void OverviewTest::mixedClipDrawsSecondaryFaintMarks()
+{
+    std::mt19937 random(17);
+    std::vector<FramePtr> frames;
+    for (uint64_t i = 0; i < 60; ++i)
+        frames.push_back(frame(i, [i](int x, int y) {
+            const bool live = i == 40 && x >= 24 && x < 27 && y >= 24 && y < 27;
+            const bool faint = i == 38 && x >= 94 && x < 97 && y >= 64 && y < 67;
+            return 200.0 + (live ? 80 : 0) + (faint ? 14 : 0);
+        }, 3, random));
+    // Faint find opens the clip before the live trigger arrives.
+    OverviewRequest request;
+    request.onsetFrameIndex = 40;
+    request.peakFrameIndex = 40;
+    request.triggers = {
+        TriggerPoint{.change = TriggerPoint::Change::Faint, .time = timeOf(38), .frameIndex = 38, .peak = QPoint(95, 65), .box = QRect(94, 64, 3, 3), .faintId = 16},
+        TriggerPoint{.change = TriggerPoint::Change::Rise, .time = timeOf(40), .frameIndex = 40, .peak = QPoint(25, 25), .box = QRect(24, 24, 3, 3), .pixels = 9, .sigma = 25},
+    };
+    const ClipOverview overview = makeClipOverview(frames, request);
+    QVERIFY(markNear(overview.image, QPoint(25 * 5, 25 * 5), 30));
+    QVERIFY(faintMarkNear(overview.image, QPoint(95 * 5, 65 * 5), 30));
+    QVERIFY(!markNear(overview.image, QPoint(95 * 5, 65 * 5), 30));
+    QVERIFY(!faintMarkNear(overview.image, QPoint(25 * 5, 25 * 5), 30));
+
+    // Faint-only clip keeps the standard yellow mark.
+    request.triggers.resize(1);
+    const ClipOverview faintOnly = makeClipOverview(frames, request);
+    QVERIFY(markNear(faintOnly.image, QPoint(95 * 5, 65 * 5), 30));
+    QVERIFY(!faintMarkNear(faintOnly.image, QPoint(95 * 5, 65 * 5), 30));
+
+    // EventWriter::overviewRequest picks the live trigger's settings on faint-first mixed clips.
+    QTemporaryDir dir;
+    QObject context;
+    std::vector<ClipWriteResult> results;
+    EventClip clip = writerClip();
+    ClipTrigger faint;
+    faint.kind = TriggerKind::Faint;
+    faint.faint = {.id = 16, .frameIndex = 12, .timestamp = timeOf(12), .x = 95, .y = 65, .score = 8.0};
+    faint.onsetFrameIndex = faint.triggerFrameIndex = 12;
+    faint.triggerTime = timeOf(12);
+    faint.peakX = 95; faint.peakY = 65; faint.boxX = 94; faint.boxY = 64; faint.boxWidth = 3; faint.boxHeight = 3;
+    clip.triggers.insert(clip.triggers.begin(), faint);
+    clip.triggers[1].settings.sigma = 9.0;
+    {
+        EventWriter writer(&context, dir.path(), 128 * 1024 * 1024, [&](const auto& r) { results.push_back(r); });
+        writer.submit(std::move(clip));
+        QTRY_COMPARE_WITH_TIMEOUT(results.size(), size_t{1}, 10000);
+    }
+    const QString text = contents(results[0].folder + "/event.txt");
+    QVERIFY2(text.contains("overview: 00_overview.png") && text.contains("sigma=9"), qPrintable(text));
+    QVERIFY(QFile::exists(results[0].folder + "/comparison-12.png"));
+    QVERIFY(QFile::exists(results[0].folder + "/comparison-20.png"));
 }
 
 void OverviewTest::gifFrameSelectionRespectsPaddingAndCapsAtTen()

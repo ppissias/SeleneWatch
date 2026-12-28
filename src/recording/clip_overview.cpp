@@ -43,6 +43,7 @@ constexpr size_t kLevelSamples = 65536;
 const QColor kRise(255, 140, 0);
 const QColor kFall(40, 150, 255);
 const QColor kMark(255, 220, 0);
+const QColor kFaintMark(92, 214, 255);
 const QColor kBackground(20, 20, 24);
 const QColor kText(230, 230, 230);
 const QColor kDimText(160, 160, 170);
@@ -437,8 +438,8 @@ QString signedSeconds(double value)
 }
 
 // Draws a trigger mark: a box with a margin around the patch and four ticks
-// pointing at it, yellow over a dark outline so it shows on any background.
-void drawMark(QPainter& painter, const QRectF& patch, int number)
+// pointing at it, over a dark outline so it shows on any background.
+void drawMark(QPainter& painter, const QRectF& patch, const QString& label, const QColor& colour, bool dashed)
 {
     const double width = std::max<double>(kMinMark, patch.width() + 12);
     const double height = std::max<double>(kMinMark, patch.height() + 12);
@@ -450,33 +451,41 @@ void drawMark(QPainter& painter, const QRectF& patch, int number)
         {box.left(), centre.y(), box.left() - kTick, centre.y()},
         {box.right(), centre.y(), box.right() + kTick, centre.y()},
     };
-    for (const auto& [colour, penWidth] : {std::pair{QColor(0, 0, 0), 5}, std::pair{kMark, 3}})
+    const Qt::PenStyle style = dashed ? Qt::DashLine : Qt::SolidLine;
+    for (const auto& [penColour, penWidth] : {std::pair{QColor(0, 0, 0), 5}, std::pair{colour, 3}})
     {
-        painter.setPen(QPen(colour, penWidth));
+        painter.setPen(QPen(penColour, penWidth, style));
         painter.setBrush(Qt::NoBrush);
         painter.drawRect(box);
         for (const QLineF& tick : ticks) painter.drawLine(tick);
     }
-    if (number > 0)
+    if (!label.isEmpty())
     {
         const QPointF at(box.right() + 4, box.top() - 4);
         painter.setPen(QColor(0, 0, 0));
         for (int dx = -1; dx <= 1; ++dx)
-            for (int dy = -1; dy <= 1; ++dy) painter.drawText(at + QPointF(dx, dy), QString::number(number));
-        painter.setPen(kMark);
-        painter.drawText(at, QString::number(number));
+            for (int dy = -1; dy <= 1; ++dy) painter.drawText(at + QPointF(dx, dy), label);
+        painter.setPen(colour);
+        painter.drawText(at, label);
     }
 }
 
+struct Mark
+{
+    QRect box;
+    bool faint{false};
+    int faintId{0};
+};
+
 // The boxes marked on the picture: each patch trigger's (Feature-46) and each
 // find's of the faint search.
-std::vector<QRect> marksOf(const OverviewRequest& request)
+std::vector<Mark> marksOf(const OverviewRequest& request)
 {
-    std::vector<QRect> marks;
+    std::vector<Mark> marks;
     for (const TriggerPoint& trigger : request.triggers)
         if ((trigger.change == TriggerPoint::Change::Rise || trigger.change == TriggerPoint::Change::Fall
                 || trigger.change == TriggerPoint::Change::Faint) && trigger.box.isValid())
-            marks.push_back(trigger.box);
+            marks.push_back({trigger.box, trigger.change == TriggerPoint::Change::Faint, trigger.faintId});
     return marks;
 }
 
@@ -509,7 +518,9 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
     const int width = first.width, height = first.height;
     const int shift = frameBitShift(first);
     const double k = request.sigma;
-    const std::vector<QRect> marks = marksOf(request);
+    const std::vector<Mark> marks = marksOf(request);
+    const bool hasLiveTrigger = std::any_of(request.triggers.begin(), request.triggers.end(),
+        [](const TriggerPoint& t) { return t.change != TriggerPoint::Change::Faint; });
     ClipOverview result;
 
     // What changed anywhere in the clip.
@@ -588,9 +599,9 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
         if (followed.empty())
             for (size_t p : run) extent = std::max(extent, 4 * activity.frames[p].spread + 16);
         const QPoint centre = centreAt(mainInRun ? main : firstActive);
-        for (const QRect& mark : marks)
-            if (std::abs(mark.center().x() - centre.x()) <= kWindowRadius && std::abs(mark.center().y() - centre.y()) <= kWindowRadius)
-                extent = std::max(extent, static_cast<double>(std::max(mark.width(), mark.height()) + 16));
+        for (const Mark& mark : marks)
+            if (std::abs(mark.box.center().x() - centre.x()) <= kWindowRadius && std::abs(mark.box.center().y() - centre.y()) <= kWindowRadius)
+                extent = std::max(extent, static_cast<double>(std::max(mark.box.width(), mark.box.height()) + 16));
         crop = std::clamp(static_cast<int>(std::ceil(extent)), std::min(kMinCrop, std::min(width, height)), std::min(width, height));
 
         for (const Cell& cell : cells)
@@ -616,7 +627,7 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
         // the detector can stay below K here.
         if (strongest != 0)
             result.activity += QString(", strongest %1 %2 σ").arg(strongest >= 0 ? "rise" : "fall").arg(std::abs(strongest), 0, 'f', 1);
-        else if (!request.triggers.empty() && request.triggers.front().change == TriggerPoint::Change::Faint)
+        else if (!request.triggers.empty() && !hasLiveTrigger)
             result.activity += QString(", the frame of the flash; every pixel is below K");
         else
             result.activity += QString(", the detector's frame; below K for this picture, which learns from the clip alone");
@@ -719,12 +730,32 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
         painter.fillPath(path, QBrush(QColor(200, 60, 60, 150), Qt::BDiagPattern));
     }
     painter.setRenderHint(QPainter::Antialiasing);
-    for (size_t m = 0; m < marks.size(); ++m)
+    const size_t liveMarkCount = static_cast<size_t>(std::count_if(marks.begin(), marks.end(),
+        [](const Mark& mark) { return !mark.faint; }));
+    size_t liveNumber = 0;
+    size_t faintNumber = 0;
+    for (const Mark& mark : marks)
     {
-        const QRect& mark = marks[m];
         painter.setFont(labelFont);
-        drawMark(painter, QRectF(mark.x() * scaleX, mark.y() * scaleY, mark.width() * scaleX, mark.height() * scaleY),
-            marks.size() > 1 ? static_cast<int>(m) + 1 : 0);
+        const QRectF scaled(mark.box.x() * scaleX, mark.box.y() * scaleY,
+            mark.box.width() * scaleX, mark.box.height() * scaleY);
+        if (hasLiveTrigger && mark.faint)
+        {
+            const QString label = mark.faintId > 0
+                ? QString("F%1").arg(mark.faintId, 3, 10, QChar('0'))
+                : QString("F%1").arg(++faintNumber);
+            drawMark(painter, scaled, label, kFaintMark, true);
+        }
+        else if (hasLiveTrigger)
+        {
+            ++liveNumber;
+            drawMark(painter, scaled, liveMarkCount > 1 ? QString::number(liveNumber) : QString(), kMark, false);
+        }
+        else
+        {
+            ++faintNumber;
+            drawMark(painter, scaled, marks.size() > 1 ? QString::number(faintNumber) : QString(), kMark, false);
+        }
     }
     painter.setRenderHint(QPainter::Antialiasing, false);
 

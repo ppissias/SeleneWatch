@@ -74,6 +74,7 @@ struct TriggerPoint
     // A wide change: the share of the unmasked frame that changed.
     double share{0};
     uint32_t track{0};
+    int faintId{0};
     QPoint sensorOffset; // Subtract for motion fits only. Peak and box stay on the sensor.
     bool continuation{false};
 };

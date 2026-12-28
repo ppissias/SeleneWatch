@@ -460,7 +460,7 @@ QString streakText(const TriggerPoint& trigger, const Followed& followed)
 QString overviewText(const std::optional<ActivityRun>& run)
 {
     if (!run) return {};
-    QString text = QString("; the overview saw activity on %1 %2").arg(run->frames).arg(run->frames == 1 ? "frame" : "frames");
+    QString text = QString("; clip-only check saw activity on %1 %2").arg(run->frames).arg(run->frames == 1 ? "frame" : "frames");
     if (run->frames > 1) text += " over " + timeText(run->seconds);
     if (run->movedPixels > 0) text += QString(", moving %1 px").arg(std::lround(run->movedPixels));
     return text;
@@ -601,8 +601,11 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
     const Followed* longest = nullptr;
     for (const Followed& f : followed)
         if (!longest || f.seconds > longest->seconds) longest = &f;
-    const QString opinion = (missingTrack ? QString("; detector track unavailable") : QString())
+    const bool sameRun = longest && run && run->frames == longest->frames && run->movedPixels == 0;
+    const QString movingOpinion = (missingTrack ? QString("; detector track unavailable") : QString())
         + (patchRecords ? overviewText(run) : QString());
+    const QString opinion = (missingTrack ? QString("; detector track unavailable") : QString())
+        + (patchRecords && !sameRun ? overviewText(run) : QString());
     if (patchRecords)
     {
         std::optional<Track> best;
@@ -634,7 +637,7 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
         if (best)
             return {ClipGroup::Moving, QString("%1, %2 along a straight line from %3 to %4 at %5")
                 .arg(count, followedText(*moved), pointText(best->from), pointText(best->to),
-                    speedText(best->speed(), arcsecPerPixel)) + opinion + strongestText, std::move(matches)};
+                    speedText(best->speed(), arcsecPerPixel)) + movingOpinion + strongestText, std::move(matches)};
     }
     else if (patches.size() < 3 && run && run->movedPixels > 0)
         return {ClipGroup::Moving, count + "; " + describeRun(run, false, arcsecPerPixel).facts + strongestText};

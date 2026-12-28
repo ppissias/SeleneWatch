@@ -955,7 +955,7 @@ void FaintFlashTests::theWatchWritesWhatItFindsAndTheReportShowsIt()
     const QString html = text(writeNightlyReport(folder, reportError));
     QVERIFY2(html.contains("<h2>Possible faint flashes</h2>"), qPrintable(reportError));
     QVERIFY(html.contains("faint/001.png") && html.contains("href='#faint'"));
-    QVERIFY(html.contains("Each has a clip under <a href='#findings'>Events</a>, and a group hears of it like of every other flash."));
+    QVERIFY(html.contains("Look under <a href='#findings'>Events</a> for saved clips. Several finds can share one clip."));
     for (const QString& page : {html, log}) QVERIFY(!page.contains("sends nothing") && !page.contains("small recording"));
     // The two at one place are folded away, after the one that stands alone.
     QVERIFY(html.contains("2 came back at the same place"));

@@ -447,8 +447,8 @@ QWidget* BatchScanDialog::outputPage(const QString& outputRoot)
     maxPost_ = number(form, "Maximum time after trigger (s)", 0.01, 3600);
     maxPost_->setValue(capture.maxPostSeconds);
     maxPost_->setToolTip("A clip stops this long after the trigger even if the event is still active.");
-    lunarSolve_ = option(form, "Try offline lunar plate solving on flash worksheets", true);
-    lunarSolve_->setToolTip("Match each flash worksheet's stacked image against the bundled NASA lunar maps to show "
+    lunarSolve_ = option(form, "Try offline lunar plate solving on Flash Analysis pages", true);
+    lunarSolve_->setToolTip("Match each Flash Analysis page's stacked image against the bundled NASA lunar maps to show "
         "the limb, named craters and the flash's selenographic coordinates. Offline. Flashes only, with clips saved.");
     memory_ = integer(form, "RAM ceiling (MiB)", 16, 65536);
     memory_->setValue(static_cast<int>(capture.memoryBytes / (1024 * 1024)));

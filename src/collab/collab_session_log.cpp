@@ -298,7 +298,7 @@ QString evidenceLinksHtml(const CollabLocalEvidenceLink& link)
 {
     QStringList links;
     for (const auto& clip : link.clips)
-        links << fileLink(clip.worksheetPath, QStringLiteral("flash-1.html"))
+        links << fileLink(clip.analysisPath, QStringLiteral("flash-1.html"))
               << fileLink(clip.overviewPath, QStringLiteral("overview"))
               << fileLink(clip.serPath, QStringLiteral("event.ser"));
     links << fileLink(link.continuousSerPath, QStringLiteral("recording.ser"));
@@ -320,7 +320,7 @@ QJsonObject linkToJson(const CollabLocalEvidenceLink& l)
         clips.append(QJsonObject{
             {QStringLiteral("clip_folder"), clip.folder},
             {QStringLiteral("ser_path"), clip.serPath},
-            {QStringLiteral("worksheet_path"), clip.worksheetPath},
+            {QStringLiteral("analysis_path"), clip.analysisPath},
             {QStringLiteral("overview_path"), clip.overviewPath},
         });
     QJsonObject out{
@@ -501,7 +501,7 @@ void CollabSessionLogger::addClip(CollabLocalEvidenceLink& link, const QString& 
         return QFileInfo::exists(path) ? path : QString{};
     };
     clip.serPath = existing(QStringLiteral("event.ser"));
-    clip.worksheetPath = existing(QStringLiteral("flash-1.html"));
+    clip.analysisPath = existing(QStringLiteral("flash-1.html"));
     clip.overviewPath = existing(QStringLiteral("00_overview.png"));
     link.clips.append(clip);
     if (link.watchFolder.isEmpty()) link.watchFolder = clipWatchFolder(clip.folder);
@@ -988,7 +988,7 @@ bool CollabSessionLogger::writeWatchFolderSummary(const QString& watchFolder, co
                 {QStringLiteral("tier"), tk},
                 {QStringLiteral("tier_label"), ev.tierLabel()},
                 {QStringLiteral("stations"), stationLabels.join(QStringLiteral(", "))},
-                {QStringLiteral("worksheet_path"), clip.worksheetPath},
+                {QStringLiteral("analysis_path"), clip.analysisPath},
             });
         }
     }
@@ -1046,7 +1046,7 @@ QString CollabSessionLogger::writeClientReport(const CollabWatchRecord& watch,
     for (const auto& report : byObsId_)
         if (report.eventId.isEmpty()) notReceived.append(report);
 
-    QByteArray csv = "event_id,bucket,tier,capture_utc,lat_deg,lon_deg,my_contribution,in_my_fov,predicted_x,predicted_y,other_reports,supporting_checks,negative_checks,inconclusive_checks,unable_checks,feedback_summary,clip_folder,worksheet_path,ser_path,continuous_ser_path\n";
+    QByteArray csv = "event_id,bucket,tier,capture_utc,lat_deg,lon_deg,my_contribution,in_my_fov,predicted_x,predicted_y,other_reports,supporting_checks,negative_checks,inconclusive_checks,unable_checks,feedback_summary,clip_folder,analysis_path,ser_path,continuous_ser_path\n";
     const auto appendCsv = [&csv](const QString& bucket, const QString& tier, const CollabLocalEvidenceLink& l,
         const PartnerResults& partners) {
         QStringList feedback;
@@ -1067,7 +1067,7 @@ QString CollabSessionLogger::writeClientReport(const CollabWatchRecord& watch,
             QString::number(partners.negative), QString::number(partners.inconclusive),
             QString::number(partners.unable),
             feedback.join(QStringLiteral("; ")),
-            clipPaths(l, &CollabClipFiles::folder), clipPaths(l, &CollabClipFiles::worksheetPath),
+            clipPaths(l, &CollabClipFiles::folder), clipPaths(l, &CollabClipFiles::analysisPath),
             clipPaths(l, &CollabClipFiles::serPath), l.continuousSerPath,
         };
         QStringList escaped;

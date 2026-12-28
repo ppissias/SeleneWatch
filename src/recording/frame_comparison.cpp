@@ -130,14 +130,18 @@ QImage render(const Frame* before, const Frame& trigger, const Frame* after,
     const QString time = trigger.timestampKnown ? utcText(trigger.timestamp).chopped(1) + " UTC"
         : "Capture UTC unknown · " + sourceOffsetText(trigger.timestamp) + " s from source start"
             + (trigger.fallbackTiming ? " (estimated)" : "");
-    painter.drawText(gap, 18, QString("Trigger frame %1   %2   •   the same crop and brightness levels across frames")
-        .arg(trigger.frameIndex).arg(time));
+    const bool faintOnly = !triggers.empty() && std::all_of(triggers.begin(), triggers.end(),
+        [](const ClipTrigger* t) { return t->kind == TriggerKind::Faint; });
+    const QString heading = faintOnly ? QStringLiteral("Faint search frame %1") : QStringLiteral("Trigger frame %1");
+    painter.drawText(gap, 18, heading.arg(trigger.frameIndex) + QString("   %1   •   the same crop and brightness levels across frames").arg(time));
     const QRect full(0, 0, trigger.width, trigger.height);
     const QRect crop = comparisonCrop(triggers, trigger);
     const Levels levels = levelsFor(crop, before, trigger, after);
     const Levels overviewLevels = levelsFor(full, nullptr, trigger, nullptr);
     const std::array<const Frame*, 5> frames{&trigger, before, &trigger, after, before ? &trigger : nullptr};
-    const std::array<QString, 5> titles{"Full frame", "Previous frame", "Trigger frame", "Following frame", "Signed difference"};
+    const std::array<QString, 5> titles{"Full frame", "Previous frame",
+        faintOnly ? QStringLiteral("Faint search frame") : QStringLiteral("Trigger frame"),
+        "Following frame", "Signed difference"};
     for (int i = 0; i < 5; ++i)
     {
         const QRect panel(gap + i * (cellWidth + gap), 42, cellWidth, cellHeight);
@@ -163,8 +167,11 @@ QImage render(const Frame* before, const Frame& trigger, const Frame* after,
             ? QString("Red darker · blue brighter")
             : QString("Frame %1").arg(frame->frameIndex));
     }
-    const QString note = before ? QString("Difference is trigger minus previous frame   •   scale ±%1 ADU").arg(levels.difference, 0, 'g', 4)
-                                : QString("The previous source frame is unavailable for a signed difference.");
+    const QString note = before
+        ? QString("Difference is %1 minus previous frame   •   scale ±%2 ADU")
+            .arg(faintOnly ? QStringLiteral("faint search frame") : QStringLiteral("trigger"))
+            .arg(levels.difference, 0, 'g', 4)
+        : QString("The previous source frame is unavailable for a signed difference.");
     painter.setPen(QColor(204, 216, 226));
     painter.drawText(gap, result.height() - 9, note + "   •   Orange boxes indicate flagged candidates");
     return result;

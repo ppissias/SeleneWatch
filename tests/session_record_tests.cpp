@@ -1087,6 +1087,21 @@ void SessionRecordTest::aFlashWatchIsWarnedAboutAnUncheckedClock()
     QVERIFY(clockWarning("at=2026-12-14T01:00:00.000Z windows_time=\"status: ok\" ntp_server=pool.ntp.org "
         "ntp=\"no answer\"").find("did not answer") != std::string::npos);
     QVERIFY(clockWarning({}).empty());
+
+    // Feature-134: structured clock-check summary never exposes localized w32tm text or server IP.
+    const std::string withIp = "at=2026-12-28T13:11:19.400Z windows_time='status: localized-text ReferenceId: 192.0.2.55' "
+        "ntp_server=192.0.2.55 server_minus_pc_ms=35.2 round_trip_ms=210.3";
+    const std::string sum = clockCheckSummary(withIp);
+    QCOMPARE(sum, std::string("Checked at 13:11:19 UTC · server minus PC +35.2 ms · round trip 210.3 ms"));
+    QVERIFY(sum.find("192.0.2.55") == std::string::npos);
+    QVERIFY(sum.find("localized-text") == std::string::npos);
+    QVERIFY(clockCheckSummary(night).find("time-server check off") != std::string::npos);
+    QVERIFY(clockCheckSummary(night).find("Windows Time service unavailable") != std::string::npos);
+    QVERIFY(clockCheckSummary("at=2026-12-14T01:00:00.000Z windows_time=\"status: ok\" ntp_server=192.0.2.55 ntp=\"no answer\"")
+        .find("time server did not answer") != std::string::npos);
+    QCOMPARE(clockCheckSummary("NTP +1.2 ms"), std::string("NTP +1.2 ms"));
+    QCOMPARE(clockCheckSummary("not made"), std::string("Not made"));
+    QCOMPARE(clockCheckSummary({}), std::string{});
 }
 
 // Done-when item 8: the site on session_start, in event.txt, in

@@ -891,7 +891,7 @@ void SkyExtrasTest::whatTheDetectorFollowedDecidesTheGroup()
     const ActivityRun grown{12, 0.4, 40};
     ClipDescription d = describeClip({trigger}, grown, {}, TrackRules::Sky, std::vector<PatchPoint>{patchAt(1, 30, 60, 40)});
     QCOMPARE(d.group, ClipGroup::Brief);
-    QVERIFY2(d.facts.contains("followed on 1 frame; the overview saw activity on 12 frames over 0.400 s, moving 40 px"), qPrintable(d.facts));
+    QVERIFY2(d.facts.contains("followed on 1 frame; clip-only check saw activity on 12 frames over 0.400 s, moving 40 px"), qPrintable(d.facts));
     // The same clip saved before Feature-75: the run decides, as before.
     QCOMPARE(describeClip({trigger}, grown).group, ClipGroup::Moving);
 
@@ -903,7 +903,7 @@ void SkyExtrasTest::whatTheDetectorFollowedDecidesTheGroup()
     QCOMPARE(d.group, ClipGroup::Moving);
     QVERIFY2(d.facts.contains("1 trigger, followed on 10 frames over 0.300 s along a straight line from (60, 40) to (114, 49)"), qPrintable(d.facts));
     QVERIFY2(std::abs(speedOf(d.facts) - std::hypot(180.0, 30.0)) <= 0.1 * std::hypot(180.0, 30.0), qPrintable(d.facts));
-    QVERIFY2(d.facts.contains("the overview saw activity on 1 frame"), qPrintable(d.facts));
+    QVERIFY2(d.facts.contains("clip-only check saw activity on 1 frame"), qPrintable(d.facts));
 
     // Only the exact triggering patch belongs to this lunar track. Manual
     // saves and independent spots must retain their original indices.

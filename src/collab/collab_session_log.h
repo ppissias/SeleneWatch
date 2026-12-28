@@ -41,7 +41,7 @@ struct CollabClipFiles
 {
     QString folder;
     QString serPath;
-    QString worksheetPath;
+    QString analysisPath;
     QString overviewPath;
 };
 

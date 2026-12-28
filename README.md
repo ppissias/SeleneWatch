@@ -349,7 +349,7 @@ SeleneWatch is built with the following open-source libraries and components (li
 
 #### External Online Services
 
-- **SkySolver** ([skysolver.app](https://skysolver.app)) — optional free, anonymous lunar plate-solving REST API (`/api/v1/solve/moon`) used only when the observer explicitly selects **Local → SkySolver fallback** or **SkySolver (online)** in **Lunar Atlas**, selects **Local -> SkySolver fallback** or **SkySolver only** under **Determine Lunar Coordinates** in **Flashes**, or clicks **Solve lunar position (SkySolver)** in a flash worksheet (`flash-<n>.html`). The default offline local solver runs locally on bundled NASA LRO/LOLA maps with zero internet traffic.
+- **SkySolver** ([skysolver.app](https://skysolver.app)) — optional free, anonymous lunar plate-solving REST API (`/api/v1/solve/moon`) used only when the observer explicitly selects **Local → SkySolver fallback** or **SkySolver (online)** in **Lunar Atlas**, selects **Local -> SkySolver fallback** or **SkySolver only** under **Determine Lunar Coordinates** in **Flashes**, or clicks **Solve lunar position (SkySolver)** in a **Flash Analysis** page (`flash-<n>.html`). The default offline local solver runs locally on bundled NASA LRO/LOLA maps with zero internet traffic.
 
 #### Development & Packaging
 
@@ -424,7 +424,7 @@ References for established methods, standards and interfaces implemented directl
 
 #### Sample Astronomical Imagery & Data
 
-- **NASA Scientific Visualization Studio — CGI Moon Kit (`SVS 4720`)** ([svs.gsfc.nasa.gov/4720](https://svs.gsfc.nasa.gov/4720), Ernie Wright, NASA/GSFC) — public-domain global lunar reference maps bundled in `data/lunar_atlas/` for offline **Lunar Atlas** solving, flash-worksheet plate solving, north-up shaded feature close-ups, and west-to-east elevation profiles:
+- **NASA Scientific Visualization Studio — CGI Moon Kit (`SVS 4720`)** ([svs.gsfc.nasa.gov/4720](https://svs.gsfc.nasa.gov/4720), Ernie Wright, NASA/GSFC) — public-domain global lunar reference maps bundled in `data/lunar_atlas/` for offline **Lunar Atlas** solving, **Flash Analysis** plate solving, north-up shaded feature close-ups, and west-to-east elevation profiles:
   - **LROC WAC** global albedo mosaic (NASA/GSFC/Arizona State University) — **Robinson et al. (2010)**, *Lunar Reconnaissance Orbiter Camera (LROC) Instrument Overview*, [Space Sci. Rev. 150, 81–124](https://doi.org/10.1007/s11214-010-9634-2).
   - **LOLA** 16 px/deg digital elevation model (NASA/GSFC LOLA Science Team) — **Smith et al. (2010)**, *The Lunar Orbiter Laser Altimeter Investigation on the Lunar Reconnaissance Orbiter Mission*, [Space Sci. Rev. 150, 209–241](https://doi.org/10.1007/s11214-009-9512-y).
 - **IAU / USGS Gazetteer of Planetary Nomenclature** ([planetarynames.wr.usgs.gov](https://planetarynames.wr.usgs.gov/)) & **NASA / Roscosmos / CNSA / ISRO** historic mission landing-site coordinates (Apollo, Surveyor, Luna / Lunokhod, Chang'e, Chandrayaan-3) — public-domain selenographic coordinates and diameters for the curated nearside feature catalog in **Lunar Atlas**.

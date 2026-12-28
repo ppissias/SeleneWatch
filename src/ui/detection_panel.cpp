@@ -510,7 +510,7 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
         "Stack ~120 stabilized frames off the frame path and solve them locally against the bundled NASA LRO/LOLA "
         "lunar maps (works on earthshine and sunlit crescent views, in Preview or Monitoring).\n\n"
         "Requires active stabilization (mount guiding is optional — a manually drawn lock box or automatic "
-        "stabilization lock both work). While locked, detections and saved flash worksheets receive immediate "
+        "stabilization lock both work). While locked, detections and saved Flash Analysis pages receive immediate "
         "drift- and libration-adjusted selenographic coordinates (skipping slow post-clip solving). If "
         "stabilization is lost, you are warned and SeleneWatch falls back to post-clip solving until you re-lock "
         "and click this button again.");
