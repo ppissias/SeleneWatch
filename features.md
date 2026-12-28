@@ -25,7 +25,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-132 — The coordinates stay with the watch](#feature-132--the-coordinates-stay-with-the-watch) | **Built**, for 2026.12-04. Coordinates found in Preview are found again after **Start monitoring**, and the nightly report gives the place of each flash. |
 | Known issues | [Feature-133 — Hot pixels in the faint search, and how faint finds appear in clips](#feature-133--hot-pixels-in-the-faint-search-and-how-faint-finds-appear-in-clips) | **Proposed**: stop permanent sensor hot pixels from leaking through the faint search when the Moon drifts, and clearly separate joined faint finds from live detector triggers in overviews, frame comparisons and event pages. |
 | Future enhancements | [Feature-134 — Clearer observing report wording, and Flash Analysis instead of flash worksheet](#feature-134--clearer-observing-report-wording-and-flash-analysis-instead-of-flash-worksheet) | **Proposed**: rename "flash worksheet" to **Flash Analysis** (decided by the maintainer) and clean up confusing counts, verdicts, raw dumps and jargon across the observing report and event pages. |
-| Future enhancements | [Feature-135 — Flash evidence for faint finds](#feature-135--flash-evidence-for-faint-finds) | **Proposed.** Show rises on faint flash overviews, open **Flash evidence** by default and show which frames and spot width led to a faint find. |
+| Future enhancements | [Feature-135 — Flash evidence for faint finds](#feature-135--flash-evidence-for-faint-finds) | **Decided, to be built.** Show only rises on faint flash overviews with the small pictures at the find, open **Flash evidence** by default, and show the frames, the spot width and the readings of the faint search. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -51,9 +51,9 @@ The first installed EQMOD Simulator run reached the three settled fields after 1
 
 **4D.3 validation.** The isolated Release suites `dependency_rules`, `plate_solve`, `horizon`, `polar_alignment`, `guiding` and `setup_turn` passed. Tests covered both hemispheres, a railing missed by the ideal home path, per-move approval, failed solve and retry, stale exposures and a reconnect at unchanged coordinates. In a separate EQMOD Simulator run, cancelling during the first slew confirmed standstill with tracking on and zero solve requests. The final build repeated the three-view sequence in 35.7 s including retry and fit. The full Release regression and desktop runs remain deferred while observing.
 
-**4D.4 · Simulator assistant, 13 December 2026.** [Automatic alignment · EQMOD simulator…](MANUAL.md#try-automatic-alignment-with-eqmod-simulator) runs the checked sequence in the desktop planner. It requires the current time, an idle session, a free Guiding connection and explicit simulator setup. It shows each planned field, mount position and tracking, checks home and asks for confirmation before starting. Per-slew approval defaults on. STOP cancels pending work or aborts the simulator and checks standstill. A failed synthetic solve can be retried in place. The activity log records UTC. Closing releases only the simulator connection this run opened. No live camera, physical slew or Sync is involved.
+**4D.4 · Simulator assistant, 13 December 2026.** **Automatic alignment · EQMOD simulator…** (removed later in Feature-78) runs the checked sequence in the desktop planner. It requires the current time, an idle session, a free Guiding connection and explicit simulator setup. It shows each planned field, mount position and tracking, checks home and asks for confirmation before starting. Per-slew approval defaults on. STOP cancels pending work or aborts the simulator and checks standstill. A failed synthetic solve can be retried in place. The activity log records UTC. Closing releases only the simulator connection this run opened. No live camera, physical slew or Sync is involved.
 
-**4D.4 simulator validation.** The installed EQMOD Simulator and off-screen assistant completed three moves with per-slew approvals and a forced retry at view 2. At 125% scaling the run took 41.2 s, including the retry. Separate tests pressed STOP and closed the window during departure. Both confirmed cancellation before the simulator connection was released. The tests used a synthetic site and synthetic star positions. The [manual](MANUAL.md#try-automatic-alignment-with-eqmod-simulator) shows the retry state. Physical movement, automatic capture from a moving rig and Moon acquisition remain unverified and unavailable. The separate Release build and all six focused suites passed (dependency rules, plate solving, horizon, polar alignment, guiding and setup turns). Full regression and desktop testing were deferred during an active observing session.
+**4D.4 simulator validation.** The installed EQMOD Simulator and off-screen assistant completed three moves with per-slew approvals and a forced retry at view 2. At 125% scaling the run took 41.2 s, including the retry. Separate tests pressed STOP and closed the window during departure. Both confirmed cancellation before the simulator connection was released. The tests used a synthetic site and synthetic star positions. The manual of that time showed the retry state. Physical movement, automatic capture from a moving rig and Moon acquisition remain unverified and unavailable. The separate Release build and all six focused suites passed (dependency rules, plate solving, horizon, polar alignment, guiding and setup turns). Full regression and desktop testing were deferred during an active observing session.
 
 **4D.5 · Supervised live alignment, 13–14 December 2026.** [Automatic alignment · Live ASCOM…](MANUAL.md#automatic-polar-alignment-with-your-ascom-mount) runs the same sequence on the mount connected in Guiding, with fresh camera solves through Preview. Any ASCOM driver that reports an equatorial alignment mode (German or polar) exposes a separate live capability. Each command names the current live connection, so a reconnect invalidates every approval. Every slew needs its own approval. A German mount must report its pier side and predict the same side at the destination. The run starts either at pole home, which the observer confirms against a side-view picture for the site's hemisphere, or at view 1 after **Use mount position**, which needs no hour angle and solves in place first. The checklist also asks for the full travel of both axes, an independent stop and active mount limits. After the last solve the knob-adjustment window opens with no further slews. No Sync and no return to home. OpenAI Codex implemented the capability, sequence and window changes; Claude completed the checklist picture, fixed the build and added the tests and documentation.
 
@@ -106,7 +106,7 @@ Agreed on 13 December 2026. This order supersedes the earlier sequencing and the
 
 **Still open for phase 4.** The application sends no automatic hardware slew or Sync. Verify actual route bounds, independent limits, stopping and clearance under supervision before enabling hardware commands. Complete the confirmation, abort, loss of telemetry and logging requirements below. A simulated stop and a checked sight line cannot establish those properties on an EQ6.
 
-**Phase 3, 13 December 2026.** [Session → Manual polar alignment…](MANUAL.md#manual-polar-alignment) uses the three numbered views in the current plan. The observer confirms each settled field and makes the two RA turns. Three fresh solves in live Preview give a total polar error and separate altitude and azimuth adjustments. Refresh at the third view after moving the base. Repeat with three new solves to verify. Starting clears guide lock and calibration. The assistant checks visibility at sampled positions, timing, spacing, turns, image orientation and scale. Failed or stale results cannot guide a new adjustment. No new mount commands were added.
+**Phase 3, 13 December 2026.** **Session → Manual polar alignment…** (removed later in Feature-78) uses the three numbered views in the current plan. The observer confirms each settled field and makes the two RA turns. Three fresh solves in live Preview give a total polar error and separate altitude and azimuth adjustments. Refresh at the third view after moving the base. Repeat with three new solves to verify. Starting clears guide lock and calibration. The assistant checks visibility at sampled positions, timing, spacing, turns, image orientation and scale. Failed or stale results cannot guide a new adjustment. No new mount commands were added.
 
 Simulated northern and southern fields with the pole hidden recovered the expected adjustments, including opposite east and west directions. A fake camera and solver exercised the Session workflow and exposure restoration. Live accuracy, camera timing, refraction and mount behaviour still need field tests. Automatic motion and Sync remain subject to the decision below.
 
@@ -238,7 +238,7 @@ The overall approach is sound. Three solves around the mechanical RA axis suit a
    A learned drift rate would mainly measure periodic error, and it could count tracking twice. Suggestion: predict from the fitted model alone and treat the residual as noise that sets the **No clear change yet** band. Leave the learned rate, the provisional overlay and multi-star tracking out of the first version. The most valuable next step is an automatic loop of capture, solve and refresh that shows the signed change since the last reliable solve. This replaces the tick and click before each refresh.
 6. **Repeating the same three views cannot reveal a systematic bias.** Refraction, flexure and mirror shift return in the same way over the same fields. A repeat can agree with the first run without being accurate. Where the sky allows, verify with different fields or the opposite turn direction, or run a short drift check. Compare with an external tool in the hardware trials, as the acceptance list already says.
 7. **A short focal length camera would make every step easier.** In a 7′ field, a GoTo from home with a few degrees of error needs a 3° search, and items 1 and 3 have very few stars to work with. Consider allowing a finder or guide camera that is rigidly attached for this assistant. The method needs only a camera that turns with the RA axis.
-8. **Minor boundary point.** `PolarTurn` and `pointingProblem` interpret mount readings and are used by MainWindow and the alignment dialog. They live in [polar_rehearsal_dialog.cpp](src/ui/polar_rehearsal_dialog.cpp). Under [DEVELOPER.md design rule 2](DEVELOPER.md#1-principles-and-design-rules) they belong beside [polar_alignment.cpp](src/sky/polar_alignment.cpp).
+8. **Minor boundary point.** `PolarTurn` and `pointingProblem` interpret mount readings and are used by MainWindow and the alignment dialog. They lived in `polar_rehearsal_dialog.cpp` and are now in [polar_turn.h](src/mounts/polar_turn.h). Under [DEVELOPER.md design rule 2](DEVELOPER.md#1-principles-and-design-rules) they belonged beside [polar_alignment.cpp](src/sky/polar_alignment.cpp).
 
 Suggested tests: noise and slip injection for items 1 to 3 in `polar_alignment_tests.cpp`, with tolerances based on the reported uncertainty. The current fixtures have no noise.
 
@@ -2793,7 +2793,7 @@ Maintainer decisions: Please go ahead as per your recommendation. 1. Agreed. 2. 
 
 ## Feature-135 — Flash evidence for faint finds
 
-**Status — proposed, 28 December 2026.** The maintainer requested the same brightening overlay on faint and automatic flash overviews, and **Flash evidence** open by default in **Flash Analysis**. How best to show what the faint search measured is open for discussion. This follows the presentation work in [Feature-133](#feature-133--hot-pixels-in-the-faint-search-and-how-faint-finds-appear-in-clips) and the rename in [Feature-134](#feature-134--clearer-observing-report-wording-and-flash-analysis-instead-of-flash-worksheet).
+**Status — decided and ready to build, 28 December 2026.** The maintainer requested the same brightening overlay on faint and automatic flash overviews, and **Flash evidence** open by default in **Flash Analysis**. The page shows the readings of the faint search itself, without a second fit. What to build is in the [check before the implementation](#check-before-the-implementation-of-feature-135-28-december-2026). This follows the presentation work in [Feature-133](#feature-133--hot-pixels-in-the-faint-search-and-how-faint-finds-appear-in-clips) and the rename in [Feature-134](#feature-134--clearer-observing-report-wording-and-flash-analysis-instead-of-flash-worksheet).
 
 ### How it fits
 
@@ -2859,6 +2859,50 @@ Label the result **Light in the search frames**, in units of the measured local 
 - Compare faint-first, automatic-first and mixed clips of the same drifting crescent. Check the colours and the distinct marks from Feature-133. Verify manual and darkening examples in [overview tests](tests/overview_tests.cpp).
 - Open ordinary, direct and batch links with and without a measurement. Check initial expansion, folding, navigation, older pages and a clip without `event.ser`. Exercise two distant finds on the same frame and a held match.
 - Use [faint search tests](tests/faint_flash_tests.cpp) and the [real-clip injection comparison](docs/three-searches.md#flashes-drawn-into-real-clips). Include one-frame flashes, flashes detectable only in the three-frame sum, several widths, drift, hot pixels, skipped frames and the end of a watch. Compare known injections and quiet windows before recommending the extra fit. Verify unchanged scores, clips, filters, notices and test labels, and measure writer time, memory, skipped frames and refused saves.
+
+### Check before the implementation of Feature-135 (28 December 2026)
+
+**Go ahead with the two display changes and the facts of the search. Leave out the second fit.** Where the texts differ, this list counts.
+
+**Decision of the maintainer, 28 December 2026: agreed.** The second fit, called **Light in the search frames** above, is not built.
+
+**Showing rises only is not enough, and alone it makes some clips worse.** The overview of the five clips of the simulated watch that a faint find opened was drawn again from their saved frames, with the code as it is and with rises only:
+
+| Find | Distance from the find to the centre of the small pictures, now | With rises only | What the line under them would say |
+| --- | ---: | ---: | --- |
+| 001 | 34 px | 129 px | 2 frames over 0.408 s |
+| 007 | 57 px | 42 px | 1 frame, in place |
+| 011 | 40 px | 315 px, on the bright edge | "moved 334 px left and 377 px down, 280 px/s" |
+| 012 | 19 px | 19 px | 1 frame, in place |
+| 013 | 39 px | 297 px | "moved 361 px left and 121 px down, 569 px/s" |
+
+Nothing moved there. For a faint find the overview knows no light that the detector followed. It then joins single noisy pixels and the flickering edge of the Moon into one run. For the same reason the small pictures are 241 to 317 px wide today, and a flash 2 to 3 px wide cannot be seen in them. Automatic flashes get 32 px. The nightly report shows these pictures as the thumbnail of the clip.
+
+**Build this:**
+
+1. **Rises only, and the small pictures at the find.** When a faint find opens the clip and no automatic flash is its peak, take the place, the width and the lit frames from the find: one frame before, the lit frames, one frame after, at least 32 px wide. The line "Around the peak at K …" and `run_frames`, `run_seconds` and `run_moved_px` come from the same frames, with no movement. Build it together with the marks of [Feature-133](#check-before-the-implementation-of-feature-133-28-december-2026), which change the same code.
+2. **Flash evidence open from the start:** the word `open` in `flash_review.html`. The direct links were tried on a copy of a page: with the section open, **Light curve**, **Lunar position** and **Measured summary** come to the same height in the window as before.
+3. **Show the readings that the search already has.** `faint.txt` holds them as `light`: the reading of each frame from two before the logged one, in units of the noise of the search. Carry them with the find, each with its frame number, and print them under the seven pictures as a second line, **Faint search**, beside the reading of the 3 px spot. Find 016 then shows 4.4, 4.7 and 5.2 σ in the search, and −1.1, +0.1 and 0.0 σ in the spot. That says more than any sum. Do not add the readings up: the score over three frames has its own noise.
+4. **Say above the pictures** the number of the find, its score, the width searched, the width fitted, and "one frame" or "three frames together" with their numbers. Mark these frames. If a neighbour frame is one of them, say that **Neighbouring light** is then not a second, independent sign.
+5. **No threshold for the exact place.** "7 is needed, up to 8 where the ground flickers" is enough, and nothing more has to be stored.
+6. **Finds that the live detection has too** (`held`) need nothing new. The report already links them to their event.
+
+**Why no second fit now.** In this watch, ten faint finds have a page of their own. The eight of them over three frames all lie on a hot pixel or up to 3.2 px beside one. Feature-133 removes that cause. Drawn flashes of three equal frames in the same clips (538 for each row, on quiet ground) gave these middle values:
+
+| Width and height of the flash | Brighter neighbour, 3 px spot | Three frames together, 3.32 px spot |
+| --- | ---: | ---: |
+| 3.32 px, 4 ADU | 2.1 σ | 3.7 σ |
+| 3.32 px, 6 ADU | 3.2 σ | 5.6 σ |
+| 5.5 px, 4 ADU | 3.0 σ | 5.4 σ |
+| 5.5 px, 6 ADU | 4.5 σ | 8.1 σ |
+
+The sum reads about 1.8 times as much. The search needs a score of 7, so in a steady flash that it finds over three frames the neighbour should already read near 4 σ. This last step is an estimate: the noise of the search is not exactly the noise of this fit. A second fit would add a third scale of σ to the page and little that the observer can use. Look at it again if real watches bring finds over three frames that are not on a hot pixel and whose neighbours read low.
+
+**Order:** Feature-133 Part A, then Part B with Feature-134, then this feature. Item 1 can go with Part B.
+
+**Also change:** "(planned)" in the line of AGENTS.md, the section **Flash evidence** of the MANUAL, which explains the numbers under the pictures, and a test with a drifting bright edge, where the small pictures must stay at the find.
+
+**Not tried:** a faint find that an automatic flash joins later, 16 bits, and real clips.
 
 ## Ideas not yet proposed
 
