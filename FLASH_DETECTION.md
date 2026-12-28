@@ -219,15 +219,16 @@ All three searches got the same frames: a simulated recording with 1200 flashes,
 
 ### What the searches cost
 
-Measured on one laptop with 16 cores, with stabilization on:
+The searches share large pictures between several processor cores. Measured on one laptop with 16 cores, with stabilization on, with simulated cameras:
 
-| For one frame | 1280 x 960 | 2560 x 1920 |
-| --- | ---: | ---: |
-| Stabilization and standard detection | 9 to 11 ms | 37 ms |
-| Enhanced detection, in addition | 0 to 1.5 ms | less than 1 ms |
-| Faint search, beside the others | 6 ms | 25 ms |
+| For one frame | 1.2 megapixels | 6.4 megapixels | 9 megapixels |
+| --- | ---: | ---: | ---: |
+| Stabilization and standard detection | 5 ms | 18 ms | 29 ms |
+| Faint search, beside the others | 9 ms | 19 ms | 27 ms |
 
-Reading a quiet recording of 1280 x 960 pixels, the program managed 87 frames a second with standard detection, 85 with enhanced detection as well, and **67 with all three**. At 2560 x 1920 pixels the times allow about 27. The size of the picture matters far more than the choice of searches: a smaller camera area is the best way to gain speed.
+Enhanced detection added at most 1.5 ms in an earlier measurement. With all of this on, no frame was lost at 30 frames a second with 6.4 megapixels, and at 20 frames a second with 9 megapixels.
+
+Reading recordings of 1280 x 960 pixels, the program managed 184 frames a second with standard detection, and **93 with all three**. The size of the picture matters far more than the choice of searches: a smaller camera area is the best way to gain speed.
 
 **Not known yet:** how many false finds the two experimental checks bring in a whole night, and how the group check works between separate telescopes on a real night.
 

@@ -6,6 +6,7 @@
 #include "detection/flash_detector.h"
 #include "core/frame_intensity.h"
 #include "core/frame_pool.h"
+#include "core/row_bands.h"
 #include "core/statistics.h"
 #include "capture/frame_ring_buffer.h"
 #include "recording/avi_reader.h"
@@ -32,6 +33,7 @@
 #include <QtTest/QTest>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -39,8 +41,13 @@
 #include <limits>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
+
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <Windows.h>
 
 namespace {
 
@@ -785,6 +792,18 @@ private slots:
     void frameMayOutliveThePool();
 };
 
+// Feature-130: checks that a picture's rows are shared out completely, and what the bands' threads do.
+class RowBandsTest : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void eachRowBelongsToOneBand();
+    void aSmallPictureIsNotDivided();
+    void aProblemInABandReachesTheCaller();
+    void theBandsHaveThePriorityOfTheirCaller();
+};
+
 // Checks oldest-first history and shared frame ownership through wrap and clear.
 class RingBufferTest : public QObject
 {
@@ -947,6 +966,59 @@ private slots:
     void blipMetadataSurvivesAPartialClipAndRefusal();
     void undatedCandidatesKeepTheirRelativeTime();
 };
+
+void RowBandsTest::eachRowBelongsToOneBand()
+{
+    for (const int bands : {1, 3, kMostRowBands})
+        for (const int rows : {0, 5, 8, 1001})
+        {
+            std::vector<int> band(static_cast<size_t>(rows) + 10, -1);
+            forEachRowBand(bands, 4, 4 + rows, [&](int number, int firstRow, int endRow) {
+                for (int y = firstRow; y < endRow; ++y) band[static_cast<size_t>(y)] = band[static_cast<size_t>(y)] < 0 ? number : 1000;
+            });
+            QVERIFY(std::all_of(band.begin(), band.begin() + 4, [](int b) { return b < 0; }));
+            QVERIFY(std::all_of(band.begin() + 4 + rows, band.end(), [](int b) { return b < 0; }));
+            QVERIFY(std::all_of(band.begin() + 4, band.begin() + 4 + rows, [&](int b) { return b >= 0 && b < bands; }));
+            QVERIFY(std::is_sorted(band.begin() + 4, band.begin() + 4 + rows));
+        }
+}
+
+void RowBandsTest::aSmallPictureIsNotDivided()
+{
+    QCOMPARE(rowBands(640, 480, BandShare::Half), 1);
+    const int half = rowBands(6248, 4176, BandShare::Half), quarter = rowBands(6248, 4176, BandShare::Quarter);
+    const int threads = static_cast<int>(std::thread::hardware_concurrency());
+    QCOMPARE(half, std::clamp(threads / 2, 1, kMostRowBands));
+    QCOMPARE(quarter, std::clamp(threads / 4, 1, kMostRowBands));
+}
+
+void RowBandsTest::aProblemInABandReachesTheCaller()
+{
+    std::atomic<int> done{0};
+    QVERIFY_THROWS_EXCEPTION(MemoryLimitError, forEachRowBand(4, 0, 100, [&](int band, int, int) {
+        if (band == 2) throw MemoryLimitError();
+        ++done;
+    }));
+    QCOMPARE(done.load(), 3); // The others were not left behind.
+}
+
+// The faint search has the lowest priority, so that it takes nothing from the camera.
+void RowBandsTest::theBandsHaveThePriorityOfTheirCaller()
+{
+    const auto priorities = [](int own) {
+        std::array<int, kMostRowBands> seen{};
+        std::thread([&] {
+            SetThreadPriority(GetCurrentThread(), own);
+            forEachRowBand(kMostRowBands, 0, 800, [&](int band, int, int) {
+                seen[static_cast<size_t>(band)] = GetThreadPriority(GetCurrentThread());
+                std::this_thread::sleep_for(std::chrono::milliseconds(5)); // So that several threads take part.
+            });
+        }).join();
+        return seen;
+    };
+    for (const int own : {THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_NORMAL, THREAD_PRIORITY_LOWEST})
+        for (const int seen : priorities(own)) QCOMPARE(seen, own);
+}
 
 void EventCaptureTest::clockStepsLeaveTheRingAndManualTailOnLiveCadence()
 {
@@ -3760,6 +3832,10 @@ int main(int argc, char* argv[])
     int status = 0;
     {
         FramePoolTest tests;
+        status |= QTest::qExec(&tests, argc, argv);
+    }
+    {
+        RowBandsTest tests;
         status |= QTest::qExec(&tests, argc, argv);
     }
     {

@@ -71,6 +71,7 @@ Reach for one of these before inventing a structure.
 | Publish once, read-only after | Data crosses threads | `FramePtr` (`std::shared_ptr<const Frame>`) from a `FramePool`; a clip copies pointers, not pixels |
 | Newest value wins | A slow reader follows a fast stream | `LatestFrameSlot` for the preview; the guider's one-slot mailbox |
 | Bounded queue to one worker | Slow work (disk, encoding) must not hold up the frame path | `EventWriter`, `RecordingWriter`, `SkyTimelapse` (two frames); what does not fit is counted and reported |
+| Bands of rows, put together in order | A pass over a large picture is too slow for one core, and a measurement shows it | `forEachRowBand` in `core/row_bands.h`, for `FlashDetector` and `FaintFlashSearch`. A band writes only its rows. The tests compare one band with several, value by value (`rowBandsForTests`) |
 | Explicit notifications | The core tells the window something | `Session::Notifications`: named callbacks, queued to the window's thread |
 | Status snapshot | The window shows a worker's state | `status()` returns a value struct taken under the worker's lock: `RecordingWriter::Status`, `SkyTimelapse::Status`, `GuiderStatus`, `TuneWatchStatus`, `TimelapseStatus` |
 | Pure decision function | A procedure of several steps decides its next move | `nextCameraStep` and `refineGain` (auto-tune), `decideSkyExposure` (the exposure follower), the guide step, `sky_schedule`: the window or a worker carries the step out, and tests run the decision without a camera |
@@ -603,7 +604,7 @@ All application code is under `src/`, one folder per job (Design-2). `src/` is t
 
 | Folder | Job | May use |
 | --- | --- | --- |
-| `core/` | `Frame`, `FramePool`, `MemoryBudget`, the test-signal mark (`blip.h`), stream and site descriptions, what is watched (`Target`, `Watch`, `CaptureSettings`) | — |
+| `core/` | `Frame`, `FramePool`, `MemoryBudget`, bands of rows on several cores (`row_bands.h`), the test-signal mark (`blip.h`), stream and site descriptions, what is watched (`Target`, `Watch`, `CaptureSettings`) | — |
 | `display/` | Frames to images for the screen and clip overviews (`preview_image`, `display_settings`), plus Lunar Atlas projection, ephemeris/libration, and offline local lunar plate solver (`lunar_atlas`, `local_lunar_solver`) | core, sky |
 | `detection/` | `FlashDetector`, shared 9×9 PSF spot fitter (`flash_spot_fit.h`), its settings, results and mask, each watch's defaults (`target_defaults.h`) | core |
 | `capture/` | `FrameRingBuffer`, clip assembly (`EventCapture`), the clip (`event_clip.h`) | core, detection |

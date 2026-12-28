@@ -20,7 +20,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-127 — Exposure and gain during a polar alignment](#feature-127--exposure-and-gain-during-a-polar-alignment) | For 2026.12-04: both can be changed in the run window and the knob window, because the main window is locked meanwhile. |
 | Future enhancements | [Feature-128 — Guiding starts where the Moon is](#feature-128--guiding-starts-where-the-moon-is) | **Built**, for 2026.12-04: **Start guiding** holds the present place and no longer the place of the first lock. |
 | Future enhancements | [Feature-129 — Go to the Moon](#feature-129--go-to-the-moon) | Requested by the maintainer; the plan waits for two answers. A tool that solves the stars where the telescope looks, and then slews to the Moon after a warning, with a **STOP** button. |
-| Future enhancements | [Feature-130 — Large cameras without lost frames](#feature-130--large-cameras-without-lost-frames) | Requested by the maintainer; the plan waits for the go-ahead. Cameras of 6 to 9 megapixels lose about half of their frames, because the detection works on one processor core. A trial lost none and found exactly the same. |
+| Future enhancements | [Feature-130 — Large cameras without lost frames](#feature-130--large-cameras-without-lost-frames) | **Built**, for 2026.12-04: the detection and the faint search share a picture between several cores, so 6 to 9 megapixels no longer lose half of their frames. Open: a real large camera. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -2186,26 +2186,28 @@ The other rows do not apply.
 
 ## Feature-130 — Large cameras without lost frames
 
-**Status: requested by the maintainer (28 December 2026). Measured and tried; the plan below waits for the go-ahead.** The request: "with a 9 megapixel camera and above, we kind of hit the processing limit […] I was seeing SDK drops. I don't know if that was from the simulated camera or […] from the processing side".
+**Status: built (28 December 2026), for 2026.12-04.** The request: "with a 9 megapixel camera and above, we kind of hit the processing limit […] I was seeing SDK drops. I don't know if that was from the simulated camera or […] from the processing side".
 
 ### What was measured for Feature-130
 
-The frames are lost because SeleneWatch needs too long for each of them. The simulated camera is not the cause: with frames drawn beforehand, as many are lost as with frames drawn meanwhile (57% and 58% with the ASI178MM). While a frame is worked on, the next ones wait in the camera's own memory, and what does not fit there is lost.
+The frames were lost because SeleneWatch needed too long for each of them. The simulated camera was not the cause: with frames drawn beforehand, as many were lost as with frames drawn meanwhile (57% and 58% with the ASI178MM). While a frame is worked on, the next ones wait in the camera's own memory, and what does not fit there is lost.
 
-Nearly all of the time goes into the standard detection. It goes over every pixel of a frame several times, on one processor core.
+Nearly all of the time went into the standard detection. It went over every pixel of a frame several times, on one processor core. The faint search was the next limit. It has a thread of its own, so it costs no camera frames, but when it is late it leaves frames out and counts them.
 
-| Camera, at its rate | Lost now | Time for a frame now | Lost in the trial | Time in the trial |
-| --- | --- | --- | --- | --- |
-| ASI120MM, 1.2 MP, 30 fps | 0% | 13 ms | 0% | 4 ms |
-| ASI178MM, 6.4 MP, 30 fps | 57% | 75 ms | 0% | 18 ms |
-| ASI533MM, 9 MP, 20 fps | 53% | 108 ms | 0% | 26 ms |
-| ASI2600MM, 26 MP, 3.5 fps | 0% | 303 ms | 0% | 62 ms |
+| Camera, at its rate | Lost before | Time for a frame before | Lost now | Time now | Faint search now |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ASI120MM, 1.2 MP, 30 fps | 0% | 13 ms | 0% | 5 ms | 9 ms |
+| ASI178MM, 6.4 MP, 30 fps | 57% | 75 ms | 0% | 18 ms | 19 ms |
+| ASI533MM, 9 MP, 20 fps | 53% | 108 ms | 0% | 29 ms | 27 ms |
+| ASI2600MM, 26 MP, 3.5 fps | 0% | 303 ms | 0% | 67 ms | 78 ms |
 
-Measured on 28 December 2026 with `SeleneWatchProbe camera-load` (RAW8, 33 ms exposure where the camera allows it, stabilization on, **Ignore brighter than** 30%, 5 seconds each) on a laptop with 16 cores, on mains power. The simulated cameras have the size and the rate of the real ones. A real camera was not tried.
+The time for a frame is the stabilization and the detection. Measured with `SeleneWatchProbe camera-load` (RAW8, 33 ms exposure where the camera allows it, stabilization on, **Ignore brighter than** 30%, 5 seconds each) on a laptop with 16 cores and 32 threads, on mains power. "Now" is while Monitoring with the faint search. The simulated cameras have the size and the rate of the real ones. **A real large camera was not tried.**
 
-**The trial** changed only how the standard detection calculates. In 35 runs over seven recordings with five groups of settings it gave the same results as before, bit for bit: triggers, patches, their places and strengths, enhanced fits, maps and learned background. The trial is not part of the program.
+- **The faint search leaves out no frame any more:** none of 261 with the ASI178MM and none of 159 with the ASI533MM. With only the detection made faster, it had left out 88 of 258 and 43 of 154.
+- **With only 8 of the 32 threads** there were no lost and no skipped frames either, with 1.2, 6.4 and 9 megapixels. The times were about the same. Older and slower processors were not tried.
+- **Reading recordings** of 1280 x 960 pixels: 184 frames a second instead of 104 with standard detection, 93 instead of 73 with all three checks.
 
-**The faint search is the next limit.** It has a thread of its own, so it costs no camera frames. When it is late, it leaves frames out and counts them. With the trial, which passes on every frame, it left out 88 of 258 frames of the ASI178MM and 43 of 154 of the ASI533MM. With the ASI120MM and the ASI174MM (2.4 MP) it left out none.
+**The results are the same, bit for bit.** The old and the new version went over seven recordings, among them 16-bit frames and frames of 7 megapixels, with five groups of settings for the detection and three for the faint search: 56 runs. Compared were triggers, patches, their places and strengths, enhanced fits, the maps of the window, the learned background and noise, all maps of the faint search and its finds with their pictures. This was done with the number of bands that the computer chooses, and with three and eight.
 
 ### How Feature-130 fits
 
@@ -2213,33 +2215,33 @@ Measured on 28 December 2026 with `SeleneWatchProbe camera-load` (RAW8, 33 ms ex
 
 **2. Where it joins the picture.** Inside `FlashDetector` and `FaintFlashSearch`. No window, setting or file changes.
 
-- **Simpler arithmetic.** The detection works out a square root and a division for every pixel, to compare it with K. A comparison of squares tells the same for nearly all of them. The root remains for blocks of pixels where one could reach K. This saves about 30%.
-- **Several cores.** The picture is divided into bands of rows, and up to eight cores work on one band each. The results are put together from top to bottom, so they are the same as from one pass. One small helper, `core/row_bands.h`, does this for both searches. It uses the C++ standard library, so there is no new dependency.
-- **The faint search** gets the same bands. This part has not been tried yet.
+- **Simpler arithmetic.** The detection worked out a square root and a division for every pixel, to compare it with K. A comparison of squares tells the same for nearly all of them. The root remains for blocks of 64 pixels in which one could reach K or be the strongest so far. This alone saved about 30%.
+- **Several cores.** The picture is divided into bands of rows, and up to eight threads work on one band each. The results are put together from top to bottom, so they are the same as from one pass. One small helper, `core/row_bands.h`, does this for both searches. It uses the C++ standard library, so there is no new dependency.
 
 **3. The rows of the list that matter.**
 
 | Row | Answer |
 | --- | --- |
 | Evidence | Pixels, times and journals are not touched. Fewer frames are lost. |
-| Three flash checks | The standard and the enhanced detection give the same results. The faint search must too, and is compared in the same way before it is accepted. |
-| Frame path | The source thread waits for the bands, as it waits for its own calculation today. It waits for nothing else. |
-| Memory | The lists of a band are charged to the **RAM ceiling**, like today's lists. In the trial they were not. |
-| Window | At most half of the processor's threads work on a frame, so that the window, the clips and the camera's driver keep the rest. |
+| Three flash checks | All three give the same results as before. |
+| Frame path | The source thread waits for the bands, as it waited for its own calculation before. It waits for nothing else, and it works on the bands itself. |
+| Memory | The lists of bright pixels of a band are charged to the **RAM ceiling**, like the list of the whole picture. |
+| Window | The detection uses at most half of the processor's threads and the faint search a quarter. The threads that help the faint search take its low priority, so it still gives way to the camera. |
 | Colour | All formats go the same way. The faint search still needs a mono camera. |
 
 The other rows do not apply.
 
-**4. What could be left out.** The faint search could wait. Then 6 to 9 megapixels lose no frames, but the faint search still leaves out about a third of them. Work on the graphics card is not planned: it would need a new dependency, and the cores are enough.
+**4. What was left out.** Work on the graphics card: it would need a new dependency, and the cores are enough. The stabilization stays on one core: it takes 5 to 7 ms with 6 to 9 megapixels.
 
-**How it will be tested:** a test that gives one picture to the detection in one band and in several and compares everything; the old and the new version over the real recordings as in the trial; the measurement above; and the complete run.
+### Tests for Feature-130
 
-### Questions for the maintainer on Feature-130
+- `core`: each row belongs to one band, a small picture is not divided, a problem in a band reaches the caller, and the helping threads take the caller's priority.
+- `detection` and `faint_flashes`, both `severalCoresFindTheSame`: one band against two, five and eight, value by value, for flashes, shadows, the sky and a picture with too many bright pixels. A mistake put in on purpose at the edge of a band made each of them fail.
+- All 54 suites pass.
 
-| Question | Proposal |
-| --- | --- |
-| Shall it be built? | Yes, both parts, first the detection and then the faint search. |
-| Does it belong in 2026.12-04? | Yes. The complete run for that release has not begun, so one run would cover it. Without it, 6 to 9 megapixels lose about half of their frames in this release. |
+### Decisions of the maintainer on Feature-130
+
+28 December 2026: "Yes!! Please go ahead, we should definitively include it!" Both parts are built, and they belong to 2026.12-04.
 
 ## Ideas not yet proposed
 
@@ -2267,6 +2269,7 @@ What each implemented feature still needs outside the tests. Grouped by the kind
 | --- | --- | --- |
 | Camera indoors | Feature-10 | QHY camera: native layout and bits, colour orientation, getters, Stop, unplug and reconnect, sustained frame rate. ZWO: a physical unplug. |
 | Camera indoors | Feature-16 | A Player One and a ToupTek camera: RAW8 and RAW16 stream, bit placement, a clip opens in Siril with the right size, depth and times, drops are reported. Needs someone who owns one. |
+| Camera indoors | Feature-130 | A real camera with 6 megapixels or more at its full rate, for some minutes of Monitoring: **SDK drops** stays at zero, **Processing** stays below 75%, and the faint search skips no frames. |
 | Camera indoors | Feature-25 | A slider drag in Preview reaches the camera once per pause. |
 | Mount indoors | Feature-8 | Connect through the ASCOM chooser in the window; EQMOD with the observer's mount. |
 | Mount indoors | Feature-32 | EQMOD stops tracking at a scheduled end and after guiding is lost; **Lock lost after** feels right for passing clouds. |

@@ -52,7 +52,7 @@ find_package(cfitsio CONFIG REQUIRED)
 # The code is under src/, one folder per job (DEVELOPER.md, Code organization);
 # includes name the folder, as in "cameras/zwo_api.h".
 add_library(selenewatch_core STATIC
-    src/core/frame_pool.cpp src/core/memory_budget.cpp
+    src/core/frame_pool.cpp src/core/memory_budget.cpp src/core/row_bands.cpp
     src/display/preview_image.cpp src/display/lunar_atlas.cpp src/display/local_lunar_solver.cpp
     src/detection/flash_detector.cpp src/detection/flash_match.cpp src/detection/faint_flash_search.cpp src/detection/noise_level.cpp src/detection/flash_spot_fit.h src/detection/shadow_motion.cpp src/detection/detection_mask.cpp src/detection/lunar_limb.cpp
     src/sources/fine_sleep.cpp src/sources/synthetic_scene.cpp

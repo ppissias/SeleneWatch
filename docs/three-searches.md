@@ -187,6 +187,8 @@ On the 8-inch the moving air stays: jumps of more than 1 pixel from one frame to
 
 ## What the searches cost
 
+> **Since [Feature-130](../features.md#feature-130--large-cameras-without-lost-frames) the searches are faster.** They share a large picture between several cores and find exactly the same. Measured on the same laptop with simulated cameras, for one frame: stabilization and standard detection 5 ms with 1.2 megapixels, 18 ms with 6.4 and 29 ms with 9; the faint search 9, 19 and 27 ms. Five quiet recordings of 1280 x 960 pixels were read at 184 frames a second instead of 104 with standard detection, and at 93 instead of 73 with all three. The numbers below are from before.
+
 Mean time for one frame on one laptop (AMD Ryzen 9 9955HX, 16 cores), stabilization on. Standard and enhanced detection share one thread, the faint search has its own.
 
 | | 1280 x 960 | 2560 x 1920 |

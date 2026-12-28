@@ -1,3 +1,4 @@
+#include "core/row_bands.h"
 #include "detection/faint_flash_search.h"
 #include "detection/target_defaults.h"
 #include "recording/nightly_report.h"
@@ -11,6 +12,7 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QScopeGuard>
 #include <QtCore/QTemporaryDir>
 #include <QtTest/QtTest>
 
@@ -27,6 +29,7 @@ class FaintFlashTests : public QObject
 
 private slots:
     void aFaintWideSpotIsFoundWhereItIs();
+    void severalCoresFindTheSame();
     void aMaskedSpotIsLeftOut();
     void aFadingFlashIsOneFind();
     void theFirstLitFrameIsKnown();
@@ -517,6 +520,46 @@ double craters(double x, double y)
     for (int k = 0; k < 24; ++k)
         light += (k % 3 ? 26 : -16) * std::exp(-0.03 * (std::pow(x - 60 - 97 * (k % 6), 2) + std::pow(y - 30 - 85 * (k / 6), 2)));
     return light;
+}
+
+// Feature-130: the maps are worked on in bands of rows, each on its own core. The finds
+// must be those of a single pass, to the last digit: their scores hold what the maps learned.
+void FaintFlashTests::severalCoresFindTheSame()
+{
+    const auto reset = qScopeGuard([] { rowBandsForTests = 0; });
+    const Light light = [](int i, int x, int y) {
+        const double mx = x + 0.18 * i, my = y - 0.07 * i;
+        // The bright area ends just below the middle, where two bands meet. Its margin reaches
+        // into the band above and hides the flash there.
+        return craters(mx, my) + (x < 200 && y > 184 ? 120.0 : 0.0) + (i == 100 ? spot(x, y, 120, 173, 25, 5.5) : 0.0) + (i == 70 ? spot(mx, my, 250, 180, 18, 5.5) : 0.0) + (i == 90 ? spot(mx, my, 330, 137, 14, 5.5) : 0.0);
+    };
+    std::vector<FramePtr> frames;
+    for (int i = 0; i < 140; ++i) frames.push_back(picture(i, light));
+    const auto run = [&](int bands) {
+        rowBandsForTests = bands;
+        FaintSearchSettings settings;
+        settings.minScore = 4.6; // So that noise is found too.
+        settings.ignoreAboveShare = 0.4;
+        settings.ignoreMarginPixels = 15;
+        settings.mask = DetectionMask{}.with(DetectionMask::rectangle(300, 200, 90, 70));
+        FaintFlashSearch search(settings);
+        std::vector<double> all;
+        const auto add = [&](const std::vector<FaintFlash>& finds) {
+            for (const FaintFlash& f : finds)
+            {
+                for (const double value : {f.score, f.heightAdu, f.backgroundAdu, f.widthPixels}) all.push_back(value);
+                for (const int value : {static_cast<int>(f.verdict), static_cast<int>(f.frameIndex), f.x, f.y, f.framesSummed, f.framesLit}) all.push_back(value);
+                all.insert(all.end(), f.light.begin(), f.light.end());
+            }
+        };
+        for (int i = 0; i < 140; ++i) add(search.add(frames[static_cast<size_t>(i)], -0.18 * i, 0.07 * i));
+        add(search.finish());
+        all.push_back(static_cast<double>(search.counts().disturbed));
+        return all;
+    };
+    const std::vector<double> one = run(1);
+    QVERIFY(one.size() > 100);
+    for (const int bands : {2, 5, kMostRowBands}) QVERIFY2(run(bands) == one, qPrintable(QString("%1 bands").arg(bands)));
 }
 
 void FaintFlashTests::theSearchFollowsADriftingMoon()

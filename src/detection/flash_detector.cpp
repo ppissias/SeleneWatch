@@ -2,6 +2,7 @@
 #include "core/statistics.h"
 
 #include "core/frame_intensity.h"
+#include "core/row_bands.h"
 #include "core/sample_grid.h"
 #include "detection/lunar_limb.h"
 
@@ -39,6 +40,32 @@ struct SearchTiles
         return std::numeric_limits<size_t>::max();
     }
 };
+
+// What the search for bright pixels finds in one band of rows (Feature-130).
+struct SearchBand
+{
+    // Pixels of the reference and how far each stands out, in raster order.
+    struct Pixels
+    {
+        explicit Pixels(const MemoryBudget& budget) : places(BudgetAllocator<size_t>(budget)), sigmas(BudgetAllocator<float>(budget)) {}
+        void add(size_t place, double sigma)
+        {
+            places.push_back(place);
+            sigmas.push_back(static_cast<float>(sigma));
+        }
+        BudgetVector<size_t> places;
+        BudgetVector<float> sigmas;
+    };
+    explicit SearchBand(const MemoryBudget& budget) : bright(budget), moving(budget) {}
+    std::vector<float> row; // Work space for one row.
+    Pixels bright, moving;
+    std::array<size_t, SearchTiles::side * SearchTiles::side> tileCounts{};
+    int brightPixels{0};
+    int left{std::numeric_limits<int>::max()}, top{std::numeric_limits<int>::max()}, right{-1}, bottom{-1};
+    double peakSigma{0}, peakAdu{0};
+    int peakX{0}, peakY{0}; // In the reference.
+};
+constexpr int kSearchBlock = 64;
 
 // A derived scalar view of a frame at an optional shift (Feature-50), never
 // modifying the stored evidence. Raw Bayer mosaics step by 2 pixels so
@@ -644,57 +671,107 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
             }
             catch (const MemoryLimitError&) { map.reset(); summary_.overlaySkipped = true; }
         }
-        const double fullScale = frameMaxCode(format_, bits_);
         const int probeRefX = display.probeX >= 0 ? display.probeX - view.nativeDx : -1;
         const int probeRefY = display.probeY >= 0 ? display.probeY - view.nativeDy : -1;
-        for (int ry = view.ryMin; ry < view.ryMax; ++ry)
+        if (view.valid(probeRefX, probeRefY))
         {
-            view.fillRow(ry, rowBuf_.data());
+            const size_t i = static_cast<size_t>(probeRefY) * width_ + probeRefX;
+            summary_.probeBackgroundShare = mean_[i] / static_cast<double>(frameMaxCode(format_, bits_));
+            summary_.probeAboveCeiling = aboveCeiling(i, ceiling);
+            if (!isMasked(i)) summary_.probeNoise = std::sqrt(std::max(static_cast<double>(variance_[i]), floorVariance));
+        }
+        const auto fillMap = [&](int ry, const float* row) {
             const size_t rowOff = static_cast<size_t>(ry) * width_;
-            const int ny = std::clamp(ry + view.nativeDy, 0, height_ - 1);
-            const size_t mapRowOff = static_cast<size_t>(ny) * width_;
+            float* values = map->values.data() + static_cast<size_t>(std::clamp(ry + view.nativeDy, 0, height_ - 1)) * width_;
             for (int rx = view.rxMin; rx < view.rxMax; ++rx)
             {
                 const size_t i = rowOff + rx;
                 const double noise = std::sqrt(std::max(static_cast<double>(variance_[i]), floorVariance));
-                const double delta = rowBuf_[rx] - mean_[i];
-                const double sigma = direction * delta / noise;
-                if (map)
+                const double delta = row[rx] - mean_[i];
+                values[std::clamp(rx + view.nativeDx, 0, width_ - 1)] = display.overlay == DetectionOverlay::Mask
+                    ? (isMasked(i) ? 1.0f : 0.0f)
+                    : static_cast<float>(display.overlay == DetectionOverlay::Noise ? noise : std::max(0.0, direction * delta / noise));
+            }
+        };
+        const auto searchRow = [&](SearchBand& found, int ry) {
+            const size_t rowOff = static_cast<size_t>(ry) * width_;
+            const float* row = found.row.data();
+            const float* mean = mean_.data() + rowOff;
+            const float* variance = variance_.data() + rowOff;
+            const float sign = static_cast<float>(direction), floor = static_cast<float>(floorVariance);
+            for (int first = view.rxMin; first < view.rxMax; first += kSearchBlock)
+            {
+                // Hardly any pixel can be a new peak or reach K. The root and the
+                // division are worked out only where one can, with a small margin.
+                const int end = std::min(first + kSearchBlock, view.rxMax);
+                const double least = std::min({settings_.sigma, found.peakSigma,
+                    searchMotion ? DetectionSettings::kMotionSigma : settings_.sigma});
+                const float enough = static_cast<float>(0.999 * least * least);
+                int possible = 0;
+                for (int rx = first; rx < end; ++rx)
                 {
-                    const int nx = std::clamp(rx + view.nativeDx, 0, width_ - 1);
-                    map->values[mapRowOff + nx] = display.overlay == DetectionOverlay::Mask
-                        ? (isMasked(i) ? 1.0f : 0.0f)
-                        : static_cast<float>(display.overlay == DetectionOverlay::Noise ? noise : std::max(0.0, sigma));
+                    const float change = sign * (row[rx] - mean[rx]);
+                    const float spread = variance[rx] > floor ? variance[rx] : floor;
+                    possible += (change > 0.0f ? change * change : -1.0f) > enough * spread ? 1 : 0;
                 }
-                if (rx == probeRefX && ry == probeRefY)
+                if (!possible) continue;
+                for (int rx = first; rx < end; ++rx)
                 {
-                    summary_.probeBackgroundShare = mean_[i] / fullScale;
-                    summary_.probeAboveCeiling = aboveCeiling(i, ceiling);
-                }
-                if (isMasked(i)) continue;
-                if (sigma > summary_.peakSigma)
-                {
-                    summary_.peakSigma = sigma; summary_.peakAdu = delta;
-                    summary_.peakX = std::clamp(rx + view.nativeDx, 0, width_ - 1);
-                    summary_.peakY = ny;
-                }
-                if (rx == probeRefX && ry == probeRefY) summary_.probeNoise = noise;
-                if (searchMotion && sigma >= DetectionSettings::kMotionSigma && !motion_.limited)
-                    motion_.collect(i, sigma);
-                if (sigma >= settings_.sigma)
-                {
-                    ++summary_.brightPixels;
-                    ++tiles.counts[tiles.index(rx, ry)];
-                    if (thresholdPixels_.size() < sparseLimit)
+                    const size_t i = rowOff + rx;
+                    const double noise = std::sqrt(std::max(static_cast<double>(variance[rx]), floorVariance));
+                    const double delta = row[rx] - mean[rx];
+                    const double sigma = direction * delta / noise;
+                    const bool peak = sigma > found.peakSigma, bright = sigma >= settings_.sigma;
+                    const bool moving = searchMotion && sigma >= DetectionSettings::kMotionSigma;
+                    if (!(peak || bright || moving) || isMasked(i)) continue;
+                    if (peak)
                     {
-                        thresholdPixels_.push_back(i);
-                        thresholdSigma_.push_back(static_cast<float>(sigma));
+                        found.peakSigma = sigma; found.peakAdu = delta;
+                        found.peakX = rx; found.peakY = ry;
                     }
+                    // One more than the limit, so that motion_ notices it.
+                    if (moving && found.moving.places.size() <= ShadowMotion::kPixelLimit) found.moving.add(i, sigma);
+                    if (!bright) continue;
+                    ++found.brightPixels;
+                    ++found.tileCounts[tiles.index(rx, ry)];
+                    if (found.bright.places.size() < sparseLimit) found.bright.add(i, sigma);
                     else protected_[i] = kOverflow;
-                    left = std::min(left, rx); top = std::min(top, ry);
-                    right = std::max(right, rx); bottom = std::max(bottom, ry);
+                    found.left = std::min(found.left, rx); found.top = std::min(found.top, ry);
+                    found.right = std::max(found.right, rx); found.bottom = std::max(found.bottom, ry);
                 }
             }
+        };
+        std::vector<SearchBand> bands(static_cast<size_t>(rowBands(width_, view.ryMax - view.ryMin, BandShare::Half)), SearchBand(budget_));
+        forEachRowBand(static_cast<int>(bands.size()), view.ryMin, view.ryMax, [&](int band, int firstRow, int endRow) {
+            SearchBand& found = bands[static_cast<size_t>(band)];
+            found.row.resize(static_cast<size_t>(width_));
+            for (int ry = firstRow; ry < endRow; ++ry)
+            {
+                view.fillRow(ry, found.row.data());
+                if (map) fillMap(ry, found.row.data());
+                searchRow(found, ry);
+            }
+        });
+        // From top to bottom, so that everything is as one pass would find it.
+        for (const SearchBand& found : bands)
+        {
+            if (found.peakSigma > summary_.peakSigma)
+            {
+                summary_.peakSigma = found.peakSigma; summary_.peakAdu = found.peakAdu;
+                summary_.peakX = std::clamp(found.peakX + view.nativeDx, 0, width_ - 1);
+                summary_.peakY = std::clamp(found.peakY + view.nativeDy, 0, height_ - 1);
+            }
+            for (size_t i = 0; i < found.moving.places.size() && !motion_.limited; ++i)
+                motion_.collect(found.moving.places[i], found.moving.sigmas[i]);
+            const auto& places = found.bright.places;
+            const auto kept = static_cast<std::ptrdiff_t>(std::min(places.size(), sparseLimit - thresholdPixels_.size()));
+            thresholdPixels_.insert(thresholdPixels_.end(), places.begin(), places.begin() + kept);
+            thresholdSigma_.insert(thresholdSigma_.end(), found.bright.sigmas.begin(), found.bright.sigmas.begin() + kept);
+            std::for_each(places.begin() + kept, places.end(), [&](size_t place) { protected_[place] = kOverflow; });
+            summary_.brightPixels += found.brightPixels;
+            for (size_t i = 0; i < tiles.counts.size(); ++i) tiles.counts[i] += found.tileCounts[i];
+            left = std::min(left, found.left); top = std::min(top, found.top);
+            right = std::max(right, found.right); bottom = std::max(bottom, found.bottom);
         }
         if (summary_.brightPixels > 0)
         {
@@ -1153,14 +1230,27 @@ void FlashDetector::updateReference(const Frame& frame)
                 std::transform(row + end, row + width_, row + end, forget);
             }
         }
-        for (int ry = view.ryMin; ry < view.ryMax; ++ry)
-        {
-            view.fillRow(ry, rowBuf_.data());
+        const auto learnRow = [&](int ry, const float* row) {
             const size_t rowOff = static_cast<size_t>(ry) * width_;
+            float* mean = mean_.data() + rowOff;
+            float* variance = variance_.data() + rowOff;
+            const uint8_t* held = protected_.data() + rowOff;
+            int anyHeld = 0;
+            for (int rx = view.rxMin; rx < view.rxMax; ++rx) anyHeld |= held[rx];
+            if (!averagesNewPixels && !(anyHeld & (kProtectedPatch | kNotLearning)))
+            {
+                for (int rx = view.rxMin; rx < view.rxMax; ++rx)
+                {
+                    const float delta = row[rx] - mean[rx];
+                    mean[rx] += alpha * delta;
+                    variance[rx] = keep * (variance[rx] + alpha * delta * delta);
+                }
+                return;
+            }
             for (int rx = view.rxMin; rx < view.rxMax; ++rx)
             {
                 const size_t i = rowOff + rx;
-                if (protected_[i] & (kProtectedPatch | kNotLearning)) continue;
+                if (held[rx] & (kProtectedPatch | kNotLearning)) continue;
                 float rate = alpha, remain = keep;
                 if (averagesNewPixels && referenceAge_[i] < 255)
                 {
@@ -1169,11 +1259,19 @@ void FlashDetector::updateReference(const Frame& frame)
                     remain = 1.0f - rate;
                     ++referenceAge_[i];
                 }
-                const float delta = rowBuf_[rx] - mean_[i];
-                mean_[i] += rate * delta;
-                variance_[i] = remain * (variance_[i] + rate * delta * delta);
+                const float delta = row[rx] - mean[rx];
+                mean[rx] += rate * delta;
+                variance[rx] = remain * (variance[rx] + rate * delta * delta);
             }
-        }
+        };
+        forEachRowBand(rowBands(width_, view.ryMax - view.ryMin, BandShare::Half), view.ryMin, view.ryMax, [&](int, int firstRow, int endRow) {
+            std::vector<float> row(static_cast<size_t>(width_));
+            for (int ry = firstRow; ry < endRow; ++ry)
+            {
+                view.fillRow(ry, row.data());
+                learnRow(ry, row.data());
+            }
+        });
         if (learnedFrames_ < 1'000'000) ++learnedFrames_;
         learnedSeconds_ += frameInterval_;
         summary_.processingMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
@@ -1298,44 +1396,56 @@ void FlashDetector::buildGlare(float ceiling)
     // above the ceiling into a square of side 2r+1.
     const size_t pixels = static_cast<size_t>(width_) * height_;
     glare_.assign(pixels, 0);
-    for (int y = 0; y < height_; ++y)
-    {
-        const size_t row = static_cast<size_t>(y) * width_;
-        int last = -r - 1;
-        for (int x = 0; x < width_; ++x)
+    const int bands = rowBands(width_, height_, BandShare::Half);
+    forEachRowBand(bands, 0, height_, [&](int, int firstRow, int endRow) {
+        for (int y = firstRow; y < endRow; ++y)
         {
-            if (mean_[row + x] > ceiling) last = x;
-            if (x - last <= r) glare_[row + x] = 1;
+            const float* mean = mean_.data() + static_cast<size_t>(y) * width_;
+            uint8_t* row = glare_.data() + static_cast<size_t>(y) * width_;
+            int above = 0;
+            for (int x = 0; x < width_; ++x) above += mean[x] > ceiling ? 1 : 0;
+            if (!above) continue;
+            int last = -r - 1;
+            for (int x = 0; x < width_; ++x)
+            {
+                if (mean[x] > ceiling) last = x;
+                if (x - last <= r) row[x] = 1;
+            }
+            last = width_ + r + 1;
+            for (int x = width_ - 1; x >= 0; --x)
+            {
+                if (mean[x] > ceiling) last = x;
+                if (last - x <= r) row[x] = 1;
+            }
         }
-        last = width_ + r + 1;
-        for (int x = width_ - 1; x >= 0; --x)
-        {
-            if (mean_[row + x] > ceiling) last = x;
-            if (last - x <= r) glare_[row + x] = 1;
-        }
-    }
+    });
     // Down the columns, then up. Bit 1 is the row pass's result, the only
     // source; bit 2 marks growth, so neither pass feeds on its own marks.
-    std::vector<int> nearest(static_cast<size_t>(width_), -r - 1);
-    for (int y = 0; y < height_; ++y)
-    {
-        uint8_t* row = glare_.data() + static_cast<size_t>(y) * width_;
-        for (int x = 0; x < width_; ++x)
+    // Here a band is a group of columns.
+    forEachRowBand(bands, 0, width_, [&](int, int firstColumn, int endColumn) {
+        std::vector<int> nearest(static_cast<size_t>(endColumn - firstColumn), -r - 1);
+        for (int y = 0; y < height_; ++y)
         {
-            if (row[x] & 1) nearest[x] = y;
-            else if (y - nearest[x] <= r) row[x] = 2;
+            uint8_t* row = glare_.data() + static_cast<size_t>(y) * width_;
+            for (int x = firstColumn; x < endColumn; ++x)
+            {
+                int& lit = nearest[x - firstColumn];
+                if (row[x] & 1) lit = y;
+                else if (y - lit <= r) row[x] = 2;
+            }
         }
-    }
-    std::fill(nearest.begin(), nearest.end(), height_ + r + 1);
-    for (int y = height_ - 1; y >= 0; --y)
-    {
-        uint8_t* row = glare_.data() + static_cast<size_t>(y) * width_;
-        for (int x = 0; x < width_; ++x)
+        std::fill(nearest.begin(), nearest.end(), height_ + r + 1);
+        for (int y = height_ - 1; y >= 0; --y)
         {
-            if (row[x] & 1) nearest[x] = y;
-            else if (nearest[x] - y <= r) row[x] |= 2;
+            uint8_t* row = glare_.data() + static_cast<size_t>(y) * width_;
+            for (int x = firstColumn; x < endColumn; ++x)
+            {
+                int& lit = nearest[x - firstColumn];
+                if (row[x] & 1) lit = y;
+                else if (lit - y <= r) row[x] |= 2;
+            }
         }
-    }
+    });
 }
 
 double FlashDetector::pixelNoise(size_t pixel) const
@@ -1369,5 +1479,7 @@ size_t FlashDetector::workingBytes(size_t pixels, const DetectionSettings& setti
     return glareBytes + pixels * (2 * sizeof(float) + 2 + static_cast<size_t>(settings.compensateStarDrift || !settings.mask.empty()
             || (settings.darkening && settings.stabilizeDetection)))
         + (settings.enhancedShadows ? ShadowMotion::kPixelLimit * (sizeof(size_t) + sizeof(float)) : 0)
-        + sparse * (sizeof(size_t) + sizeof(float) + 1 + sizeof(size_t)) + 4096 * sizeof(float);
+        + sparse * (sizeof(size_t) + sizeof(float) + 1 + sizeof(size_t)) + 4096 * sizeof(float)
+        // Each band of rows has a list of its own while a frame is searched.
+        + kMostRowBands * sparse * (sizeof(size_t) + sizeof(float));
 }

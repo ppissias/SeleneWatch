@@ -121,6 +121,8 @@ Spin boxes, sliders and closed lists ignore the mouse wheel, so scrolling a pane
 - Hover over **Processing** for average time and the time within which 95% of recent frames finished. The breakdown separates alignment, detection, enhanced fits, time-lapse and other work. It excludes decoding, drawing the window and background writes. Limited searches mean the detector could only check part of the frame or some possible fits. The frame still arrived.
 - What each of the three flash searches costs was measured: see [What the searches cost](FLASH_DETECTION.md#what-the-searches-cost).
 
+SeleneWatch shares large pictures between several processor cores. On a laptop with 16 cores, a simulated camera with 9 megapixels ran at its full 20 frames a second without lost frames, with the standard detection and the faint search on. An older or smaller computer needs more time.
+
 If the load stays high, try a smaller capture area or a lower frame rate. In Flashes or Shadows, compare the same scene with enhanced detection off and on. SeleneWatch leaves the settings unchanged. The phone page shows the current load and warning. After Monitoring, the nightly report shows processing times, load for paced input, and when the near-limit warning appeared and ended.
 
 ### 1.3 Where SeleneWatch saves

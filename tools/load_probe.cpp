@@ -1,6 +1,7 @@
 #include "tools/load_probe.h"
 
 #include "cameras/zwo_source.h"
+#include "detection/faint_flash_search.h"
 #include "detection/target_defaults.h"
 #include "display/local_lunar_solver.h"
 #include "session/session.h"
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 
@@ -97,6 +99,28 @@ struct Collector final : FrameSourceListener
     std::atomic<bool> done{false};
 };
 
+// The mean time of the faint search for one frame, in ms, after it has learned the picture.
+double faintSearchMs(const std::vector<FramePtr>& frames, double fps)
+{
+    FaintSearchSettings settings;
+    settings.ignoreAboveShare = 0.3;
+    FaintFlashSearch search(settings);
+    constexpr int kLearning = 45, kMeasured = 40;
+    qint64 spent = 0;
+    for (int i = 0; i < kLearning + kMeasured; ++i)
+    {
+        // The pictures are shared, only their times are new. The search reads the interval between them.
+        auto frame = std::make_shared<Frame>(*frames[static_cast<size_t>(i) % frames.size()]);
+        frame->timestamp = system_clock::time_point{} + duration_cast<system_clock::duration>(duration<double>(i / fps));
+        frame->steadyTimestamp = {};
+        QElapsedTimer timer;
+        timer.start();
+        search.add(frame);
+        if (i >= kLearning) spent += timer.nsecsElapsed();
+    }
+    return static_cast<double>(spent) / 1e6 / kMeasured;
+}
+
 } // namespace
 
 int runLoadProbe(const QStringList& arguments)
@@ -132,6 +156,7 @@ int runLoadProbe(const QStringList& arguments)
     settings.format = has("--raw16") ? PixelFormat::Mono16 : PixelFormat::Mono8;
 
     std::unique_ptr<FrameSource> source;
+    std::optional<double> faintMs;
     if (has("--live")) source = std::make_unique<ZwoSource>(api, profile, settings);
     else
     {
@@ -146,7 +171,9 @@ int runLoadProbe(const QStringList& arguments)
         const double bytes = static_cast<double>(collector.frames.front()->data.size());
         double fastest = std::min(1000 / valueOf("--exposure", 33), sensor->bytesPerSecond / bytes);
         if (sensor->rowsPerSecond > 0) fastest = std::min(fastest, sensor->rowsPerSecond / sensor->height);
-        source = std::make_unique<ReadyFrames>(collector.frames, drawing.streamInfo(), valueOf("--fps", fastest));
+        const double fps = valueOf("--fps", fastest);
+        if (!has("--no-faint")) faintMs = faintSearchMs(collector.frames, fps);
+        source = std::make_unique<ReadyFrames>(collector.frames, drawing.streamInfo(), fps);
     }
 
     QObject context;
@@ -184,12 +211,13 @@ int runLoadProbe(const QStringList& arguments)
     const FaintFlashWatch::Status faint = session.faintSearchStatus();
     session.stop();
     if (!failure.isEmpty()) throw std::runtime_error(failure.toStdString());
-    out << QString("%1 %2 %3 | %4 fps, lost %5 of %6 (%7%) | ms a frame: total %8 (p95 %9), detector %10, stabilization %11, fits %12%13\n")
+    out << QString("%1 %2 %3 | %4 fps, lost %5 of %6 (%7%) | ms a frame: total %8 (p95 %9), detector %10, stabilization %11, fits %12%13%14\n")
         .arg(QString::fromStdString(sensor->name).section(' ', 1), has("--raw16") ? "RAW16" : "RAW8", arguments.mid(4).join(' '))
         .arg(static_cast<double>(frames) / seconds, 0, 'f', 1).arg(lost).arg(frames + lost)
         .arg(100.0 * static_cast<double>(lost) / static_cast<double>(std::max<uint64_t>(1, frames + lost)), 0, 'f', 0)
         .arg(reading.mean.total, 0, 'f', 1).arg(reading.p95Ms, 0, 'f', 1).arg(reading.mean.detector, 0, 'f', 1)
         .arg(reading.mean.alignment, 0, 'f', 1).arg(reading.mean.fits, 0, 'f', 1)
-        .arg(faint.active ? QString(" | faint search: %1 searched, %2 skipped%3").arg(faint.searched).arg(faint.skipped).arg(faint.problem.isEmpty() ? "" : ", " + faint.problem) : QString());
+        .arg(faintMs ? QString(" | faint search alone %1").arg(*faintMs, 0, 'f', 1) : QString())
+        .arg(faint.active ? QString(" | in the watch %1 searched, %2 skipped%3").arg(faint.searched).arg(faint.skipped).arg(faint.problem.isEmpty() ? "" : ", " + faint.problem) : QString());
     return 0;
 }

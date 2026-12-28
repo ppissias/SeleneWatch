@@ -1,6 +1,7 @@
 #include "detector_observation.h"
 #include "session/blip_injector.h"
 #include "capture/event_capture.h"
+#include "core/row_bands.h"
 #include "detection/flash_detector.h"
 #include "detection/lunar_limb.h"
 #include "detection/target_defaults.h"
@@ -14,6 +15,7 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QScopeGuard>
 #include <QtCore/QTemporaryDir>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QImage>
@@ -94,6 +96,8 @@ private slots:
         QCOMPARE(bytes(masked), bytes(plain));
         QCOMPARE(charged(masked), charged(plain));
     }
+    void severalCoresFindTheSame_data();
+    void severalCoresFindTheSame();
     void oneFrameAndExactThreshold();
     void rejectsHotPixelsLargeAndScatteredChanges();
     void anIsolatedPixelCannotVetoACompactFlash();
@@ -150,6 +154,90 @@ private slots:
     void lunarLimbMotionLeavesAnUnexplainedShadow();
     void unfilteredLargeDarkeningSkipsPatchesAndKeepsLimbLabels();
 };
+
+void DetectionTest::severalCoresFindTheSame_data()
+{
+    QTest::addColumn<QString>("kind");
+    for (const char* kind : {"flashes", "shadows", "overflow", "sky"}) QTest::newRow(kind) << kind;
+}
+
+// Feature-130: a large picture is searched in bands of rows, each on its own core. Whatever
+// the bands, every measurement, map and learned value must be the one of a single pass.
+void DetectionTest::severalCoresFindTheSame()
+{
+    QFETCH(QString, kind);
+    const auto reset = qScopeGuard([] { rowBandsForTests = 0; });
+    constexpr int width = 210, height = 150;
+    DetectionSettings settings;
+    settings.sigma = kind == "overflow" ? 0.6 : 4;
+    settings.minPixels = 3;
+    if (kind == "flashes") { settings.enhancedFlashes = true; settings.stabilizeDetection = true; settings.ignoreAboveShare = 0.5; settings.ignoreMarginPixels = 9; }
+    if (kind == "shadows") { settings.darkening = true; settings.enhancedShadows = true; settings.stabilizeDetection = true; settings.darkeningShare = 0.5; }
+    if (kind == "sky") { settings.brighteningShare = 0.3; settings.releaseSeconds = 0.4; settings.mask = DetectionMask{}.with(DetectionMask::rectangle(20, 30, 60, 50)); }
+
+    // Everything the detector gives, as numbers, over 40 frames.
+    int found = 0;
+    const auto run = [&](int bands) {
+        rowBandsForTests = bands;
+        FlashDetector detector(settings);
+        std::vector<double> all;
+        const auto add = [&](const DetectionSummary& s) {
+            for (const double value : {static_cast<double>(s.change), s.share, s.medianDifferenceAdu, s.noiseFloor, s.peakSigma, s.peakAdu, s.patchLength,
+                     s.patchElongation, s.probeNoise, s.probeBackgroundShare, s.flash.score, s.motionSpeed}) all.push_back(value);
+            for (const int value : {s.peakX, s.peakY, s.brightPixels, s.boxX, s.boxY, s.boxWidth, s.boxHeight, static_cast<int>(s.track), int{s.triggered},
+                     int{s.firing}, int{s.passed}, int{s.patchSearchLimited}, int{s.motionOnly}, int{s.probeAboveCeiling}, static_cast<int>(s.protectedPixels)}) all.push_back(value);
+        };
+        found = 0;
+        for (int i = 0; i < 40; ++i)
+        {
+            auto frame = std::make_shared<Frame>();
+            frame->width = width; frame->height = height; frame->frameIndex = static_cast<uint64_t>(i);
+            frame->timestamp = std::chrono::system_clock::time_point{} + std::chrono::milliseconds(33 * i);
+            frame->data.resize(width * height);
+            std::mt19937 random(static_cast<unsigned>(i) + 5);
+            std::normal_distribution<double> noise(0, 2);
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x)
+                    // A bright side, and later a patch across the middle, where two bands meet.
+                    frame->data[static_cast<size_t>(y) * width + x] = static_cast<uint8_t>(std::clamp(std::round((x < 40 ? 170 : 90) + noise(random)
+                        + (i >= 25 && i < 34 && std::abs(x - 100 - 3 * (i - 25)) < 3 && std::abs(y - 75) < 3 ? (settings.darkening ? -40 : 40) : 0)
+                        + (i == 36 ? (settings.darkening ? -30 : 30) : 0)), 0.0, 255.0));
+            FrameShift shift;
+            if (settings.stabilizeDetection)
+            {
+                shift.mode = i % 3 ? ShiftMode::Subpixel : ShiftMode::Integer;
+                shift.dx = 0.13 * i; shift.dy = -0.21 * i;
+                shift.state = StabilizationState::Locked; shift.method = StabilizationMethod::FeatureLock;
+            }
+            DetectionDisplayRequest display;
+            display.overlay = static_cast<DetectionOverlay>(i % 4); display.makeMap = i % 4 != 0;
+            display.probeX = 5 * i; display.probeY = 3 * i;
+            detector.analyze(frame, display, shift);
+            add(detector.summary());
+            for (const DetectionSummary& candidate : detector.candidates()) add(candidate);
+            for (const PatchRecord& patch : detector.framePatches())
+                for (const double value : {patch.centreX, patch.centreY, patch.peakSigma, patch.length, static_cast<double>(patch.pixels), static_cast<double>(patch.track)}) all.push_back(value);
+            found += static_cast<int>(detector.framePatches().size());
+            const DetectionView view = detector.view();
+            if (view.map) all.insert(all.end(), view.map->values.begin(), view.map->values.end());
+            BudgetVector<float> difference;
+            detector.difference(*frame, difference);
+            all.insert(all.end(), difference.begin(), difference.end());
+            for (size_t pixel = 0; pixel < difference.size(); ++pixel) all.push_back(detector.pixelNoise(pixel));
+            detector.updateReference(*frame);
+        }
+        return all;
+    };
+    const std::vector<double> one = run(1);
+    QVERIFY(found > 0);
+    for (const int bands : {2, 5, kMostRowBands})
+    {
+        const std::vector<double> several = run(bands);
+        QCOMPARE(several.size(), one.size());
+        const auto differs = std::mismatch(one.begin(), one.end(), several.begin()).first;
+        QVERIFY2(differs == one.end(), qPrintable(QString("%1 bands: value %2 differs").arg(bands).arg(differs - one.begin())));
+    }
+}
 
 void DetectionTest::enhancedShadowAdmissionAndCapture()
 {
