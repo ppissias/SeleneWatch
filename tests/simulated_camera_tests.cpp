@@ -597,29 +597,23 @@ void SimulatedCameraTest::guidingFindsTheCameraAndHoldsTheMoon()
     guider.setGiveUpTolerance(100);
     guider.requestGuiding(true);
     QTRY_VERIFY2_WITH_TIMEOUT(guider.status().guide.mode == GuideMode::Guiding, guider.status().guide.message.c_str(), 5000);
+    // The Moon drifted away during the calibration, by 60 pixels and more. It is held where it is now.
+    QVERIFY(std::hypot(guider.status().lock.foundDx, guider.status().lock.foundDy) < 8);
     // The tolerance is 8. A pulse that reverses in declination waits until twice of that.
     // One axis is corrected at a time: beside the ASCOM simulator the Moon goes on by about
     // 1.2 pixels a second in right ascension while a pulse in declination runs and settles.
     const double raLimit = simulator.isEmpty() ? 12 : 16, decLimit = automatic ? 23 : 20;
-    double ra = 0, dec = 0, back = 0;
+    double ra = 0, dec = 0;
     const int seconds = qEnvironmentVariableIntValue("SELENEWATCH_TEST_GUIDE_SECONDS");
     for (int i = 0; i < 10 * std::max(20, seconds); ++i)
     {
         QTest::qWait(100);
         const auto status = guider.status();
         QVERIFY2(status.guide.mode == GuideMode::Guiding, status.guide.message.c_str());
-        // The Moon drifted away during the calibration, by 60 pixels and more. First it is
-        // brought back clearly inside the limits, which takes a few pulses; from then on it is held.
-        if (back == 0)
-        {
-            if (i >= 20 && std::abs(status.guide.raErrorPixels) < 0.9 * raLimit && std::abs(status.guide.decErrorPixels) < 0.9 * decLimit) back = i / 10.0;
-            QVERIFY2(back > 0 || i < 180, "The Moon was not brought back within 18 seconds");
-            continue;
-        }
         ra = std::max(ra, std::abs(status.guide.raErrorPixels));
         dec = std::max(dec, std::abs(status.guide.decErrorPixels));
     }
-    qInfo("back after %.1f s; %d pulses, then at most %.1f pixels away in right ascension and %.1f in declination", back, guider.status().guide.pulses, ra, dec);
+    qInfo("%d pulses, at most %.1f pixels away in right ascension and %.1f in declination", guider.status().guide.pulses, ra, dec);
     QVERIFY(ra < raLimit && dec < decLimit);
     source.stop();
     guider.shutdown();

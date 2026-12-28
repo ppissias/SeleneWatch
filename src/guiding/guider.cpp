@@ -848,16 +848,19 @@ void Guider::handleMountRequests(Requests& requests, bool recording)
         return;
     }
     stopActivity("Guiding requested.", recording);
+    const double sinceLockX = o.estimateValid ? o.estimateDx : o.foundDx, sinceLockY = o.estimateValid ? o.estimateDy : o.foundDy;
+    tracker_.startHere();
     controller_.emplace(*calibration_, settings);
     mode_ = GuideMode::Guiding;
     message_.clear();
     pulses_ = 0;
     lastPulse_.reset();
     log(hostTime() + " guide_start mount=" + quotedText(mount_->name())
-            + QString(" tolerance_px=%1 give_up_px=%2 speed_px_per_frame=%3 gain=%4 max_pulse_ms=%5 settle_s=%6\n")
+            + QString(" tolerance_px=%1 give_up_px=%2 speed_px_per_frame=%3 gain=%4 max_pulse_ms=%5 settle_s=%6")
                   .arg(tolerance_, 0, 'f', 1).arg(giveUpTolerance_, 0, 'f', 1)
                   .arg(GuideController::guideSpeedPixelsPerFrame(*calibration_, frameInterval_), 0, 'f', 3)
-                  .arg(settings.gain).arg(settings.maxPulseMs).arg(settings.settleSeconds),
+                  .arg(settings.gain).arg(settings.maxPulseMs).arg(settings.settleSeconds)
+            + QString(" zero_moved_px=%1,%2\n").arg(sinceLockX, 0, 'f', 1).arg(sinceLockY, 0, 'f', 1),
         recording);
 }
 

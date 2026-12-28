@@ -119,6 +119,32 @@ void LockTracker::reacquire()
     clearEstimate();
 }
 
+void LockTracker::startHere()
+{
+    if (!active()) return;
+    const double dx = status_.estimateValid ? status_.estimateDx : status_.foundDx;
+    const double dy = status_.estimateValid ? status_.estimateDy : status_.foundDy;
+    anchorDx_ -= dx;
+    anchorDy_ -= dy;
+    status_.foundDx -= dx;
+    status_.foundDy -= dy;
+    status_.region.x += static_cast<int>(std::lround(dx));
+    status_.region.y += static_cast<int>(std::lround(dy));
+    if (status_.estimateValid) status_.estimateDx = status_.estimateDy = 0;
+    for (auto* offsets : {&offsets_, &driftOffsets_})
+        for (Offset& offset : *offsets)
+        {
+            offset.dx -= dx;
+            offset.dy -= dy;
+        }
+    for (auto* match : {&candidate_, &status_.lastMatch})
+        if (*match)
+        {
+            (*match)->dx -= dx;
+            (*match)->dy -= dy;
+        }
+}
+
 LockMatch LockTracker::measure(const Frame& frame, int radius) const
 {
     double fromX = status_.foundDx - anchorDx_, fromY = status_.foundDy - anchorDy_;

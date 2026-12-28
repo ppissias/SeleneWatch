@@ -878,7 +878,7 @@ void HorizonDialog::pollPlan()
                 return fail("Mount connection changed or the mount is moving. Recheck the plan.");
             mountReading_ = p;
             siteIssue_ = siteProblem(p,*site_.latitudeDeg,*site_.longitudeDeg);
-            homeIssue_ = homeProblem(p,home_ ? &*home_ : nullptr,&homeTracked_);
+            homeIssue_ = homeProblem(p,home_ ? &*home_ : nullptr,&homeTracked_).replace(kReturnToPoleHome,returnToPoleHome());
             if (!siteIssue_.isEmpty()) return fail(siteIssue_);
             if (auto issue = pointingProblem(p,*site_.latitudeDeg,*site_.longitudeDeg,system_clock::now()); !issue.isEmpty())
                 return fail(issue);
@@ -965,7 +965,7 @@ void HorizonDialog::checkChoice()
         const auto departure = checkedPolarDeparture(draft,*home_,home_->utc);
         if (!departure.problem.isEmpty())
         {
-            planIssue_ = departure.problem;
+            planIssue_ = QString(departure.problem).replace(kReturnToPoleHome,returnToPoleHome());
             recommendation_->setText(planIssue_);
         }
         else
@@ -977,6 +977,13 @@ void HorizonDialog::checkChoice()
     }
     else recommendation_->setText(summary+" Provisional until checked with the mount.");
     preview();
+}
+
+// The button that reads the mount again has another name here than in the run window.
+QString HorizonDialog::returnToPoleHome() const
+{
+    return simulated_ ? "Press Prepare the simulator."
+        : "Return the mount to pole home on the controller, then press Recommended views.";
 }
 
 void HorizonDialog::updateChecklist()
@@ -1007,6 +1014,10 @@ void HorizonDialog::updateChecklist()
             homeStatus_->setText(statusLight(true,text));
         }
     }
+    const bool reading = mountReady_ && !mountReading_;
+    const bool good = mountReading_ && siteIssue_.isEmpty() && homeIssue_.isEmpty();
+    if (!prepareIssue_.isEmpty() && !reading && !good)
+        homeStatus_->setText(statusLight(false,"Prepare the simulator failed. "+prepareIssue_));
     if (siteActions_)
     {
         siteActions_->setVisible(!siteIssue_.isEmpty());

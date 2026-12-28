@@ -619,6 +619,13 @@ void SimulatedStarsTest::followsATelescopeSimulator()
     QVERIFY(first->since == later->since);
     QVERIFY(3600 * std::abs(std::remainder(later->raDeg - first->raDeg, 360.0)) < 1);
     QVERIFY(3600 * std::abs(std::remainder(later->longitudeDeg - first->longitudeDeg, 360.0)) < 1);
+    // No place on Earth: the simulator refuses it, says so, and is still followed.
+    TelescopeFollower refused(simulator.toStdString(), 200, kLongitude);
+    QCOMPARE(refused.homeProblem(), std::string());
+    refused.toPoleHome();
+    QTRY_VERIFY_WITH_TIMEOUT(!refused.homeProblem().empty(), 15000);
+    QVERIFY2(refused.homeProblem().starts_with("The simulator did not take your latitude and longitude."), refused.homeProblem().c_str());
+    QTRY_VERIFY_WITH_TIMEOUT(refused.stance() && refused.problem().empty(), 5000);
 }
 
 int main(int argc, char** argv)

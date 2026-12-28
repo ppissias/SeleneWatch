@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/plate_solve_dialog.h"
+#include "ui/polar_camera_box.h"
 
 #include <vector>
 
@@ -35,6 +36,7 @@ public:
         std::function<std::chrono::system_clock::time_point()> utc = std::chrono::system_clock::now;
         std::function<std::chrono::steady_clock::time_point()> steady = std::chrono::steady_clock::now;
         std::optional<Simulation> simulation = {};
+        std::optional<PolarCameraBox::Camera> camera = {};
     };
     // samples: the accepted views of the run; lastCapture: the capture of the final view.
     PolarAlignmentDialog(PolarPlan plan, Input input, std::vector<PolarSample> samples,
@@ -65,6 +67,7 @@ private:
     QLabel *banner_, *steps_, *total_, *knobs_, *summary_;
     QLabel *step_, *target_, *history_, *status_, *feedback_, *details_, *age_;
     QPushButton *solve_, *again_;
+    PolarCameraBox* camera_ = nullptr;
     bool busy_ = false, stale_ = false;
     bool continuous_ = false, closing_ = false, restart_ = false;
     bool exposureUnknown_ = false, measureAgain_ = false;

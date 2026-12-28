@@ -17,6 +17,9 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-124 — A simulated sky for the polar alignment assistant](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant) | **Built**, and part of 2026.12-04: the whole polar alignment can be practised with drawn stars and a telescope simulator. |
 | Future enhancements | [Feature-125 — Polar errors up to 15°, in two steps](#feature-125--polar-errors-up-to-15-in-two-steps) | **Built**, and part of 2026.12-04: a rough step with the whole tripod before the knobs, and the end of the old simulator path. |
 | Future enhancements | [Feature-126 — Faint finds like all other finds](#feature-126--faint-finds-like-all-other-finds) | **Built**, and part of 2026.12-04: every find of the faint search gets a full clip, and a group hears of it. Open: a whole night at the telescope. |
+| Future enhancements | [Feature-127 — Exposure and gain during a polar alignment](#feature-127--exposure-and-gain-during-a-polar-alignment) | For 2026.12-04: both can be changed in the run window and the knob window, because the main window is locked meanwhile. |
+| Future enhancements | [Feature-128 — Guiding starts where the Moon is](#feature-128--guiding-starts-where-the-moon-is) | **Built**, for 2026.12-04: **Start guiding** holds the present place and no longer the place of the first lock. |
+| Future enhancements | [Feature-129 — Go to the Moon](#feature-129--go-to-the-moon) | Requested by the maintainer; the plan waits for two answers. A tool that solves the stars where the telescope looks, and then slews to the Moon after a warning, with a **STOP** button. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -2053,6 +2056,125 @@ All on 28 December 2026, on the maintainer's PC:
 - **An error that this group watch found:** a find was timed by its brightest frame, so the group got a time up to some frames late and too small a number of frames. Now the first lit frame counts.
 
 **Not tested:** a whole night at the telescope. How many false finds a group would have to check is therefore not known. In 23 minutes of clips from two real nights the search found nothing with stabilization on, and two stars without it.
+
+## Feature-127 — Exposure and gain during a polar alignment
+
+**Status: built (28 December 2026), for 2026.12-04.** The maintainer practised an alignment, found the picture too dim, and could not change the camera's settings, because the assistant's windows lock the main window.
+
+### How Feature-127 fits
+
+**1. What the observer gets.** **Exposure** and **Gain** in the run window and in the knob window. The next image uses them.
+
+**2. Where it joins the picture.** Only in the two windows of the assistant. The fields change the values of **Camera settings** and send them the same way (`CameraSettingsEditor` → `MainWindow::onApplyLiveCamera` → the camera). There is no second set of values. New is one small widget for both windows, `PolarCameraBox`.
+
+| Moment | The two fields |
+| --- | --- |
+| Before the first slew, while a slew waits for approval, after a failed solve | Can be changed. The change is sent at once |
+| During a slew, an image and a solve of the run | Greyed out |
+| While the knobs are turned, when one image follows the other | Can always be changed. A change during a solve is kept and sent before the next image |
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | Each solve takes its exposure from what the camera read back. No image is taken before the camera has confirmed a change, so none is timed with the old exposure. |
+| Modes and watches | Preview only, as the assistant itself. |
+| Colour | The fields do not depend on it. |
+| Window | Nothing waits: the windows look again every tenth of a second whether the camera has answered. |
+| Ending | A change that is not confirmed within 10 seconds and four exposures no longer holds the run up. The run then goes on with the exposure that the camera reports. |
+| Settings | The values of **Camera settings**, saved where they were before. |
+| Simpler | See below. |
+
+The rows on test flashes, time, the three checks, place, clips, frame path, memory, more than one, group watch, output and privacy do not apply or stay as they are.
+
+**4. What could be left out.** Unlocking the whole main window was the other way. It was not taken: a click there can stop the Preview, disconnect the mount or start guiding, and each of these ends a run. **Find exposure automatically** already exists, but it changes only the exposure, and only for the solve.
+
+### What was built for Feature-127
+
+- **`PolarCameraBox`** with the two fields, in both windows, as in the table above.
+- **A change does not end the run.** The check before each step would have taken a change that the camera has not confirmed yet for a problem. Now the next image waits for the camera instead.
+- **Stabilization was looked at too,** because the maintainer suspected that it disturbs an alignment. It does not: the solver gets the camera's original picture, and stabilization sends nothing to the mount. It was not changed.
+- **The knob window was made clearer,** after the maintainer had used it. Status lines came and went, so the whole window jumped at every image, and the picture took only a fifth of the window's width. Now every line keeps its place, and the picture takes more than half of the width. The two lines have numbers, and a text beside the picture says what they mean, with the turns still needed. The technical lines moved to **Details**.
+- **Three small faults of the assistant were corrected:**
+  - The planning window told the observer to press **Check home again**, a button of the next window. Each window now names its own.
+  - A greyed-out main button had dark text on a dark ground, here and in the other windows. It can be read now.
+  - **Prepare the simulator** could fail without a word, for example when EQMOD does not accept another place. The reason now stands beside **Home position**. This was tested with a place that no simulator accepts, and not with EQMOD.
+- **Tests:** the fields alone, with a camera that answers late; the run window and the knob window with the same camera; and a whole practised alignment in which both values are changed twice.
+
+### Decisions of the maintainer on Feature-127
+
+| Question | Answer |
+| --- | --- |
+| Unlock the main window during an alignment, or offer the two values in its windows? | Offer the two values. The main window stays locked (28 December 2026) |
+
+## Feature-128 — Guiding starts where the Moon is
+
+**Status: built (28 December 2026), for 2026.12-04.** The maintainer asked for it: "when we click start guiding, it should reset the guiding lock and start from there".
+
+### How Feature-128 fits
+
+**1. What the observer gets.** **Start guiding** keeps the Moon where it is at that moment. Before, the target was the place of the first lock. A calibration alone moves the Moon by 25 pixels and lets it drift, so guiding began by moving it back.
+
+**2. Where it joins the picture.** One new function of the lock, `LockTracker::startHere`, called when guiding starts. The zero point moves to the present place, which is the median of the last three seconds. The template and the measured drift stay, so guiding need not wait for new measurements and needs no new calibration.
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | No picture changes. `guiding.txt` says at each start by how much the zero point moved (`zero_moved_px`), so earlier and later offsets can still be compared. |
+| Ending | After a cloud or a stall, guiding goes on by itself and keeps its target, as before. Only a new start sets a new one. |
+| Modes and watches | The same for every watch, and for an agent that starts guiding. |
+
+The other rows do not apply.
+
+**4. What could be left out.** A second button for "back to the old place" is not needed: move the telescope, then start.
+
+**Tests:** the lock alone, with a crater and with the automatic box over new templates; and guiding with the simulated mount. After the calibration one pulse in 20 seconds was enough, and the Moon stayed within 4 pixels in right ascension and 12 in declination.
+
+## Feature-129 — Go to the Moon
+
+**Status: requested by the maintainer (28 December 2026). The plan below waits for two answers.** The request: "a button to go automatically to the moon, by solving at the current position and then slewing (should be a new tool accessible from the top) and it should also have a clear STOP button that we can click at any time and a warning".
+
+### How Feature-129 fits
+
+**1. What the observer gets.** A new tool **Go to the Moon** in the **Tools** bar. It takes a picture of the stars where the telescope looks now, finds out how far off the mount's own position is, and slews to the Moon after the observer's approval.
+
+**2. Where it joins the picture.** A window of its own, only during Preview. Nearly everything exists already:
+
+| Step | What happens | Existing code |
+| --- | --- | --- |
+| 1. Look | The stars are solved. The window shows by how much the mount is wrong | `solvePreview`, as in the polar alignment |
+| 2. Warn | Where the Moon is, how far the telescope will travel, and whether the mount will change its side of the pier. The observer ticks that the way is clear | `topocentricMoon`, `destinationSide` |
+| 3. Slew | One slew to the Moon, corrected by the error of step 1. A large red **STOP** stays in the window from beginning to end | The guide thread's `slewAsync` and its abort, which checks that the mount really stands still |
+| 4. Arrive | "The slew has finished", not "the Moon is centred". If the Moon is not in the picture, the same button solves again near the Moon and corrects the rest | Steps 1 to 3 once more |
+
+New are the window, the calculation of the target, and a slew to any place in the guide thread. Today's slews know only the steps of a polar alignment.
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| **Safety** (not in the list) | **The Sun must be below the horizon.** SeleneWatch does not know the way that a mount takes, so by day it could pass over the Sun. By day there are no stars to solve either. Also needed: the Moon at least 10° high, the mount unparked and tracking, its clock and place equal to ours, and guiding off. |
+| If something fails | **STOP**, a closed window, a lost connection, a reading that is too old and a slew that takes too long all send one abort. If SeleneWatch cannot see that the mount stands still, it says **Motion unknown — stop at the mount**. |
+| Evidence | It never runs while something is being recorded or watched. Nothing is synchronised in the mount: the correction is only used for this slew. |
+| Modes and watches | Preview only. The CLI, remote control and the observer's agent cannot reach it. |
+| Settings | None are new. |
+| Ending | An approval counts for one slew and one connection. After a stop nothing starts again by itself. |
+| Output | Nothing is written into a watch. The window's **Details** list the steps. |
+| Privacy | The place stays in the window. |
+
+The other rows do not apply.
+
+**4. What could be left out.** Finding the Moon's centre in the picture and centring it; alt-azimuth mounts; other targets. A search for the Moon by moving about is not planned at all.
+
+**How it can be tested without a telescope:** with the drawn stars and the ASCOM telescope simulator. After the slew the stars are solved once more, and the middle of the picture must be where the Moon is.
+
+### Questions for the maintainer on Feature-129
+
+| Question | Proposal |
+| --- | --- |
+| For which mounts at first? Until now nobody has tried a slew of SeleneWatch on a real mount, and the polar alignment stays switched off for that reason. | The same rule: telescope simulators for everybody, and a real mount in a test version for the maintainer. After a good night it is switched on for all. |
+| May the mount change its side of the pier? The polar alignment refuses this. | Yes, and the warning says so in large type. Without it, the Moon could often not be reached. |
 
 ## Ideas not yet proposed
 

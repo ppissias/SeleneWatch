@@ -249,6 +249,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
         updateCollabRecoveryReadiness();
     };
     notifications.cameraSettingsChanged = [this] {
+        cameraAnswer_ = {};
         if (session_->mode()!=Session::Mode::Preview) return;
         CameraFamilyPanel* camera=activeCamera();
         if (!camera) return;
@@ -2975,6 +2976,7 @@ void MainWindow::openPolarAlignment()
             const bool live = activeCamera() && session_->cameraSettingsEditable() && latestFrame_ &&
                 latestFrame_->testSource == practice && !latestFrame_->replayed && latestFrame_->timestampKnown &&
                 !latestFrame_->fallbackTiming && !session_->schedule();
+            dialog.setPrepareProblem(simulatorHomeProblem());
             dialog.setEquipment(mount,connected,ready,live,canConnect ? ascomDriver_ : QString{});
         };
         QTimer refresh;
@@ -3044,7 +3046,6 @@ void MainWindow::runPolarAlignment(const PolarPlan& plan, QWidget* parent, std::
             return "Check solver settings and finish pending session work before starting again.";
         if (session_->schedule()) return "Cancel the scheduled recording before alignment.";
         if (!session_->cameraSettingsEditable()) return "Stop recording or monitoring and use live camera Preview.";
-        if (camera->controls()->liveEditPending()) return "Wait for the camera to confirm its settings.";
         if (latestFrame_->testSource != plan.simulated || latestFrame_->replayed || !latestFrame_->timestampKnown
             || latestFrame_->fallbackTiming || latestFrame_->blip || session_->blipBusy())
             return "Use live Preview with UTC timestamps and no test flashes.";
@@ -3076,6 +3077,7 @@ void MainWindow::runPolarAlignment(const PolarPlan& plan, QWidget* parent, std::
     input.unavailable = [readiness] { return readiness(false); };
     input.capture = [this,settings](PolarCapture& capture) { solvePreview(settings,polar_,&capture); };
     input.discardCalibration = [this] { session_->guider().discardForPolarAlignment(); };
+    if (camera) input.camera = PolarCameraBox::Camera{camera->controls(), [this] { return !cameraAnswer_.hasExpired(); }};
     const auto hideStars = [this](bool hidden) { simulatedCamera_->sky().hideStars(hidden); };
     const auto clearSky = qScopeGuard([&] { hideStars(false); });
     if (plan.simulated)
@@ -3134,7 +3136,7 @@ void MainWindow::solvePreview(const PlateSolveSettings& settings, QWidget* paren
             const auto range = camera->controls()->controlRange(0);
             const double seconds = session_->streamInfo().liveExposureSeconds;
             input.exposure.seconds = seconds;
-            if (range && camera->controls()->canChangeExposure() && seconds > 0 && seconds <= 30)
+            if (range && camera->controls()->canChange(0) && seconds > 0 && seconds <= 30)
             {
                 input.exposure.minimum = std::max(0.000001, range->first / 1e6);
                 input.exposure.maximum = range->second / 1e6;
@@ -5502,7 +5504,13 @@ void MainWindow::onApplyLiveCamera()
     if (!session_->cameraSettingsEditable()) return;
     try
     {
-        if (CameraFamilyPanel* camera = activeCamera()) camera->requestLiveControls();
+        if (CameraFamilyPanel* camera = activeCamera())
+        {
+            camera->requestLiveControls();
+            // A camera may finish an exposure first.
+            const double exposure = std::max(session_->streamInfo().liveExposureSeconds, camera->controls()->controlValue(0).value_or(0) / 1e6);
+            cameraAnswer_.setRemainingTime(10000 + int(4000 * std::min(exposure, 60.0)));
+        }
     }
     catch (const std::exception& ex) { showMessage(QString::fromUtf8(ex.what())); }
 }

@@ -1,6 +1,7 @@
 #include "ui/polar_alignment_dialog.h"
 #include "ui/polar_projection.h"
 #include "ui/polar_visuals.h"
+#include "ui/widgets/collapsible_section.h"
 #include "ui/widgets/control_help.h"
 
 #include <QtCore/QDateTime>
@@ -86,14 +87,15 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
       runViews_(samples_.size()), run_(measurePolar(plan_,samples_)), rough_(run_.correction && run_.correction->rough())
 {
     setWindowTitle(QString(plan_.simulated ? "Polar alignment · Simulation · %1" : "Polar alignment · %1").arg(rough_ ? "Turn the tripod" : "Adjust the knobs"));
-    setMinimumWidth(600);
+    setMinimumWidth(760); // For the picture and what its lines mean.
     auto* layout = new QVBoxLayout(this);
+    auto* place = layout;
     auto label = [&](const char* name, QString text = {}) {
         auto* line = new QLabel(text);
         line->setObjectName(name);
         line->setTextFormat(Qt::PlainText);
         line->setWordWrap(true);
-        layout->addWidget(line);
+        place->addWidget(line);
         return line;
     };
     banner_ = makePolarBanner("polarBanner");
@@ -138,20 +140,41 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
     status_ = label("polarStatus");
     status_->setFont(bold);
     status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto* technical = new CollapsibleSection("Details");
+    technical->setObjectName("polarTechnical");
+    place = technical->contentLayout();
     target_ = label("polarTarget");
     history_ = label("polarHistory");
     feedback_ = label("polarCorrection");
     age_ = label("polarAge");
+    details_ = label("polarDetails");
+    details_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    place = layout;
     if (input_.simulation) layout->addWidget(makeKnobs());
     projection_ = new PolarProjection(plan_,this);
     layout->addWidget(projection_);
     projection_->hide();
-    details_ = label("polarDetails");
-    details_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(technical);
+    connect(technical,&CollapsibleSection::toggled,this,&PolarAlignmentDialog::fitContents,Qt::QueuedConnection);
+    // What comes and goes while the knobs are turned keeps its place, so that nothing moves.
+    const auto keepPlace = [](QLabel* item, int lines) {
+        item->setMinimumHeight(item->fontMetrics().lineSpacing()*lines);
+        item->setAlignment(Qt::AlignTop);
+        auto policy = item->sizePolicy();
+        policy.setRetainSizeWhenHidden(true);
+        item->setSizePolicy(policy);
+    };
+    keepPlace(total_,1);
+    keepPlace(knobs_,2);
+    keepPlace(status_,2);
+    keepPlace(history_,int(runViews_)+1);
+    keepPlace(feedback_,6);
+    keepPlace(details_,1);
     auto* goal = new QWidget;
     auto* goalRow = new QHBoxLayout(goal);
     goalRow->setContentsMargins(0,0,0,0);
-    goalRow->addStretch();
+    if (input_.camera) goalRow->addWidget(camera_ = new PolarCameraBox(*input_.camera),1);
+    else goalRow->addStretch();
     tolerance_ = new QSpinBox;
     tolerance_->setRange(1,30);
     tolerance_->setValue(3);
@@ -163,10 +186,14 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
         settled_ = 0;
         if (last_) showCorrection(*last_);
     });
-    goalRow->addWidget(tolerance_);
-    goalRow->addWidget(makeHelpIcon(tolerance_));
+    auto* goalHelp = makeHelpIcon(tolerance_);
+    for (QWidget* item : std::initializer_list<QWidget*>{tolerance_,goalHelp})
+    {
+        goalRow->addWidget(item);
+        item->setVisible(!rough_);
+    }
     layout->addWidget(goal);
-    goal->setVisible(!rough_);
+    goal->setVisible(!rough_ || camera_);
     if (!plan_.simulated) label("polarCalibration","Calibrate guiding again after alignment.");
     auto* actions = new QHBoxLayout;
     solve_ = new QPushButton;
@@ -216,7 +243,7 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
         lines << QString("View %1   ·   %2").arg(i+1).arg(stamp(samples_[i]));
     history_->setText(lines.join('\n'));
     showCorrection(*run_.correction);
-    if (!rough_) projection_->setField(lastCapture,*run_.correction);
+    if (!rough_) projection_->setField(lastCapture,*run_.correction,true);
     continuous_ = true;
     updateStep();
     fitContents();
@@ -250,10 +277,10 @@ QWidget* PolarAlignmentDialog::makeKnobs()
     };
     knob(0,"Altitude","knobAltitude","Lower","Raise",true);
     knob(1,"Azimuth","knobAzimuth","West","East",false);
-    auto* hidden = new QCheckBox("Hide the stars, as clouds would");
+    auto* hidden = new QCheckBox("Hide the stars,\nas clouds would");
     hidden->setObjectName("simulatedClouds");
     connect(hidden,&QCheckBox::toggled,this,[this](bool on) { input_.simulation->hideStars(on); });
-    grid->addWidget(hidden,2,0,1,7);
+    grid->addWidget(hidden,0,7,2,1);
     return box;
 }
 
@@ -271,7 +298,7 @@ void PolarAlignmentDialog::pauseFeedback()
     settled_ = 0;
     last_.reset();
     if (initial_) stale_ = true;
-    projection_->hide();
+    projection_->hideDirections();
     feedback_->hide();
     if (busy_ && initial_) solve_->setEnabled(false);
 }
@@ -335,7 +362,7 @@ void PolarAlignmentDialog::showCorrection(PolarCorrection error)
             goal ? QString("&nbsp;&nbsp;<span style='color:%1'>✓ Within goal</span>")
                 .arg(polarStageColour(PolarStage::Adjust).name()) : QString{}));
     knobs_->setText(up.within && east.within ? "Both axes within model tolerance"
-        : QString("%1   ·   %2").arg(up.within ? "Altitude ✓" : up.advice,east.within ? "Azimuth ✓" : east.advice));
+        : QString("%1\n%2").arg(up.within ? "Altitude ✓" : up.advice,east.within ? "Azimuth ✓" : east.advice));
 }
 
 void PolarAlignmentDialog::updateStep()
@@ -356,6 +383,7 @@ void PolarAlignmentDialog::updateStep()
         summary_->show();
         for (QWidget* item : std::initializer_list<QWidget*>{solve_,step_,status_,target_,age_,details_}) item->hide();
         for (auto* item : {total_,knobs_,feedback_}) item->show();
+        if (camera_) camera_->hide(); // No more images.
         return;
     }
     const auto secondsOld = duration_cast<seconds>(input_.steady()-samples_.back().steady).count();
@@ -364,7 +392,7 @@ void PolarAlignmentDialog::updateStep()
     if (stale_)
     {
         feedback_->hide();
-        projection_->hide();
+        projection_->hideDirections();
         if (busy_ && !rough_) step_->setText("Waiting for a reliable measurement. Do not adjust.");
     }
     for (auto* item : {total_,knobs_}) item->setVisible(!stale_);
@@ -419,6 +447,11 @@ void PolarAlignmentDialog::refresh()
 {
     updateStep();
     if (busy_ || !continuous_ || !solve_->isEnabled()) return;
+    if (camera_ && !camera_->settled())
+    {
+        refresh_->start(100);
+        return;
+    }
     busy_ = true;
     showPolarStage(banner_,PolarStage::Imaging,"Taking a fresh image · Keep adjusting");
     PolarCapture capture;
@@ -438,7 +471,9 @@ void PolarAlignmentDialog::refresh()
     capture.hint = StarPosition{samples_.back().solution.raDeg,samples_.back().solution.decDeg};
     if (!rough_) capture.searchDeg = 8;
     const auto began = steady_clock::now();
+    if (camera_) camera_->setSolving(true);
     input_.capture(capture);
+    if (camera_) camera_->setSolving(false);
     busy_ = false;
     exposureUnknown_ = capture.restorationFailed;
     if (closing_ && !exposureUnknown_) return done(measureAgain_ ? kMeasureAgain : int(QDialog::Rejected));
@@ -480,9 +515,9 @@ void PolarAlignmentDialog::refresh()
                 lines << QString("Refresh   ·   %1   ·   %2").arg(stamp(shot),coordinates(report.field));
                 history_->setText(lines.join('\n'));
                 showCorrection(*report.correction);
-                if (rough_ || altitudeSign_*report.correction->raise < 0 || azimuthSign_*report.correction->east < 0)
-                    projection_->hide();
-                else projection_->setField(capture,*report.correction);
+                if (!rough_)
+                    projection_->setField(capture,*report.correction,
+                        altitudeSign_*report.correction->raise >= 0 && azimuthSign_*report.correction->east >= 0);
                 details_->clear();
                 refresh_->start(2000);
             }
@@ -499,8 +534,7 @@ void PolarAlignmentDialog::refresh()
 
 void PolarAlignmentDialog::fitContents()
 {
-    adjustSize();
-    // adjustSize caps a window at two thirds of the available screen.
-    // Reserve room for wrapped instructions above the projection as well.
-    resize(width(),std::max(height(),layout()->totalHeightForWidth(width())));
+    // Only a window that is too small grows. The observer's own size stays, and so does the picture.
+    const int needed = layout()->totalMinimumHeightForWidth(width());
+    if (height() < needed) resize(width(),needed);
 }

@@ -277,10 +277,11 @@ QString primaryActionStyle(UiTheme theme)
     if (theme == UiTheme::NightRed)
         return "QPushButton { background:#6e1212; color:#ff9e9e; border:1px solid #a62424; border-radius:3px; padding:3px 10px; font-weight:bold; }"
                "QPushButton:hover { background:#851717; }"
-               "QPushButton:disabled { background:#220808; color:#662020; border-color:#3a0f0f; font-weight:normal; }";
+               "QPushButton:disabled { background:#220808; color:#a84444; border-color:#4a1414; font-weight:normal; }";
     return "QPushButton { background:#2a6db0; color:white; border:1px solid #3c82c9; border-radius:3px; padding:3px 10px; font-weight:bold; }"
            "QPushButton:hover { background:#347ec8; }"
-           "QPushButton:disabled { background:palette(button); color:palette(mid); border:1px solid palette(mid); font-weight:normal; }";
+        + QString(theme == UiTheme::Dark ? "QPushButton:disabled { background:#242a35; color:#8d97a8; border:1px solid #3a4252; font-weight:normal; }"
+            : "QPushButton:disabled { background:#e4e8ec; color:#5f6873; border:1px solid #c3cad1; font-weight:normal; }");
 }
 
 QString stopActionStyle(UiTheme theme)

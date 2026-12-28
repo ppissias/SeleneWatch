@@ -168,6 +168,7 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, std::fu
         });
         options->addWidget(prepare_);
     }
+    if (live_.camera) layout->addWidget(camera_ = new PolarCameraBox(*live_.camera));
     // The owner confirms pole home by eye. Drivers differ in what they
     // report at home, and no reading proves the mechanical position.
     auto* home = new QWidget;
@@ -345,6 +346,7 @@ void PolarSequenceDialog::preflight(const GuideStatus& guide)
                 const auto departure = checkedPolarDeparture(plan_,p,system_clock::now(),
                     goodHome_ ? &*goodHome_ : nullptr);
                 issue = departure.problem;
+                if (plan_.simulated) issue.replace(kReturnToPoleHome,"Press Prepare the simulator.");
                 tracked = departure.homeTracked;
                 if (issue.isEmpty())
                 {
@@ -459,6 +461,7 @@ void PolarSequenceDialog::updateRun(const GuideStatus& guide)
         if (count < rows_.size()) rows_[count]->setText(text);
     };
     action_->setEnabled(phase == Phase::Approval || phase == Phase::Retry);
+    if (camera_) camera_->setEnabled(action_->isEnabled());
     switch (phase)
     {
     case Phase::Approval:
@@ -490,6 +493,12 @@ void PolarSequenceDialog::updateRun(const GuideStatus& guide)
         break;
     case Phase::Solve:
         state("Solving");
+        // No exposure before the camera has taken over the last change of its settings.
+        if (camera_ && !camera_->settled())
+        {
+            status_->setText(view+"   ·   Waiting for the camera to take over its new settings…");
+            return;
+        }
         return captureLive();
     case Phase::Retry:
         state("Needs retry");
@@ -607,6 +616,7 @@ void PolarSequenceDialog::finish(QString text, bool unknown)
     confirm_->setEnabled(false);
     stop_->setEnabled(false);
     if (miss_) miss_->setEnabled(false);
+    if (camera_) camera_->setEnabled(false);
     status_->setText(text);
     record(text);
     showPolarStage(banner_,PolarStage::Attention,unknown ? "Needs your attention · Check the mount now"

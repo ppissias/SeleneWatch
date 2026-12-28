@@ -18,6 +18,7 @@
 #include "ui/widgets/workspace_mode.h"
 
 #include <QtCore/QDateTime>
+#include <QtCore/QDeadlineTimer>
 #include <QtCore/QSize>
 #include <QtCore/QString>
 #include <QtGui/QImage>
@@ -297,6 +298,7 @@ private:
     [[nodiscard]] bool polarPractice() const;
     void updatePolarEntry();
     void simulatorToPoleHome();
+    [[nodiscard]] QString simulatorHomeProblem() const;
     // Feature-119, in mainwindow_agent.cpp.
     void setupAgent(QHBoxLayout* row);
     void askMyAgent();
@@ -452,6 +454,8 @@ private:
     std::optional<PlateSolveSettings> testedSettings_;
     uint64_t testedRun_ = 0;
     bool testPassed_ = false;
+    // Until when a change of the running camera is waited for; over when it is read back.
+    QDeadlineTimer cameraAnswer_;
     void onCandidateStarted();
     void onFlashCandidatesDetected(const std::vector<DetectionSummary>& detected, FlashMoment moment);
     void onFaintFlashFound(const ClipTrigger& found, FlashMoment moment, std::chrono::milliseconds ago);

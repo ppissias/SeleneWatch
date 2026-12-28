@@ -386,6 +386,47 @@ private slots:
         QVERIFY(std::abs(tracker.status().estimateDy - 3) < 0.1);
     }
 
+    // Start guiding holds the feature where it is then, and not where it was locked.
+    void guidingStartsWhereTheFeatureIs()
+    {
+        const Canvas canvas;
+        LockTracker tracker;
+        tracker.startHere(); // Without a lock there is nothing to move.
+        QVERIFY2(tracker.lock(*canvas.frame(0, 0, 0.0), {100, 70, 24, 24}), tracker.status().message.c_str());
+        for (int step = 1; step < 22; ++step) QVERIFY(tracker.step(*canvas.frame(5, 3, step * 0.2)));
+        QVERIFY(std::abs(tracker.status().estimateDx - 5) < 0.1 && std::abs(tracker.status().estimateDy - 3) < 0.1);
+        tracker.startHere();
+        QCOMPARE(tracker.status().state, LockState::Locked);
+        QVERIFY(tracker.status().estimateValid); // Guiding need not wait.
+        QCOMPARE(tracker.status().estimateDx, 0.0);
+        QCOMPARE(tracker.status().estimateDy, 0.0);
+        QCOMPARE(tracker.status().region.x, 105);
+        QCOMPARE(tracker.status().region.y, 73);
+        QVERIFY(tracker.step(*canvas.frame(5, 3, 4.4)));
+        QVERIFY(std::abs(tracker.status().foundDx) < 0.1 && std::abs(tracker.status().foundDy) < 0.1);
+        QVERIFY(std::abs(tracker.status().estimateDx) < 0.1 && std::abs(tracker.status().estimateDy) < 0.1);
+        QVERIFY(tracker.step(*canvas.frame(7, 2, 4.6)));
+        QVERIFY(std::abs(tracker.status().foundDx - 2) < 0.1 && std::abs(tracker.status().foundDy + 1) < 0.1);
+
+        // The automatic box takes new templates on the way. They keep the new place too.
+        QVERIFY(tracker.lockAutomatically(*render({})));
+        const auto drift = [&](int from, int to, double lessX, double lessY) {
+            for (int i = from; i <= to; ++i)
+            {
+                const double x = -1.6 * i, y = 0.9 * i;
+                if (!tracker.step(*render({.shiftX = x, .shiftY = y, .noiseSeed = static_cast<uint32_t>(i) + 3}, i * 0.25, static_cast<uint64_t>(i)))) return false;
+                if (std::abs(tracker.status().foundDx - x + lessX) > 0.6 || std::abs(tracker.status().foundDy - y + lessY) > 0.6) return false;
+            }
+            return true;
+        };
+        QVERIFY(drift(1, 20, 0, 0));
+        const double x = tracker.status().estimateDx, y = tracker.status().estimateDy;
+        const int templates = tracker.status().templateRefreshes;
+        tracker.startHere();
+        QVERIFY(drift(21, 40, x, y));
+        QVERIFY(tracker.status().templateRefreshes > templates);
+    }
+
     void lockIsLostAndRestored()
     {
         const Canvas canvas;

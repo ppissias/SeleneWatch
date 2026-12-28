@@ -50,6 +50,13 @@ void TelescopeFollower::toPoleHome()
 {
     std::lock_guard lock(mutex_);
     home_ = latitudeDeg_ && longitudeDeg_;
+    homeProblem_.clear();
+}
+
+std::string TelescopeFollower::homeProblem() const
+{
+    std::lock_guard lock(mutex_);
+    return homeProblem_;
 }
 
 std::string TelescopeFollower::problem() const
@@ -86,7 +93,14 @@ void TelescopeFollower::run(std::stop_token stop)
                     std::lock_guard lock(mutex_);
                     home = std::exchange(home_, false);
                 }
-                if (home) telescope.toPoleHome(*latitudeDeg_, *longitudeDeg_);
+                // A simulator that refuses this is still followed.
+                if (home)
+                    try { telescope.toPoleHome(*latitudeDeg_, *longitudeDeg_); }
+                    catch (const std::exception& error)
+                    {
+                        std::lock_guard lock(mutex_);
+                        homeProblem_ = error.what();
+                    }
                 const auto asked = std::chrono::system_clock::now();
                 const auto points = telescope.read();
                 const auto at = moon();

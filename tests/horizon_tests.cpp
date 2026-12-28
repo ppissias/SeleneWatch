@@ -415,6 +415,18 @@ private slots:
         QCOMPARE(newLongitude, script.longitude);
         QCOMPARE(script.sent.load(), 0);
         QCOMPARE(script.pulses.load(), 0);
+        // Each window names its own button. In a practice the simulator can refuse its new place.
+        HorizonDialog practice(mismatch, {}, nullptr, &guider, true);
+        practice.show();
+        practice.updateSolver(true);
+        practice.setPrepareProblem("The simulator did not take your latitude and longitude.");
+        practice.setEquipment("Connected · Test simulator · Tracking",true,true,true);
+        auto* practiceHome = practice.findChild<QLabel*>("polarHomeStatus");
+        QTRY_VERIFY2(practiceHome->text().contains("Prepare the simulator failed. The simulator did not take"),qPrintable(practiceHome->text()));
+        practice.setPrepareProblem({});
+        practice.setEquipment("Connected · Test simulator · Tracking",true,true,true);
+        QTRY_VERIFY(practiceHome->text().contains("Confirmed at pole home"));
+        practice.reject();
         live.reject();
 
         ObservingSite matching = site;

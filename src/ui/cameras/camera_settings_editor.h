@@ -88,7 +88,8 @@ public:
     std::optional<std::pair<double,double>> controlRange(int id) const;
     bool setControlValue(int id,double nativeValue);
     [[nodiscard]] bool liveEditPending() const;
-    [[nodiscard]] bool canChangeExposure() const;
+    // While Preview runs, and not for a control that the camera only reports.
+    [[nodiscard]] bool canChange(int id) const;
     // Selects the Exposure slider's preset range without changing the live value.
     void setExposureRange(ExposureRange range);
     [[nodiscard]] ExposureRange exposureRange() const { return exposureRange_; }

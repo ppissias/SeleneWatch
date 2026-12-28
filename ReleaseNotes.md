@@ -66,6 +66,7 @@ So far this has only been validated in simulations, not in a real field test wit
 ### Guiding
 
 - **The lock box chooses itself.** **Calibrate** now takes the same box as the stabilization, nearly the whole picture, so you no longer need to look for a good crater. **Auto select** shows it before that, and **Draw lock box** stays for a box of your own. **Lock at selection** is gone. [The automatic box](MANUAL.md#the-automatic-box)
+- **Guiding starts where the Moon is.** **Start guiding** now keeps the Moon where it is at that moment. Before, it first moved the Moon back to where the lock was taken, for example after a calibration. [Step by step](MANUAL.md#step-by-step)
 
 ### A simulated camera
 
@@ -113,6 +114,8 @@ So far this has only been validated in simulations, not in a real field test wit
 - **Drawn stars.** The simulated camera can show the star field where a telescope simulator points, at the present time and at your place. The free program ASTAP solves these pictures like real ones. You need ASTAP with its star database D50, and a telescope simulator of ASCOM or EQMOD. [The stars of the simulated camera](MANUAL.md#the-stars-of-the-simulated-camera)
 - **A whole polar alignment at your desk, also by day.** You set how crooked the simulated mount stands. The assistant measures it from three or five solved pictures, and you turn simulated knobs until the mount is straight. [Practise a polar alignment](MANUAL.md#practise-a-polar-alignment)
 - **The mount may stand up to 15° off.** Before, the assistant refused a mount that was 4° to 5° off, partly with a misleading message. Now a large error has two steps, and the windows say so: after two pictures you turn the whole tripod while the numbers follow, and then you measure again for the knobs. [Two steps](MANUAL.md#if-the-mount-is-more-than-5-off-two-steps)
+- **Exposure and gain in the assistant.** The main window cannot be used while the assistant is open. If the picture is too dim, you can now change both in the window of the run and beside the knobs. [Adjust the knobs](MANUAL.md#adjust-the-knobs)
+- **A clearer window for the knobs.** The solved picture is much larger and stays in its place while new images are taken. A text beside it says what the lines and arrows mean.
 - **For real mounts the assistant is still under test.** Without the simulation, the **Polar alignment** button and **Session → Polar alignment…** stay switched off, as in 2026.12-03. Nobody has tried the assistant on a real mount yet, and a drawn picture never moves one.
 
 Plate solving of a star field ([test it here](MANUAL.md#plate-solve-a-star-field)) works as before.

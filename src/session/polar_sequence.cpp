@@ -23,8 +23,7 @@ PolarDeparture checkedPolarDeparture(const PolarPlan& plan, const MountPointing&
     if (auto issue = homeProblem(p,verifiedHome,&tracked); !issue.isEmpty()) return {issue};
     const double distance = polarFieldDistance(poleHomeField(plan,0),direction(p));
     if (distance > 0.5)
-        return {QString("Mount is %1° from pole home. Expected within 0.5°. Return the mount to pole home on the "
-                        "controller, then press Check home again.").arg(distance,0,'f',3)};
+        return {QString("Mount is %1° from pole home. Expected within 0.5°. ").arg(distance,0,'f',3)+kReturnToPoleHome};
     return polarDeparture(plan,*p.hourAngleDeg,now,tracked);
 }
 

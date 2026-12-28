@@ -7,6 +7,7 @@
 
 #include "simulation/star_direction.h"
 #include "simulator_place.h"
+#include "ui/cameras/camera_settings_editor.h"
 #include "ui/cameras/simulated_camera_panel.h"
 #include "ui/mainwindow.h"
 
@@ -281,6 +282,7 @@ private slots:
     void practisesTheWholeAlignment_data();
     void practisesTheWholeAlignment();
     void clouds();
+    void anotherExposureAndGain();
     void endsWhenSomethingGoesWrong_data();
     void endsWhenSomethingGoesWrong();
 };
@@ -520,6 +522,54 @@ void SimulatedSkyUiTest::clouds()
     QCOMPARE(observer.retries, 1);
     QCOMPARE(observer.pauses, 1);
     QVERIFY(over);
+}
+
+// Exposure and gain are changed before a slew, and while an image beside the knobs is
+// taken. The main window is locked, the camera takes both, and nothing is interrupted.
+void SimulatedSkyUiTest::anotherExposureAndGain()
+{
+    const QString simulator = qEnvironmentVariable("SELENEWATCH_TEST_ASCOM_SIM");
+    if (simulator.isEmpty() || astap().isEmpty()) QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM, and install ASTAP with D50");
+    const SimulatorPlace putBack(simulator);
+    const Dome dome(simulator, kLatitude, noon());
+    dome.look(14, 11);
+    QTRY_VERIFY(dome.assistant()->isEnabled());
+    const double gainBefore = dome.panel->controls()->controlValue(1).value();
+    Observer observer;
+    int changes = 0;
+    QStringList readings;
+    const auto readBack = [&] { return dome.panel->findChild<QLabel*>("simulatedCameraReadback")->text(); };
+    observer.trouble = [&](QWidget* open) {
+        auto* exposure = open->findChild<QDoubleSpinBox*>("polarExposure");
+        auto* gain = open->findChild<QDoubleSpinBox*>("polarGain");
+        const auto* action = open->findChild<QPushButton*>("sequenceAction");
+        if (changes == 0 && action && action->isEnabled() && action->text().endsWith("view 2"))
+        {
+            exposure->setValue(1500);
+            gain->setValue(gainBefore + 20);
+            ++changes;
+        }
+        const auto* banner = open->findChild<QLabel*>("polarBanner");
+        if (changes == 1 && banner && (banner->text().contains("fresh image") || banner->text().contains("Plate solving")))
+        {
+            readings << readBack();
+            exposure->setValue(800);
+            gain->setValue(gainBefore + 40);
+            ++changes;
+        }
+        return false;
+    };
+    observer.practise(dome, std::chrono::seconds(75));
+    QVERIFY2(observer.done, qPrintable(observer.story.join("\n")));
+    QCOMPARE(changes, 2);
+    QCOMPARE(observer.retries + observer.pauses, 0);
+    readings << readBack();
+    const auto confirmed = [&](int reading, int ms, double gain) {
+        return readings[reading].contains(QString("Exposure: %1 ms").arg(ms)) && readings[reading].contains(QString("Gain: %1").arg(gain));
+    };
+    QVERIFY2(confirmed(0, 1500, gainBefore + 20) && confirmed(1, 800, gainBefore + 40), qPrintable(readings.join("\n")));
+    QCOMPARE(dome.panel->controls()->controlValue(0), std::optional(0.8e6));
+    QCOMPARE(dome.panel->controls()->controlValue(1), std::optional(gainBefore + 40));
 }
 
 void SimulatedSkyUiTest::endsWhenSomethingGoesWrong_data()

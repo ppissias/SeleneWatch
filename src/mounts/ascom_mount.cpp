@@ -474,13 +474,25 @@ void AscomSimulator::toPoleHome(double latitudeDeg, double longitudeDeg)
         telescope.put(name, wanted);
     };
     if (telescope.getBool(L"AtPark")) telescope.call(L"Unpark", {});
-    const bool moved = std::abs(telescope.getDouble(L"SiteLatitude") - latitudeDeg) > 1e-6 || std::abs(telescope.getDouble(L"SiteLongitude") - longitudeDeg) > 1e-6;
-    if (moved)
+    const auto elsewhere = [&](double limitDeg) {
+        return std::abs(telescope.getDouble(L"SiteLatitude") - latitudeDeg) > limitDeg
+            || std::abs(std::remainder(telescope.getDouble(L"SiteLongitude") - longitudeDeg, 360.0)) > limitDeg;
+    };
+    if (elsewhere(1e-6))
     {
-        set(L"SiteLatitude", doubleVariant(latitudeDeg));
-        set(L"SiteLongitude", doubleVariant(longitudeDeg));
+        std::string refused;
+        try
+        {
+            set(L"SiteLatitude", doubleVariant(latitudeDeg));
+            set(L"SiteLongitude", doubleVariant(longitudeDeg));
+        }
+        catch (const std::runtime_error& error) { refused = std::string(" It says: ") + error.what(); }
         // Its sidereal time follows with its next own step.
         std::this_thread::sleep_for(std::chrono::seconds(1));
+        // A place that is as near as the assistant asks for will do (siteProblem).
+        if (elsewhere(0.05))
+            throw std::runtime_error("The simulator did not take your latitude and longitude. Enter them in its own setup. "
+                "In EQMOD you can switch on Allow Site Writes instead." + refused);
     }
     set(L"Tracking", boolVariant(true));
     // Six hours before the meridian the counterweight hangs down. The place beside the

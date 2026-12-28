@@ -115,6 +115,10 @@ public:
     // on count towards the estimate. The lock and its timers stay.
     void restartEstimate() { clearEstimate(); }
 
+    // The place where the feature is now counts as the place of the lock from here on:
+    // guiding holds it there. The template, the estimate and its drift go on.
+    void startHere();
+
     // Searches frame when it is due. True when a search was made.
     bool step(const Frame& frame);
 

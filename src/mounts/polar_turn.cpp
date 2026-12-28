@@ -17,7 +17,7 @@ namespace {
 // One sidereal day is 86164.09 s. With a fixed RA at pole home a driver's
 // hour angle can advance at this rate while tracking.
 constexpr double kSiderealDegreesPerSecond = 360 / 86164.09;
-const QString kHomeAction = " Return the mount to pole home on the controller, then press Check home again.";
+const QString kHomeAction = QString(" ")+kReturnToPoleHome;
 }
 
 QString poleHomeProblem(const MountPointing& p)

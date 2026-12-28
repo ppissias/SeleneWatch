@@ -32,6 +32,8 @@ public:
     // mountReady: connected, equatorial, unparked, tracking and not guiding.
     // live: an idle Preview from a live camera that can measure.
     void setEquipment(QString mount, bool connected, bool mountReady, bool live, QString connectDriver = {});
+    // Practice only: why the simulator could not be prepared, in the driver's words. Empty after a success.
+    void setPrepareProblem(const QString& problem) { prepareIssue_ = problem; }
     void updateSolver(std::optional<bool> lastTest);
 
 signals:
@@ -55,6 +57,7 @@ private:
     void editViews();
     void updateChecklist();
     [[nodiscard]] QString planKey() const;
+    [[nodiscard]] QString returnToPoleHome() const;
     [[nodiscard]] PolarPlan plan() const;
     void chartClick(SkyDirection point);
     void importEdge();
@@ -67,6 +70,7 @@ private:
     const bool simulated_;
     bool preparing_ = false; // The simulator was sent to pole home a moment ago.
     QPushButton* prepare_ = nullptr;
+    QString prepareIssue_;
     QTimer* debounce_ = nullptr;
     CollapsibleSection* manual_;
     QPushButton* recommend_;

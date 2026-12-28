@@ -263,7 +263,7 @@ It works with an ASCOM equatorial mount connected in **Guiding**: a German equat
 4. [Plan the views](#plan-three-views-from-your-site). Recommended views are suggested for you; check the chart and table. Press **Check home and review slews**. Opening the run window does not move the telescope.
 5. Read the checks, the table of views and the current mount position. The safety acknowledgement unlocks once the home, site, UTC, standstill, motion and planned-view checks pass. Tick it and the pole-home confirmation once you have checked each one. At home, compare your mount with the picture: it shows pole home seen from the side, for your hemisphere. If you correct the mount, press **Check home again** for fresh readings; ticking the confirmation also reads them again. While the mount waits at home, the hour angle may keep pace with sidereal tracking; the window accepts that and says so.
 6. Press **Slew from home to View 1**. It approves the move from home to view 1. Starting clears any guide lock and calibration.
-7. After each solve the window waits. Check that the tube, counterweights and cables have room, then press **Approve slew to view 2** (and then view 3). Each slew needs its own approval. If a solve fails, **Retry solve** takes a new exposure without moving. The solver starts at the expected place and searches up to 30° around it, so a crooked mount needs no setting. Before view 2 the window may add that the camera may see no stars there: with a crooked mount the view lies beside the plan. You can go on, and if the solve fails, choose another plan.
+7. After each solve the window waits. Check that the tube, counterweights and cables have room, then press **Approve slew to view 2** (and then view 3). Each slew needs its own approval. If a solve fails, **Retry solve** takes a new exposure without moving. The solver starts at the expected place and searches up to 30° around it, so a crooked mount needs no setting. If the picture is too dim, raise **Exposure** or **Gain** in this window first. Before view 2 the window may add that the camera may see no stars there: with a crooked mount the view lies beside the plan. You can go on, and if the solve fails, choose another plan.
 8. After the last solve the knob adjustment opens. No more slews follow. [Adjust the knobs](#adjust-the-knobs). If the mount is more than 5° off, the run ends after view 2 already, and you [turn the tripod first](#if-the-mount-is-more-than-5-off-two-steps). When the alignment is within your goal the window says so and what comes next. **Measure again** closes the window and opens a new supervised run with the same plan; return the mount to pole home on the controller first. Calibrate guiding again before you use it.
 
 **Reading the run window.** A large coloured banner shows what is happening now. The same colours appear in **How it works**.
@@ -291,6 +291,7 @@ The strip under the banner, **Home → View 1 → View 2 → View 3 → Adjust**
 | **Check home again** | On request | Reads the mount again and repeats the home, site, UTC and planned-view checks. It sends no movement and changes no coordinates. |
 | **The mount is physically at pole home, as in the picture.** | Off | Your check of pole home by eye. Ticking it also reads the mount again. |
 | **I checked the full travel of both axes, the clearance to stop, the independent stop and the active mount limits. I will supervise.** | Off | Your check of the whole route and of the mount's own safety. Both boxes disappear when the run starts. The sky chart checks only what the camera can see. The telescope may pass behind marked obstructions. The chart cannot see cables, the tripod, the pier or how far the mount travels while stopping. It unlocks once the live checks pass. |
+| **Exposure**, **Gain** | As in **Camera settings** | Changes the camera's settings, because the main window cannot be used while the assistant is open. They can be changed before the first slew, while a slew waits for your approval, and after a failed solve. The next image uses them, once the camera has confirmed them. Exposures go up to 30 seconds. |
 | **STOP** | — | Cancels pending steps, or aborts a slew and waits for standstill. |
 
 **Between solves** is a planning estimate. Before each turn the assistant checks the predicted route for at least three minutes of sky rotation, even if you expect to finish sooner. It checks again from the current position when you approve the next turn.
@@ -323,21 +324,30 @@ After view 2 the window **Polar alignment · Turn the tripod** opens for step 1.
 After the last view the window **Polar alignment · Adjust the knobs** opens. The mount keeps tracking and no more slews follow. SeleneWatch takes and solves a fresh image of the last view every few seconds.
 
 1. Read the banner. Green **Adjust your knobs** means the numbers are fresh. Amber and purple mean a new image is being taken and solved: keep adjusting. Teal **Measuring · Wait for a fresh solve** means the last numbers are old: do not adjust. Grey **Feedback paused** and red **Needs your attention** mean stop adjusting.
-2. Read **Polar error** in large type and the two knob directions under it, for example **Lower 27′ · Turn west 42′** (60′ is 1°). East and west describe where to turn the polar end of the axis. Use only the base's altitude and azimuth adjusters.
+2. Read **Polar error** in large type and the two knob directions under it, for example **Lower 27′** and **Turn west 42′** (60′ is 1°). East and west describe where to turn the polar end of the axis. Use only the base's altitude and azimuth adjusters.
 3. Turn one knob at a time and wait for the next solve. After each solve the error shows a trend: **↓ improving**, **↑ getting worse** or **→ no clear change**. If it gets worse, check the direction of your turn.
 4. Stop when **✓ Within goal** appears in green. The banner says **Within goal · Three solves in a row** once three consecutive solves fit the goal. The window then adds **Done · The alignment is within your goal** and says to return the mount to pole home on the controller before a new run and to calibrate guiding again. To verify, press **Measure again** for a fresh supervised run with the same plan after returning the mount to home, or go **Back to plan**. Calibrate guiding again before using it.
 
 ![The knob adjustment with simulated corrections](docs/images/manual-polar-alignment.png)
 
-*Window test with fixed simulated solves for a northern mount whose axis starts 27′ too high and 42′ east of the pole. The window asks to lower the axis by 27′ and turn the base west by 42′. In this simulated 420-pixel field the reference star would move 6.48 frame widths.*
+*Window test with fixed simulated solves for a northern mount whose axis starts 27′ too high and 42′ east of the pole. The window asks to lower the axis by 27′ and turn the base west by 42′. In this simulated 420-pixel field the reference star would move by 6.5 pictures.*
 
-**Reading the arrows.** The left panel shows a reduced copy of the last solved image in camera orientation. Click near a star to choose the nearest detected peak. Each accepted solve picks a new peak near the centre. The amber line predicts azimuth movement first. The blue line then shows altitude movement to the target. An edge arrow points off screen. The overview keeps the entire path in view and outlines the camera frame. The dashed ring gives the angular scale of the model tolerance. If no suitable peak was detected, use the numbers.
+**The way of a star.** The picture beside the numbers is the last solved image. It shows how the stars move while you turn the knobs. The text beside it explains the lines with your own numbers:
 
-**Reading the changes.** Positive values mean up or east. Each change compares the signed correction still needed with the preceding solve. The assistant accounts for tracking at exposure time. It waits for two readings beyond the tolerance on the other side before recommending reversal. Stop turning if it says **Moving away** or **Possible overshoot**. The image is a prediction from one exposure and stays still between solves.
+- **The white circle** marks a star. SeleneWatch chooses one near the middle after each solve. You need not click anything; a click chooses another star.
+- **1, orange:** the way of the star while you correct the azimuth.
+- **2, blue:** its way while you then correct the altitude.
+- **The blue ring** is the goal: when the star is there, the mount is aligned. The ring is as large as the measurement is uncertain.
+- **An arrow at the edge** means that the way goes on outside the picture. The small map shows all of it, with the picture as a rectangle.
+
+The picture stands still until the next solve. If no suitable star was found, use the numbers. **Details** has the times, the changes since the start and the uncertainty.
+
+**Reading the changes.** Positive values mean up or east. They are under **Details**. Each change compares the signed correction still needed with the preceding solve. The assistant accounts for tracking at exposure time. It waits for two readings beyond the tolerance on the other side before recommending reversal. Stop turning if it says **Moving away** or **Possible overshoot**. The image is a prediction from one exposure and stays still between solves.
 
 | Control | Starting value | When to use it |
 |---|---|---|
 | **Pause feedback** | Updates every solve | Stop capturing and hide directions. **Resume feedback** waits for a new image. Neither button changes tracking. |
+| **Exposure**, **Gain** | As in **Camera settings** | Change them at any time. A change during a solve is kept, and **For the next image** appears beside it. |
 | **Goal** | 3′ | Choose a total error from 1′ to 30′. Three consecutive estimates must fit the goal including the model allowance. |
 | **Measure again** | — | Close the adjustment and start a new supervised run with the same plan. Return the mount to pole home on the controller first. |
 | **Back to plan** | — | Close the adjustment and return to the assistant. |
@@ -1380,14 +1390,14 @@ For the Moon and the planets. Even with the mount tracking, the Moon drifts slow
 
 ![The feature lock and floating Guiding window on a lunar crater](docs/images/manual-guiding.png)
 
-*Feature lock on a lunar crater in a recorded video, with the **Guiding** window (**Tools → Guiding**). The dashed box marks where it was locked, the green box follows the crater. The green dot in the round plot shows how far it has drifted. No mount is connected here.*
+*Feature lock on a lunar crater in a recorded video, with the **Guiding** window (**Tools → Guiding**). The dashed box marks where it was locked, or where it was when guiding started. The green box follows the crater. The green dot in the round plot shows how far it has drifted. No mount is connected here.*
 
 ### Step by step
 
 1. **Choose what to follow, if you want to.** You can skip this step: **Calibrate** chooses the box by itself, and that is a good choice most of the time ([more](#the-automatic-box)). To see the box first, open **View → Guiding** in Preview and click **Auto select**. To choose the place yourself, click **Draw lock box** and drag a box around a crater or other detail with contrast in both directions (not a straight limb or a flat sea). A planet (or a full-disk Moon or Sun): put the box around the whole disk with some dark sky; SeleneWatch automatically tracks it by **Disk centroid** rather than a fixed crater template ([section 6.1](#61-how-selenewatch-tracks-the-moon-sun-and-planets)). The box turns amber when the lock is briefly lost (clouds, a bump), and searches for it for **Lock lost after** (2 minutes unless you change it).
 2. **Connect the mount.** Under **Mount**, choose **ASCOM telescope**, **Choose…** your driver, and **Connect**. Make sure tracking is on in the mount's driver: SeleneWatch never turns it on.
 3. **Calibrate.** Press **Calibrate** (about a minute). Without a lock, it takes the automatic box first. SeleneWatch measures how the field drifts on its own, then moves the mount a little west, east, north (taking up declination backlash perpendicular to RA) and south, and learns which way each axis moves the image. If unsteady RA periodic error skews the measured axes between 20° and 45° off perpendicular, SeleneWatch projects declination perpendicular to RA (and notes it in the calibration readout) so guiding remains cross-talk-free; skew beyond 45° fails safely and logs the measured vectors to `guiding.txt`. Calibrate again after a meridian flip.
-4. **Start guiding.** **Tolerance** (3% of the frame's shorter side) is how far the feature may drift before a correction. Above the lock buttons, the live telemetry header (**Match score**, **Drift speed**, **Mount**) and the 2D **drift bullseye plot** show recent `(ΔX, ΔY)` offsets inside the tolerance circle so you can judge tracking stability at a glance. Secondary limits—**Give up at** (15%), **Aggressiveness**, **Max pulse**, and **Lock lost after**—sit inside the collapsible **Advanced guiding** section.
+4. **Start guiding.** SeleneWatch keeps the Moon where it is at this moment. A calibration moves the picture, and so does your hand controller; neither is undone. To hold another place, stop guiding, move the telescope, and start again. **Tolerance** (3% of the frame's shorter side) is how far the feature may drift before a correction. Above the lock buttons, the live telemetry header (**Match score**, **Drift speed**, **Mount**) and the 2D **drift bullseye plot** show recent `(ΔX, ΔY)` offsets inside the tolerance circle so you can judge tracking stability at a glance. Secondary limits—**Give up at** (15%), **Aggressiveness**, **Max pulse**, and **Lock lost after**—sit inside the collapsible **Advanced guiding** section.
 
 **What guiding never does.** It sends only guide pulses: no slews, syncs or parks. It stops by itself if the lock is lost, tracking stops, the mount flips, corrections stop working, or it would pulse too much. While guiding, a stop like this ends the session too ([1.8](#18-ending-a-session-by-itself)); stopping guiding yourself ends nothing. Every correction is recorded, and a candidate that happens during a correction is marked as such.
 
@@ -1400,7 +1410,7 @@ If frames stop arriving, **Waiting for fresh camera frames** shows how old the l
 | **Auto select** | Chooses the lock box as the stabilization does, nearly the whole picture: the Moon's edge, the terminator and all craters together. A planet is followed by its middle |
 | **Draw lock box**, **Unlock** | Lock on a place that you choose, or release the lock; the readouts show the drift and its speed |
 | **ASCOM telescope** / **Simulated mount**, **Connect** | The mount to guide (the simulated one for practice with the synthetic Moon) |
-| **Calibrate**, **Start guiding** | Learn the mount's directions, on the automatic box if there is no lock; start correcting |
+| **Calibrate**, **Start guiding** | Learn the mount's directions, on the automatic box if there is no lock; keep the Moon where it is now |
 | **Tolerance**, **Give up at** | When corrections start (3%), and when guiding gives up (15%) |
 | **Aggressiveness**, **Max pulse** | The share of the drift removed each time (85%), and the longest correction (3 s) |
 | **Lock lost after** | How long a lost feature is searched for (2 min) |
@@ -1755,7 +1765,7 @@ With the simulated stars and a telescope simulator you can go through the whole 
 
 1. Prepare the camera as above: **Picture: Stars**, ASTAP, your place, and the telescope simulator under **Guiding**.
 2. Set **Polar axis too high** and **Polar axis too far east**, for example 30′ and −45′. Start **Preview** with an exposure of about one second.
-3. Press **Polar alignment** in the **Tools** bar. The window says **Simulation**. Press **Connect**, then **Prepare the simulator**. That gives the simulator your place, switches its tracking on and turns it to pole home. The simulator keeps your place afterwards.
+3. Press **Polar alignment** in the **Tools** bar. The window says **Simulation**. Press **Connect**, then **Prepare the simulator**. That gives the simulator your place, switches its tracking on and turns it to pole home. The simulator keeps your place afterwards. If it refuses the place, the window says so beside **Home position**: enter your latitude and longitude in the simulator's own setup, or switch on **Allow Site Writes** in EQMOD.
 4. Press **Check home and review slews** and go on as with a real mount: confirm, approve each slew, and wait for the three solves.
 5. In the last window, turn the **Simulated knobs** as the assistant asks. Each press moves the axis by 1′, 10′ or 1°, and a button that you hold down repeats. The two values in the camera's panel change with them: when both are near 0, the simulated mount stands straight.
 

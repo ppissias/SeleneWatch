@@ -591,10 +591,10 @@ bool CameraSettingsEditor::liveEditPending() const
 {
     return liveTimer_->isActive();
 }
-bool CameraSettingsEditor::canChangeExposure() const
+bool CameraSettingsEditor::canChange(int id) const
 {
-    const auto exposure = controls_.find(0);
-    return liveEditing_ && exposure != controls_.end() && exposure->second.widget->isEnabled();
+    const auto control = controls_.find(id);
+    return liveEditing_ && control != controls_.end() && control->second.widget->isEnabled();
 }
 std::map<int,double> CameraSettingsEditor::controlValues() const
 {

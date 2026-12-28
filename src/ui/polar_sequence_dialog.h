@@ -62,5 +62,6 @@ private:
     QList<QWidget*> checklist_; // Only before the run. Then the views need the room.
     QPushButton* prepare_ = nullptr; // Practice only.
     QCheckBox* miss_ = nullptr;      // Practice only.
+    PolarCameraBox* camera_ = nullptr;
     QTimer* timer_;
 };

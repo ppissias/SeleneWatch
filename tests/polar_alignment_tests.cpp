@@ -3,6 +3,8 @@
 #include "ui/polar_visuals.h"
 #include "ui/polar_sequence_dialog.h"
 #include "ui/horizon_dialog.h"
+#include "ui/cameras/camera_settings_editor.h"
+#include "ui/widgets/collapsible_section.h"
 #include "guiding/guider.h"
 #include "mounts/polar_turn.h"
 #include "recording/event_writer.h"
@@ -24,6 +26,7 @@
 #include <numbers>
 #include <random>
 #include <set>
+#include <utility>
 
 namespace {
 using namespace std::chrono;
@@ -80,6 +83,22 @@ PolarAlignmentDialog::Input inputFor(std::function<void(PolarCapture&)> capture)
     input.capture = std::move(capture);
     return input;
 }
+
+// Camera settings of a running camera that answers a change only when it is told to.
+struct SlowCamera
+{
+    SlowCamera()
+    {
+        controls.addControl(0,"Exposure",32,60e6,100,1e6,1000," ms");
+        controls.addControl(1,"Gain",0,400,1,100,1,"");
+        controls.setLiveEditing(true);
+        QObject::connect(&controls,&CameraSettingsEditor::liveControlsRequested,&controls,[this] { ++sent; unanswered = true; });
+    }
+    [[nodiscard]] PolarCameraBox::Camera access() { return {&controls,[this] { return unanswered; }}; }
+    CameraSettingsEditor controls{2,2,nullptr};
+    int sent = 0;
+    bool unanswered = false;
+};
 
 // Pictures of the windows, for a look at them.
 void picture(QWidget& window, const QString& name)
@@ -827,11 +846,21 @@ private slots:
             const auto guess = trialField(measurePolar(plan,std::span(&first,1)).field,plan.latitude,plan.step,0s);
             plan.horizon.sectors.push_back({guess.azimuth-1.5,guess.azimuth+1.5});
         }
-        PolarSequenceDialog dialog(plan,guider,[] { return QString{}; },inputFor([&](PolarCapture& capture) {
+        // The camera answers a change only when the window says that it waits for that.
+        SlowCamera camera;
+        int waits = 0, images = 0;
+        QDoubleSpinBox* exposure = nullptr;
+        auto input = inputFor([&](PolarCapture& capture) {
+            ++images;
+            QVERIFY(!camera.unanswered && !exposure->isEnabled());
             QTest::qWait(100);
             capture.sample = mount.shot((script.sent-1)*plan.step,system_clock::now(),steady_clock::now(),0.08);
-        }));
+        });
+        input.camera = camera.access();
+        PolarSequenceDialog dialog(plan,guider,[] { return QString{}; },input);
         dialog.show();
+        exposure = dialog.findChild<QDoubleSpinBox*>("polarExposure");
+        QVERIFY(exposure && exposure->isEnabled() && exposure->value() == 1000);
         auto* banner = dialog.findChild<QLabel*>("sequenceBanner");
         auto* steps = dialog.findChild<QLabel*>("sequenceSteps");
         auto* action = dialog.findChild<QPushButton*>("sequenceAction");
@@ -843,7 +872,12 @@ private slots:
         QVERIFY(steps->text().contains("▶ Home"));
         std::set<PolarStage> seen;
         QTimer watch;
-        connect(&watch,&QTimer::timeout,&dialog,[&] { seen.insert(stage()); });
+        connect(&watch,&QTimer::timeout,&dialog,[&] {
+            seen.insert(stage());
+            if (!camera.unanswered || !status->text().contains("Waiting for the camera")) return;
+            ++waits;
+            camera.unanswered = false;
+        });
         watch.start(10);
         QTRY_VERIFY_WITH_TIMEOUT(confirm->isEnabled(),10000);
         QCOMPARE(stage(),PolarStage::Waiting);
@@ -852,6 +886,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(action->isEnabled(),10000);
         for (int view = 1; view <= views; ++view)
         {
+            exposure->setValue(1000+100*view);
             action->click();
             QTRY_VERIFY_WITH_TIMEOUT(action->isEnabled() || !dialog.isVisible(),20000);
             const auto result = dialog.findChild<QLabel*>(QString("sequenceResult%1").arg(view))->text();
@@ -874,6 +909,49 @@ private slots:
         QCOMPARE(script.sent.load(),views);
         QCOMPARE(script.pulses.load(),0);
         QVERIFY(guider.status().guide.mountConnected);
+        QCOMPARE(images,views);
+        QCOMPARE(waits,views);
+        QCOMPARE(camera.sent,views);
+        QCOMPARE(camera.controls.controlValue(0),std::optional(1e6+1e5*views));
+    }
+
+    // Exposure and Gain beside a run: they are those of Camera settings, a change during
+    // a solve is kept, and one goes to the camera after the other (Feature-127).
+    void exposureAndGain()
+    {
+        SlowCamera camera;
+        PolarCameraBox box(camera.access());
+        box.show();
+        auto* exposure = box.findChild<QDoubleSpinBox*>("polarExposure");
+        auto* gain = box.findChild<QDoubleSpinBox*>("polarGain");
+        auto* note = box.findChild<QLabel*>("polarCameraNote");
+        QVERIFY(exposure && gain && note);
+        QCOMPARE(exposure->maximum(),30000.); // Of 60 s. The solver takes no more.
+        QCOMPARE(gain->maximum(),400.);
+        QVERIFY(box.settled() && camera.sent == 0);
+        exposure->setValue(2000);
+        gain->setValue(150);
+        QVERIFY(!box.settled());
+        QTRY_COMPARE(camera.sent,1);
+        QCOMPARE(camera.controls.controlValue(0),std::optional(2e6));
+        QTRY_COMPARE(camera.controls.controlValue(1),std::optional(100.)); // Kept until the camera has answered.
+        QVERIFY(!box.settled());
+        camera.unanswered = false;
+        QTRY_COMPARE(camera.sent,2);
+        QCOMPARE(camera.controls.controlValue(1),std::optional(150.));
+        camera.unanswered = false;
+        QVERIFY(box.settled() && note->text().isEmpty());
+        box.setSolving(true);
+        exposure->setValue(4000);
+        QTest::qWait(400);
+        QCOMPARE(camera.sent,2);
+        QCOMPARE(note->text(),QString("For the next image"));
+        box.setSolving(false);
+        QTRY_COMPARE(camera.sent,3);
+        QCOMPARE(note->text(),QString("Waiting for the camera…"));
+        QCOMPARE(camera.controls.controlValue(0),std::optional(4e6));
+        camera.unanswered = false;
+        QVERIFY(box.settled());
     }
 
     // The rough step: from one image after the views the axis is known again,
@@ -1030,8 +1108,14 @@ private slots:
         input.unavailable = [] { return QString{}; };
         input.discardCalibration = [] {};
         bool hinted = true;
+        QWidget* window = nullptr;
+        QRect pictureBefore, pictureDuring;
         input.capture = [&](PolarCapture& capture) {
             hinted &= capture.hint.has_value() && capture.searchDeg == 8;
+            capture.progress("Waiting for a fresh frame…");
+            QTest::qWait(30);
+            auto* shown = window->findChild<QWidget*>("polarPicture");
+            pictureDuring = QRect(shown->mapTo(window,QPoint()),shown->size());
             if (failure) { capture.message = "No stars."; return; }
             capture.sample = shots.at(index++);
             starField(capture);
@@ -1042,7 +1126,9 @@ private slots:
         final.sample = shots[index-1];
         starField(final);
         PolarAlignmentDialog dialog(plan,input,{shots.begin(),shots.begin()+index},final,nullptr);
+        window = &dialog;
         dialog.show();
+        dialog.findChild<CollapsibleSection*>("polarTechnical")->setExpanded(true);
         auto* solve = dialog.findChild<QPushButton*>("measurePolar");
         auto* result = dialog.findChild<QLabel*>("polarCorrection");
         auto* step = dialog.findChild<QLabel*>("polarStep");
@@ -1058,10 +1144,28 @@ private slots:
         QVERIFY2(total->text().contains("Polar error") && total->isVisible(),qPrintable(total->text()));
         QVERIFY2(knobs->text().contains("Lower") && knobs->text().contains("Turn west"),qPrintable(knobs->text()));
         QVERIFY(result->text().contains("Lower") && result->text().contains("west"));
-        auto* projection = dialog.findChild<QWidget*>("polarProjection");
-        QVERIFY(projection && projection->isVisible());
+        auto* projection = dynamic_cast<PolarProjection*>(dialog.findChild<QWidget*>("polarProjection"));
+        QVERIFY(projection && projection->isVisible() && projection->showsDirections());
         QVERIFY(dialog.findChild<QSpinBox*>()->mapTo(&dialog,QPoint()).y() > projection->geometry().bottom());
+        // The lines say what they are, with the same turns as the large numbers.
+        auto* meaning = dialog.findChild<QLabel*>("polarMeaning");
+        QVERIFY2(meaning->text().contains("Turn west 42′") && meaning->text().contains("Lower 27′"),qPrintable(meaning->text()));
+        dialog.findChild<CollapsibleSection*>("polarTechnical")->setExpanded(false);
+        QTest::qWait(50);
+        dialog.adjustSize();
         picture(dialog,"adjust");
+        // No sentence is cut off.
+        QVERIFY2(meaning->height() >= meaning->heightForWidth(meaning->width()),qPrintable(QString::number(meaning->height())));
+        auto* image = dialog.findChild<QWidget*>("polarPicture");
+        QVERIFY2(image->width() >= 380 && image->height() >= 280,qPrintable(QString("%1 × %2").arg(image->width()).arg(image->height())));
+        // Another star has another way.
+        const auto way = image->grab().toImage();
+        QTest::mouseClick(image,Qt::LeftButton,{},{image->width()/4,image->height()/4});
+        QVERIFY(projection->showsDirections() && image->grab().toImage() != way);
+        dialog.findChild<CollapsibleSection*>("polarTechnical")->setExpanded(true);
+        QTest::qWait(50);
+        const auto pictureNow = [&] { return QRect(image->mapTo(&dialog,QPoint()),image->size()); };
+        pictureBefore = pictureNow();
         // A failed refresh pauses the feedback and hides the directions.
         failure = true;
         const QString previous = result->text();
@@ -1069,8 +1173,12 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(solve->text(),"Resume feedback",4000);
         QCOMPARE(result->text(),previous);
         QVERIFY(!result->isVisible() && step->text().contains("Stale"));
-        QVERIFY(!projection->isVisible() && !total->isVisible());
+        // The picture stays, without the lines that are no longer true.
+        QVERIFY(projection->isVisible() && !projection->showsDirections() && !total->isVisible());
         QCOMPARE(stage(),PolarStage::Waiting);
+        // Nothing has moved, while the image was taken or after it.
+        QCOMPARE(pictureDuring,pictureBefore);
+        QCOMPARE(pictureNow(),pictureBefore);
         failure = false;
         solve->click();
         QTRY_VERIFY(result->isVisible() && result->text().contains("6′"));
@@ -1114,7 +1222,19 @@ private slots:
         input.steady = [&] { return steady; };
         input.unavailable = [] { return QString{}; };
         input.discardCalibration = [] {};
+        SlowCamera camera;
+        input.camera = camera.access();
+        QDoubleSpinBox* gain = nullptr;
+        int images = 0;
+        bool changeDuringSolve = false;
         input.capture = [&](PolarCapture& capture) {
+            ++images;
+            if (std::exchange(changeDuringSolve,false))
+            {
+                gain->setValue(250);
+                QTest::qWait(400);
+                QCOMPARE(camera.sent,0);
+            }
             auto next = shots.back();
             next.utc = time-1s;
             next.steady = steady-1s;
@@ -1130,14 +1250,26 @@ private slots:
         auto* again = dialog.findChild<QPushButton*>("measureAgain");
         auto* refresh = dialog.findChild<QTimer*>("polarRefresh");
         auto* total = dialog.findChild<QLabel*>("polarTotal");
-        QVERIFY(done && again && refresh && total);
+        gain = dialog.findChild<QDoubleSpinBox*>("polarGain");
+        QVERIFY(done && again && refresh && total && gain);
         QVERIFY2(total->text().contains("Within goal"),qPrintable(total->text()));
         QVERIFY(done->isHidden()); // One solve is not enough.
         refresh->start(0);
         QTRY_VERIFY(total->text().contains("Within goal"));
         QTest::qWait(50);
         QVERIFY(done->isHidden());
+        // A change during a solve waits for its end, and the next image for the camera.
+        QCOMPARE(images,1);
+        changeDuringSolve = true;
         refresh->start(0);
+        QTRY_COMPARE(camera.sent,1);
+        QCOMPARE(images,2);
+        QCOMPARE(camera.controls.controlValue(1),std::optional(250.));
+        refresh->start(0);
+        QTest::qWait(400);
+        QCOMPARE(images,2);
+        camera.unanswered = false;
+        QTRY_COMPARE(images,3);
         QTRY_VERIFY2(done->isVisible(),"The closing summary is not shown after three solves");
         QVERIFY(done->text().contains("return the mount to pole home on the controller before a new run"));
         QVERIFY(done->text().contains("calibrate guiding again"));

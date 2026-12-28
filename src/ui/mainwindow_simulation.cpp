@@ -93,6 +93,11 @@ void MainWindow::simulatorToPoleHome()
     if (polarPractice() && telescopeFollower_) telescopeFollower_->toPoleHome();
 }
 
+QString MainWindow::simulatorHomeProblem() const
+{
+    return polarPractice() && telescopeFollower_ ? QString::fromStdString(telescopeFollower_->homeProblem()) : QString();
+}
+
 // Called when a source is chosen or started, and then every second while it is the
 // simulated camera, so that a change of the mount under Guiding is followed as well.
 void MainWindow::followMountInSimulation()

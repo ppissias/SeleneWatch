@@ -35,6 +35,8 @@ public:
     void centre();
     // Prepares the simulator for a polar alignment at this place: see AscomSimulator.
     void toPoleHome();
+    // Why the last toPoleHome() failed; empty when it did not.
+    [[nodiscard]] std::string homeProblem() const;
     // Why it does not follow; empty while it does.
     [[nodiscard]] std::string problem() const;
     [[nodiscard]] const std::string& progId() const { return progId_; }
@@ -47,7 +49,7 @@ private:
     mutable std::mutex mutex_;
     MoonOffset offset_;
     std::optional<MountStance> stance_;
-    std::string problem_{"connecting"};
+    std::string problem_{"connecting"}, homeProblem_;
     bool centre_{true}, home_{false};
     std::jthread thread_;
 };

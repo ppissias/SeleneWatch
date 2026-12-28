@@ -28,6 +28,9 @@ private:
 
 // RA is supplied in degrees. Home uses the driver's signed hour angle.
 [[nodiscard]] QString polarRa(double degrees);
+// How a message about a mount that is not at pole home ends. It names the button of the
+// run window; another window puts its own there.
+inline constexpr char kReturnToPoleHome[] = "Return the mount to pole home on the controller, then press Check home again.";
 // Pole home at rest: declination within 0.1° of the pole and an hour angle
 // within 1° of ±90°.
 [[nodiscard]] QString poleHomeProblem(const MountPointing& mount);
