@@ -1586,6 +1586,34 @@ Treat these as observed mappings to check against LIF's field dictionary (`sched
 
 MoonStrike maps **High Confidence** to **High** and **Needs Review** to **Low** in `DOCY`. Its `MS_*` entries include producer, identity, score, class, time source, frame, duration and other analysis details. SeleneWatch has different measurements. Do not copy that identity, claim a MoonStrike score, convert σ into a probability or treat a faint find as automatically low confidence. Request an accepted way to record a reviewed candidate and identify SeleneWatch. Keep measurements on the sheet unless LIF agrees to corresponding machine-readable fields.
 
+### What the report should keep for a later LIF export
+
+**Highest priority.** Keep the observing log once per source recording or live watch, then show a short **LIF evidence** line beside each flash. An observer returning months later should know which facts are on file, which need review and whether the originals can be recovered. The report can still help someone filling in the form by hand.
+
+For example, a candidate in a dated recording might show *Original frames in source SER · UTC from frame timestamps · Lunar position needs review · Magnitude unavailable*. The example examined here should instead lead with **Test signal — no submission ZIP**. Distinguish a missing optional measurement from a reason the export cannot proceed. Recheck access to the frames when opening the export, since a static report cannot know whether a file has moved.
+
+#### Once per watch or recording
+
+Extend **Setup** and **Coverage** with a collapsed **Observing log**. Reuse the saved session and clip facts. Add only facts that are missing, with the time or source range each applies to.
+
+| Information | What would help the observer later |
+| --- | --- |
+| Source and equipment | Distinguish live capture, playback and batch analysis. Keep the original recorder and version separately from the SeleneWatch analysis version. Record the filter and IR cut, reducer or Barlow, effective focal length, mount type, alignment and whether guiding was active when known. Show any change of setup affecting the selected flash. |
+| Pixel size and field | `ObservingSite::pixelSizeUm` describes the imaged pixel after binning. Keep physical pixel width and height separately when known. Show binning, region of interest, delivered dimensions and calculated image scale. Check which size LIF expects for `CAMS`. A 2×2 binned image of 3.75 µm pixels has 7.5 µm sampling. |
+| Acquisition and clock | Show exposure, gain, offset, channel or Bayer pattern, depth, stated frame rate and measured cadence separately. Give the timestamp source, what moment it represents if known, clock check and any discontinuities. A timestamp printed to milliseconds alone says nothing about clock accuracy. |
+| Time observed | Show the original UTC recording intervals, frame counts, known losses and interruptions alongside Monitoring time and retained clip duration. `nightly_report.cpp` uses host UTC for Monitoring. A scan that runs in two minutes can cover an hour of original video. A watch saving only events can have hours of monitoring and seconds of stored video. Neither case supplies `TRT` automatically. |
+| Observer's log | Offer optional campaign, seeing, transparency, clouds, slews, focus or equipment changes and brief observing notes while still fresh. Allow UTC ranges for changing conditions. Keep a reason with each interruption. Overlapping exclusions count once within the relevant recording. A gap of unknown cause stays unexplained. |
+
+For a first version, collect missing entries in the export review. A later option could let the observer record conditions during the watch without interrupting capture or making **Get ready** compulsory. Keep observer additions separate from measured facts. Never apply today's profile or the first recording's setup across a batch.
+
+#### For the selected flash
+
+- **Which original frames?** Show the candidate ID, contributing searches, clip and source indices, first and last signal frames, available context on both sides and any missing frames. Distinguish a measured duration from a search window. Link back to the full analysis for the chosen trigger.
+- **Where on the Moon?** Reuse the position and estimated error in kilometres from `report_cards.cpp` when available. Include the solution method, whether an earlier lock was used and a link to check the crater overlay. If only the disk was found, leave the candidate coordinates empty. Optionally show calculated lunar altitude and illumination at the event UTC as context.
+- **Can the brightness be interpreted?** Show the channel or passband, saturation, aperture, local background and whether a matching calibration exists. If calibrated, identify the reference, its date, the method and uncertainty. Keep a measured intensity in ADU separate from magnitude. There is no need to build a calibration tool for this export.
+
+Read structured values from saved records for both the report and the exporter. Keep a source label such as *recorded*, *calculated*, *observer supplied* or *unknown* with each value. Avoid scraping formatted HTML. Keep LIF account details, email and exact site disclosure in the local review. Extra context can remain in the report or on the reviewed summary sheet without inventing JSON fields.
+
 ### Observer workflow and implementation
 
 1. **Open the selected flash.** Extend the checked local report link to request review only. Resolve the saved watch or batch entry, clip and one-based trigger number. Cross-check the saved candidate ID, frame and position where available. Reject stale or ambiguous matches. No output path, command, upload or automatic save from HTML. A copied report with missing originals explains how to locate them.
@@ -1602,6 +1630,7 @@ MoonStrike maps **High Confidence** to **High** and **Needs Review** to **Low** 
 - Build a synthetic, anonymous fixture for offline tests. Match the root layout, field types, UTC precision, document links and file contents. Test Unicode, empty optional values, collisions within a second and a UTC date change. Verify a permitted sample with LIF outside the production database before advertising compatibility.
 - Select each of two flashes in one clip, a joint find, a three-frame faint find, a single-frame find and two at the same place. Check the chosen frame, range, time, ring, sheet and light curve against the originals. No unrelated candidate or duplicate document appears.
 - Compare every exported sample and timestamp with the source for mono, Bayer and RGB at supported depths, including a dated replay and an externally retained SER. Test a gap, missing trailer, replaced recording, short context, undated input and a loop. A failed check gives a reason and leaves the originals untouched.
+- Rebuild an older report with missing fields and a batch report with two different setups. Check binning, source versus host times, overlapping interruptions and two candidates sharing one recording. The same saved facts must give the same proposed values after a profile change. Missing optional fields stay blank and private export details stay out of the report.
 - Verify that simulated, injected and mixed test clips cannot produce a submission ZIP, including the pattern found here. Exercise missing metadata, oversized output, disk full, encoder failure, cancellation, closing and malicious report links. Check no partial archive, unintended personal data or network traffic remains.
 
 **Verification to date.** File inspection and source comparison only. No website import, production upload or LIF approval has been attempted.
