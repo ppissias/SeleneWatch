@@ -2457,6 +2457,62 @@ The rows on window, ending and settings do not apply.
 - In Part A, the `shapeAt()` significance floor alone would stop hot pixels from passing as `Possible`, leaving out sensor-level hot-pixel suppression — however, keeping sensor-level suppression is strongly recommended because otherwise 244+ `TooSharp` spikes still pollute `flicker_`, `counts_.sharp`, and `likelierWidth()`.
 - In Part B, changing `comparison-<frame>.png` layout for far-apart spots can be deferred if faint finds already have their zoomed 7-frame strip (`faint/NNN.png`) and the collapsed section on the event page is enough.
 
+### Independent review of Feature-133 (28 December 2026)
+
+**Recommendation for 2026.12-04.** Fix the hot pixels first and measure the result before adding another rejection rule. Keep one clip and make the two kinds of marks and worksheets easy to tell apart. The layout for widely separated spots can follow later. These are recommendations for the four open decisions below. The review compared the current code with saved files from the simulated watch on `8b8ca63`. No modified detector has been tested.
+
+#### 1. Fixed hot pixels can cost the observer a clip
+
+**When it happens.** With stabilization on, the search follows the Moon while a hot pixel stays at the same address on the sensor. The risk is greatest when several such pixels stand out together as the Moon moves. This watch used a measured point width of 3.32 pixels and a 2 GiB RAM ceiling.
+
+**What happened.** The writer refused seven clips covering 13 entries in `candidates.txt`. Finds 004 and 005 and the 41.7 σ automatic candidate on frame 464 share one refused clip. The preceding clip, opened for 001, ended at frame 461 at its memory allowance. It did not preserve frame 464. [EventWriter::submit](src/recording/event_writer.cpp) refuses a clip when its bytes exceed the remaining writer allowance. Extra clips increase that risk. The log establishes a lost save in a simulation. It cannot establish how many refusals would have occurred without the hot pixels, or how many notices partners received.
+
+**How to reproduce the measurements.** Match the positions in `faint/faint.txt` against the same sensor addresses in all 215 frames of the saved SER for event 0007, without aligning the frames. Group the `not_saved=writer busy` lines by `record_id` to count refused clips. The 16 suspect finds lie on or near seven persistent outliers. For example, 007 was reported at (243, 929), three rows away from the hot pixel. For finds whose own clips were refused, this checks the sensor address in another part of the watch.
+
+| Faint IDs | Sensor pixel (x, y) | Mean ADU | Range over 215 frames, ADU |
+| --- | --- | ---: | ---: |
+| 001, 002, 008, 017, 022 | (317, 1255) | 90.01 | 78–103 |
+| 003, 009 | (1670, 106) | 82.37 | 73–93 |
+| 004, 011 | (908, 796) | 104.18 | 93–121 |
+| 005 | (160, 1136) | 70.11 | 60–82 |
+| 006, 016, 024, 025 | (267, 24) | 78.84 | 69–89 |
+| 007 | (242, 926) | 90.05 | 80–102 |
+| 010 | (1365, 453) | 93.39 | 82–107 |
+
+Two qualifications to the diagnosis above matter for the fix. In [FaintFlashSearch](src/detection/faint_flash_search.cpp), `prepare()` requires 40 frames of learning. A fixed defect can appear over **already learned** lunar ground with a different expected brightness. The exact drift step responsible for each find is unverified. Also, `sharp=244` is a total for the watch. [FaintFlashWatch::write](src/session/faint_flash_watch.cpp) records positions only for possible finds, so the share of sharp rejections caused by hot pixels and the probability of one passing are unknown. The watch recorded zero disturbed frames and zero skipped frames.
+
+**Fix to try first.** Learn persistent, isolated outliers in sensor coordinates and correct only their contribution to the private 2 × 2 average in `halve()`. This acts before the flicker estimate and the limit of 25 spots per frame. A later shape check cannot recover a frame already set aside at that limit. Keep the original frames untouched, bound the memory under the RAM ceiling and clear sensor state when the source or sensor layout changes. Keep `samePlace` on the Moon. Leave out a second repeat veto. A flash can occur at a sensor address that fired before.
+
+#### 2. Measure the cost of a minimum signal before adopting it
+
+**When it happens and what the observer risks.** A fixed outlier largely cancels when `shapeAt()` subtracts earlier frames at the same sensor address. Noise alone can then fit the wider spot better. A fixed cutoff could also discard a genuine weak flash when lunar detail moves through that same patch.
+
+**How to reproduce the check.** Use the 14 raw frames ending at each listed frame, the 25 × 25 patch around the reported position, the recorded number of frames summed and the 3.32 px point width. Repeating the wide fit in `shapeAt()` gave the following values. The fitted heights agree with the journal to its displayed precision.
+
+| Find | Frame | Frames summed | Search score | Fitted height, ADU | `wide.explained` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 016 | 3462 | 3 | 8.0 | 2.7 | 4.89 |
+| 017 | 3462 | 3 | 7.1 | 2.0 | 7.96 |
+| 018, injected | 3473 | 1 | 11.5 | 16.4 | 164.69 |
+
+**Recommendation.** These three cases separate well. They give no safe cutoff for a flash near score 7. The fit tries several widths and centres and uses a different background from the search score. Compare the current search, sensor correction alone and, only if defects still pass, correction with a measured floor. Keep the simpler version if it suffices.
+
+Before release, repeat the [drawn flashes on real lunar clips](docs/three-searches.md#flashes-drawn-into-real-clips) and compare **which individual flashes** each version recovers. Include one-frame and fading flashes near scores 7–10, directly on and beside a hot pixel, with drift, shake and a stationary Moon. Check mono 8 and 16 bits, the mask, **Ignore brighter than** and its margin. Repeat the drifting simulator watch and the 6–9 MP performance checks. Record false finds, sharp rejections, disturbed and skipped frames, writer refusals and memory use separately.
+
+#### 3. Show why each spot is in the clip
+
+**When it happens and what the observer sees.** A faint find can join a clip opened for another flash. The saved event page already counts one trigger and two faint finds correctly. The three similar marks and worksheets make that distinction hard to see. Two distant spots on frame 3462 also force [one large comparison crop](src/recording/frame_comparison.cpp).
+
+**How to reproduce it.** Compare the three trigger lines in `event.txt` with the clip answers for 016–018 in `faint.txt`, then open the overview and event page. Finds 016 and 017 joined the clip. Find 018 matched the injected flash and added no worksheet. The report did not invent the extra entries.
+
+**Recommended presentation.** Keep joining overlapping finds, retain every worksheet and preserve the existing `event.txt` entries and worksheet numbers.
+
+- In a mixed clip, keep yellow marks for live triggers. Give separate faint finds dashed marks labelled **F016**, **F017** in a second colour. Show no extra mark for 018. Carry the faint ID through [TriggerPoint](src/recording/clip_groups.h) when building the overview so the mark uses the journal ID even if the order changes.
+- On the event page, show **Also found in this clip by the faint search (2)** with its **Flash Analysis** panels folded initially. Keep the count and links visible, and open the panels by default on faint-only clips.
+- Use **Faint search frame 3462** in the comparison heading and panel, with matching difference wording. Prefer separate crops for distant spots. Until then, link each available seven-frame strip and keep the analysis available when disk reserve prevented a strip from being written.
+
+**One limit on the links.** [EventCapture::saveFaint](src/capture/event_capture.cpp) tests every automatic trigger but returns the **first** trigger to identify the clip. [Session::clipOfGroup](src/session/session.cpp) can also return `held` for a recovered partner clip. [The report](src/recording/report_cards.cpp) can therefore link an older `held` record to a clip without knowing which trigger matched. Say **already covered by this clip** when that is all the record establishes. If an exact link is wanted, record the matched trigger separately at capture time. Test a match to the second of two automatic triggers, a recovered clip, a faint find that opens the clip before an automatic trigger, and a batch report with the video left in the recording.
+
 ### Open decisions for the maintainer
 
 | Question | Options |
