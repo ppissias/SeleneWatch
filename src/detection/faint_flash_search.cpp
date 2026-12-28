@@ -577,7 +577,7 @@ void FaintFlashSearch::see(const FramePtr& frame, int column, int row, double sc
         const int fullWidth = frame->width, fullHeight = frame->height;
         flash.cropX = std::clamp(x - kCropSide / 2, 0, fullWidth - kCropSide);
         flash.cropY = std::clamp(y - kCropSide / 2, 0, fullHeight - kCropSide);
-        for (const FramePtr& before : recent_) addCrop(flash, *before);
+        for (const FramePtr& earlier : recent_) addCrop(flash, *earlier);
     }
     if (!flash.crops.empty()) flash.peakCrop = flash.crops.size() - 1;
     if (known) *near = std::move(spot);
@@ -749,7 +749,7 @@ bool FaintFlashSearch::stays(const FaintFlash& flash)
     constexpr size_t many = 8;       // Frames averaged for the light before and after.
     constexpr size_t longest = 10;   // Frames after the brightest that may belong to any flash.
     constexpr int away = 20, reach = 2;
-    if (flash.peakCrop < many + 2 || flash.crops.size() < flash.peakCrop + kDecisionFrames / 2 + many) return false;
+    if (flash.peakCrop < many + 2 || flash.crops.size() <= flash.peakCrop + kLeastAfter) return false;
     // The light in a small square on each frame.
     const auto lightAt = [&](int centreX, int centreY) {
         std::vector<double> light;
@@ -881,6 +881,8 @@ std::vector<FaintFlash> FaintFlashSearch::decide(bool all)
         case FaintVerdict::Possible:
             ++counts_.possible;
             flash.framesLit = spot.framesBefore + 1 + stillLit(spot);
+            if (const int after = static_cast<int>(now_ - spot.peak); now_ - spot.first < kDecisionFrames && after < kLeastAfter)
+                flash.endedAfter = after;
             flash.samePlace = static_cast<int>(std::count_if(places_.begin(), places_.end(), [&](const auto& earlier) {
                 return std::abs(earlier.first - flash.groundX) <= kSamePlacePixels && std::abs(earlier.second - flash.groundY) <= kSamePlacePixels;
             }));

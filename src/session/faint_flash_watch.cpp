@@ -321,6 +321,7 @@ void FaintFlashWatch::write(const std::vector<FaintFlash>& decided)
             .arg(flash.widthPixels, 0, 'f', 1);
         line += QString(" frames_lit=%1 lit_before_ms=%2").arg(flash.framesLit)
             .arg(std::chrono::duration_cast<std::chrono::milliseconds>(flash.litBefore).count());
+        if (flash.endedAfter) line += QString(" ended_after=%1").arg(*flash.endedAfter);
         line += QString(" ground_x=%1 ground_y=%2 same_place=%3 light=%4").arg(flash.groundX).arg(flash.groundY).arg(flash.samePlace).arg(light.join(','));
         if (std::any_of(flash.crops.begin(), flash.crops.end(), [](const Frame& f) { return isTestFrame(f); }))
             line += " contains_test_signal=yes";
@@ -333,7 +334,7 @@ void FaintFlashWatch::write(const std::vector<FaintFlash>& decided)
         std::lock_guard lock(mutex_);
         ++status_.possible;
         clipRequests_.push_back({id, flash.frameIndex, flash.timestamp, flash.x, flash.y, flash.score, flash.framesSummed,
-            flash.heightAdu, flash.backgroundAdu, flash.widthPixels, flash.framesLit, flash.litBefore});
+            flash.heightAdu, flash.backgroundAdu, flash.widthPixels, flash.framesLit, flash.litBefore, flash.endedAfter});
     }
 }
 

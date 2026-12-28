@@ -569,6 +569,8 @@ void writeFaintFinds(QTextStream& out, const QDir& root, const FaintFinds& finds
                 << " · pixel (" << h(field(line, "x")) << ", " << h(field(line, "y")) << ")"
                 << (field(line, "frames_summed") == "3" ? " · seen only in the sum of three frames" : "")
                 << (field(line, "contains_test_signal") == "yes" ? " · contains a test signal" : "") << "</p>";
+            if (const QString after = field(line, "ended_after"); !after.isEmpty())
+                out << "<p>Only " << h(after) << " frames after it. That is too few to see whether the light stays or flickers, so no group was told.</p>";
             if (!png.isEmpty())
                 out << "<img loading='lazy' style='max-width:100%' alt='The place on seven frames, from two before the flash to four after it' src='faint/"
                     << h(png) << "'>";

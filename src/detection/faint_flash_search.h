@@ -40,6 +40,9 @@ struct FaintFlash
     // About how many frames it was lit, and how long before the brightest one it began.
     int framesLit{1};
     std::chrono::nanoseconds litBefore{};
+    // Set when the frames ended this soon after the brightest one: too soon to
+    // see whether the light stays or flickers.
+    std::optional<int> endedAfter;
     // The place less the movement of the scene: the same number for the same
     // place on the Moon. samePlace counts the earlier possible flashes there.
     int groundX{0}, groundY{0};
@@ -118,6 +121,8 @@ public:
 
     // Frames a decision waits for, and the raw frames kept around a spot.
     static constexpr int kDecisionFrames = 40;
+    // With fewer frames after a flash, nobody can say whether its light stays or flickers.
+    static constexpr int kLeastAfter = kDecisionFrames / 2 + 7;
     static constexpr int kFramesBefore = 14;
     static constexpr int kCropSide = 96;
 

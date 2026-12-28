@@ -2886,6 +2886,15 @@ private slots:
             QCOMPARE(found.frameCount, 2);
             QCOMPARE(found.peakSigma, 9.4);
 
+            // One with too few frames after it has its page, and no group hears of it.
+            EventClip lastClip = faintClip;
+            lastClip.triggers.front().faint.endedAfter = 8;
+            QTemporaryDir lastDir;
+            PendingFlashSolve lastPending;
+            QVERIFY(writeFlashPhotometry(QDir(lastDir.path()), lastClip, nullptr, &lastPending, nullptr, &locked, &faintNote)
+                .contains("1 candidate"));
+            QVERIFY(lastPending.outcome.flashes.empty());
+
             // When the live detection saw something in the same moment, its
             // measure stands: the two are on different scales.
             EventClip both = faintClip;

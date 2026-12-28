@@ -30,6 +30,7 @@ private slots:
     void aMaskedSpotIsLeftOut();
     void aFadingFlashIsOneFind();
     void theFirstLitFrameIsKnown();
+    void aFindAtTheVeryEndSaysSo();
     void aFlashThatBeginsTooSharpStillHasItsFrames();
     void aSharpHitIsNotAFlash();
     void aTrackIsNotAFlash();
@@ -286,6 +287,20 @@ void FaintFlashTests::theFirstLitFrameIsKnown()
     QCOMPARE(single.size(), size_t{1});
     QCOMPARE(single.front().framesLit, 1);
     QCOMPARE(single.front().litBefore, std::chrono::nanoseconds{0});
+}
+
+// Whether light stays or flickers shows only in the frames after it.
+void FaintFlashTests::aFindAtTheVeryEndSaysSo()
+{
+    constexpr int least = FaintFlashSearch::kLeastAfter;
+    for (const int after : {8, least - 1, least, FaintFlashSearch::kDecisionFrames + 20})
+    {
+        FaintFlashSearch search;
+        const auto found = run(search, 81 + after, [](int i, int x, int y) { return i == 80 ? spot(x, y, 300, 100, 24, 5.5) : 0.0; });
+        QCOMPARE(found.size(), size_t{1});
+        QCOMPARE(found.front().verdict, FaintVerdict::Possible);
+        QCOMPARE(found.front().endedAfter, after < least ? std::optional(after) : std::nullopt);
+    }
 }
 
 // The weak first frame of a narrow flash can look too sharp. The next one shows
@@ -982,9 +997,11 @@ void FaintFlashTests::aFlashJustBeforeTheEndHasItsClip()
     int told = 0;
     Session::Notifications notices;
     notices.clipWritten = [&](const ClipWriteResult& clip) { clips.push_back(clip); };
-    notices.faintFlashFound = [&](const ClipTrigger&, FlashMoment, std::chrono::milliseconds) { ++told; };
+    std::optional<int> endedAfter;
+    notices.faintFlashFound = [&](const ClipTrigger& found, FlashMoment, std::chrono::milliseconds) { ++told; endedAfter = found.faint.endedAfter; };
     notices.ended = [&] { ended = true; };
-    notices.reportReady = [&](const QString&, const QString&) { reported = true; };
+    QString page;
+    notices.reportReady = [&](const QString& path, const QString&) { reported = true; page = path; };
     Session session(&context, temp.path(), std::move(notices));
     session.setSource(std::make_unique<DrawnRecording>(stopped ? 200 : 100, light));
     CaptureSettings settings;
@@ -1012,6 +1029,12 @@ void FaintFlashTests::aFlashJustBeforeTheEndHasItsClip()
     std::string problem;
     const auto reader = openRecordingReader(QDir(clips[0].folder).filePath("event.ser").toStdWString(), 30, problem);
     QVERIFY2(reader && reader->frameCount() == (stopped ? 90 : 100), problem.c_str());
+    // Too few frames are left to judge the light, and everything says so.
+    const int after = stopped ? 9 : 19;
+    QCOMPARE(endedAfter, std::optional(after));
+    QVERIFY2(list.contains(QString(" ended_after=%1 ").arg(after)), qPrintable(list));
+    QVERIFY(text(QDir(clips[0].folder).filePath("event.txt")).contains(QString(" faint_ended_after=%1 ").arg(after)));
+    QVERIFY(text(page).contains(QString("Only %1 frames after it.").arg(after)));
 }
 
 // Without room for the frames that the search needs, a find cannot have a clip.

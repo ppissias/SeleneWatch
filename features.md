@@ -2026,7 +2026,7 @@ Both rough steps named the error that was set, to a tenth of a degree. The six a
 | Colour | Unchanged: the search needs a mono camera. |
 | Frame path | Unchanged: the source thread only takes frames from memory. The search has its own thread. |
 | Memory and disk | See the table. If the additional frames do not fit, a message says so when the watch starts, and the report and `session.txt` keep it. |
-| Ending | Monitoring and a group watch both wait for the search to see its last frames, 40 frames at most. A flash from before the end of a group watch is still sent. One from after it is not. |
+| Ending | Monitoring and a group watch both wait for the search to see its last frames, 40 frames at most. A flash from before the end of a group watch is still sent. One from after it is not. When Monitoring or a recording ends with fewer than 27 frames after a find, it is saved with a remark and not sent (see [below](#finds-at-the-very-end)). |
 | More than one | Each find has its own moment, notice and report, also in one clip. |
 | Group watch | The messages are the same as before, so the server and older stations need no change. Their `peak_sigma` is the sender's own measure, which the protocol now says. |
 | Output | Report, MANUAL, FLASH_DETECTION, the group documents and two pictures are updated. |
@@ -2041,11 +2041,18 @@ The search decides 40 frames after a flash, so its message leaves 1.3 to 1.6 s a
 
 Only the memory can make this shorter. It is a quarter of the **RAM ceiling**, 512 MB at the start: calculated, that is 10 s of a 1280 × 960 camera with 8 bits at 30 frames a second, 7 s with 16 bits, and 2 s of a 1920 × 1080 camera with 16 bits at 60. When it is less than the check needs, the **Client** tab now says so.
 
+### Finds at the very end
+
+The complete test run showed that finds from the last frames of a recording can be wrong. In a real recording of a drifting Moon, two spots that were not the test flash were listed, with 8 to 10 frames after them. The search looks whether light stays or flickers in the frames after it, and needs at least 27 for that. When the frames ended earlier, it left this check out and said nothing about it.
+
+**Decision of the maintainer (28 December 2026):** such a find keeps its clip. `faint.txt`, `event.txt`, the report and the picture of the clip say how many frames there were after it, and the group does not hear of it. A partner's report still finds the flash, because that check has rules of its own.
+
 ### What follows from it
 
 - **A flash can become "confirmed" that was "found when told" before.** Two small telescopes that both find it by their own faint search now both report it.
 - **Large cameras need a higher RAM ceiling.** With the 2 GiB of the start and 16 bits, about 33 frames of a 6-megapixel camera and 23 of a 9-megapixel one fit into the history (calculated). The search needs 46. Its finds then have no clip and are not sent, and the message at the start says it.
 - **A star beside the Moon that flickers for hours** can fill many clips, as it does with the live detection. A mask helps.
+- **Every clip is saved about 46 frames later,** also one of the live detection, because a faint find can still belong to it. At 25 frames a second that is 2 seconds, with exposures of one second about 46.
 
 ### What was tested
 

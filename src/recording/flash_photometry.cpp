@@ -253,9 +253,9 @@ try
     };
     // Feature-104: a find of the faint search has the same worksheet.
     const auto hasSheet = [&isFlash](const ClipTrigger& t) { return isFlash(t) || t.kind == TriggerKind::Faint; };
-    // A group is not told about a test flash, nor about the rest of a flash
-    // that the clip before already holds.
-    const auto isReportable = [](const ClipTrigger& t) { return !t.testFlash && !t.continuesPreviousClip; };
+    // A group is not told about a test flash, the rest of a flash that the clip
+    // before already holds, or a faint find at the very end of the frames.
+    const auto isReportable = [](const ClipTrigger& t) { return !t.testFlash && !t.continuesPreviousClip && !t.faint.endedAfter; };
     const auto sigma = [](const ClipTrigger& t) { return t.kind == TriggerKind::Faint ? t.faint.score : t.peakSigma; };
     // The strongest flash of each moment, with the one that the group heard of
     // first. A find of the faint search stands for a moment only when the live

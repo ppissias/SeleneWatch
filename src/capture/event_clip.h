@@ -29,6 +29,9 @@ struct FaintFind
     double heightAdu{0}, backgroundAdu{0}, widthPixels{0};
     int framesLit{1};
     std::chrono::nanoseconds litBefore{}; // From its first lit frame to the brightest one, which is the trigger's.
+    // Set when the watch or the recording ended this many frames after it, too
+    // soon to judge the light. Such a find is saved, and no group hears of it.
+    std::optional<int> endedAfter;
 };
 
 // One candidate inside a clip.

@@ -172,6 +172,7 @@ QString triggerFields(const ClipTrigger& trigger)
                 " faint_width_px=%6 faint_frames_lit=%7 faint_lit_before_ms=%8").arg(f.id, 3, 10, QChar('0')).arg(f.score, 0, 'f', 1).arg(f.framesSummed)
             .arg(f.heightAdu, 0, 'f', 1).arg(f.backgroundAdu, 0, 'f', 1).arg(f.widthPixels, 0, 'f', 1).arg(f.framesLit)
             .arg(std::chrono::duration_cast<std::chrono::milliseconds>(f.litBefore).count());
+        if (f.endedAfter) text += QString(" faint_ended_after=%1").arg(*f.endedAfter);
         text += QString(" peak=(%1,%2) box=(%3,%4,%5,%6)").arg(trigger.peakX).arg(trigger.peakY)
             .arg(trigger.boxX).arg(trigger.boxY).arg(trigger.boxWidth).arg(trigger.boxHeight);
         text += stabilizationFields(trigger) + sensorOffsetField(trigger);
@@ -305,10 +306,11 @@ QStringList overviewCaption(const EventClip& clip, bool duringCorrection)
     if (manual)
         lines << QString("Requested at %1 · K %2").arg(captionTime(featured->requestedAt)).arg(featured->settings.sigma, 0, 'g', 4);
     else if (faint)
-        lines << QString("Score %1 · %2 ADU above a background of %3 · %4 px wide at (%5, %6)%7")
+        lines << QString("Score %1 · %2 ADU above a background of %3 · %4 px wide at (%5, %6)%7%8")
             .arg(featured->faint.score, 0, 'f', 1).arg(featured->faint.heightAdu, 0, 'f', 1)
             .arg(featured->faint.backgroundAdu, 0, 'f', 1).arg(featured->faint.widthPixels, 0, 'f', 1)
-            .arg(featured->peakX).arg(featured->peakY).arg(frameSuffix);
+            .arg(featured->peakX).arg(featured->peakY).arg(frameSuffix,
+                featured->faint.endedAfter ? QString(" · only %1 frames after it").arg(*featured->faint.endedAfter) : QString());
     else if (large)
         lines << QString("%1% of the frame at K at once, median difference %2 ADU%3 · K %4")
             .arg(100 * featured->share, 0, 'f', 1).arg(featured->medianDifferenceAdu, 0, 'f', 1).arg(frameSuffix)

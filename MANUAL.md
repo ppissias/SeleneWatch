@@ -1088,7 +1088,11 @@ Each find gets a normal clip of the whole picture, with the place on the Moon, t
 - **Your group** gets your find as it gets [every other flash](#watch-lunar-flashes-together-experimental), about two seconds after it. When the live detection has already reported the flash, it is not sent again.
 - **Disk:** a clip has the size of any other. With a camera of 1280 × 960 pixels at 30 frames a second and 8 bits that is about 300 MB. There is no limit on their number, only the **Disk reserve**. As for every other clip, Monitoring ends when it is reached.
 
-**The search decides 40 frames after the flash.** At 25 frames a second that is 1.6 seconds, at 8 frames a second 5 seconds. When you stop Monitoring, the program first looks at the last frames.
+**The search decides 40 frames after the flash.** At 25 frames a second that is 1.6 seconds, at 8 frames a second 5 seconds.
+
+- **Every clip is saved about 46 frames later than without the search,** also one of the standard detection, because a faint find can still belong to it. At 25 frames a second that is 2 seconds, with exposures of one second about 46.
+- **Below 4 frames a second your group hears of a faint find too late** to look for it in the frames of the last 10 seconds.
+- **When Monitoring or a recording ends,** the search first looks at the last frames. With fewer than 27 frames after a spot it cannot see whether its light stays or flickers. Such a find has its clip and the remark "Only 8 frames after it" in the report, and your group does not hear of it.
 
 **It needs more memory.** SeleneWatch keeps about 46 frames more than your **Pre-event history**, within the **RAM ceiling** (**Settings → Capture & storage…**). If they do not fit, a message says so when the watch starts:
 

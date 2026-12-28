@@ -404,6 +404,7 @@ private slots:
     void stopWaitsForACheck();
     void onlyTheRealFlashIsAnnounced();
     void aFlashOnlyOfTheFaintSearchIsAnnounced();
+    void aFaintFindAtTheVeryEndIsNotAnnounced();
 };
 
 // Every way in which a hosted watch ends.
@@ -1620,6 +1621,26 @@ void WindowCheckTests::aFlashOnlyOfTheFaintSearchIsAnnounced()
     QTRY_COMPARE_WITH_TIMEOUT(cancelled.count(), 1, 20000);
     QTRY_COMPARE_WITH_TIMEOUT(finds().count("result=own"), 2, 5000);
     QCOMPARE(announced.count(), 1);
+}
+
+// It has a clip, but nobody can say yet whether its light stays.
+void WindowCheckTests::aFaintFindAtTheVeryEndIsNotAnnounced()
+{
+    auto detection = savedDetectionSettings(Watch::MoonFlashes);
+    detection.sigma = 25;
+    saveDetectionSettings(Watch::MoonFlashes, detection);
+    saveFaintSearch(true);
+    ObservingWindow observer;
+    QVERIFY(observer.open(215, 200, 33, {13.5, 5.5, 320, 240})); // The recording ends after the flash.
+    QSignalSpy announced(&observer.partner, &CollabClient::remoteNoticeReceived);
+    const auto list = [&observer] {
+        QDirIterator it(observer.directory.path(), {QStringLiteral("faint.txt")}, QDir::Files, QDirIterator::Subdirectories);
+        return it.hasNext() ? readFile(it.next()) : QByteArray();
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(list().contains("result=own"), 20000);
+    QVERIFY2(list().contains(" ended_after="), list().constData());
+    QTest::qWait(3000);
+    QCOMPARE(announced.count(), 0);
 }
 
 void HostWatchEndTests::theHostsWatchEndsOnce_data()

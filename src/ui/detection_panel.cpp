@@ -1642,8 +1642,8 @@ void DetectionPanel::onDeleteProfileClicked()
 
 DetectionOverlay DetectionPanel::overlay() const
 {
-    const QVariant data = overlay_->currentData();
-    return data.isValid() ? static_cast<DetectionOverlay>(data.toInt()) : DetectionOverlay::None;
+    const QVariant chosen = overlay_->currentData();
+    return chosen.isValid() ? static_cast<DetectionOverlay>(chosen.toInt()) : DetectionOverlay::None;
 }
 QImage DetectionPanel::overlayImage() const { return overlayImage_; }
 

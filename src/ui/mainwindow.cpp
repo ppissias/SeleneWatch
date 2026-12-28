@@ -5752,10 +5752,11 @@ void MainWindow::onFlashCandidatesDetected(const std::vector<DetectionSummary>& 
 }
 
 // The faint search decides a good second after the flash. The group hears of a
-// find like of any other flash, and of each moment once.
+// find like of any other flash, and of each moment once. One with too few frames
+// after it can as well be light that stays or flickers.
 void MainWindow::onFaintFlashFound(const ClipTrigger& found, FlashMoment moment, std::chrono::milliseconds ago)
 {
-    if (found.testFlash || watch_ != Watch::MoonFlashes || !collabDialog_) return;
+    if (found.testFlash || found.faint.endedAfter || watch_ != Watch::MoonFlashes || !collabDialog_) return;
     if ((flashesEpisode_.active && flashesEpisode_.moment == moment) || collabDialog_->reportedAtOnce(moment)) return;
     PendingCollabFlashEpisode flash;
     flash.moment = moment;
