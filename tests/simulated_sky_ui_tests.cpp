@@ -376,7 +376,8 @@ void SimulatedSkyUiTest::solvesWhereTheSimulatorPoints()
         QTimer::singleShot(0, qobject_cast<QDialog*>(settings->window()), &QDialog::reject);
     });
     driver.start(300);
-    QTimer::singleShot(30000, dome.window.get(), [&] { for (QWidget* open : QApplication::topLevelWidgets()) if (auto* dialog = qobject_cast<QDialog*>(open); dialog && dialog->isModal()) dialog->reject(); });
+    // The first solve reads the star files from the disk, which can take far longer than the 15 s of the next ones.
+    QTimer::singleShot(90000, dome.window.get(), [&] { for (QWidget* open : QApplication::topLevelWidgets()) if (auto* dialog = qobject_cast<QDialog*>(open); dialog && dialog->isModal()) dialog->reject(); });
     for (QAction* action : dome.window->findChildren<QAction*>())
         if (action->text().startsWith("Configure plate solving")) { action->trigger(); break; }
     driver.stop();
