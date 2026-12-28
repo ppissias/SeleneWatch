@@ -17,10 +17,11 @@
 // Estimator priority (Stage 1 benchmark):
 //   1. The observer's active Feature Lock region (when provided), reusing
 //      FeatureLock::find at full frame rate.
-//   2. Otherwise automatic: clipped-limb DiskCentroid for isolated bright disks
+//   2. Otherwise automatic: clipped-limb DiskCentroid for an isolated bright disk
 //      surrounded by dark sky that is too small to be the Moon (planets), or a
 //      FeatureLock of nearly the whole picture (Feature-115). The picture's
-//      most detailed small patch stands in when that does not lock.
+//      most detailed small patch stands in when that does not lock. A larger disk
+//      is never held by its middle: without a lock on its surface there is none.
 //
 // Failure handling:
 //   - Transient loss (<= graceSeconds) or implausible single-frame jump

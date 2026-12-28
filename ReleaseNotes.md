@@ -111,6 +111,8 @@ So far this has only been validated in simulations, not in a real field test wit
 
 - **Lock coverage in the nightly report.** The report said that guiding had held the Moon 0% of the time, even when it had held it all night, and it never counted a lost lock. Both numbers are now right.
 - **Burnt-out ground in RAW16.** Cameras with 12 bits burn out slightly below the highest value of a 16-bit file. **Measure** showed 0% burnt out there, and a lock box could be set on ground without any detail.
+- **The Moon on a large sensor.** With a picture of 3008 × 3008 pixels, for example, the stabilization and the automatic guiding box could take the Moon for a planet and follow the middle of its light, which moves with the brightness. They now follow its ground, as on smaller sensors.
+- **A planet lost in guiding.** With a lock box of about 590 to 640 pixels, guiding could refuse a planet although nothing had changed. With one of more than about 510 pixels, it could fail to find the planet again after a cloud.
 - **The legend of the preview flickered** while stabilization was on. It now always lists the automatic box and the excluded edge.
 - **Switching to a Sky watch in Preview.** With stabilization on, the Moon watch's settings stayed at work while the window showed those of the Sky watch.
 - **What is being saved.** The badge at the top right now names the event clips and the recording of every frame separately, and says so when a recording has failed.

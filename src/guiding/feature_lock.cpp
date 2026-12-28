@@ -116,10 +116,10 @@ bool FeatureLock::isIsolatedDisk(const Frame& frame, LockRegion region)
 
 bool FeatureLock::isPlanet(const Frame& frame)
 {
-    // A disk this large, and at least half as large as the picture, is the Moon or the Sun.
+    // The Moon and the Sun are larger than this, on a large sensor too.
     constexpr int moonDiameter = 600;
     const auto disk = isolatedDisk(frame, {0, 0, frame.width, frame.height});
-    return disk && std::max(disk->width, disk->height) < std::max(moonDiameter, std::min(frame.width, frame.height) / 2);
+    return disk && std::max(disk->width, disk->height) < moonDiameter;
 }
 
 int FeatureLock::wideMargin(const Frame& frame)
@@ -303,7 +303,8 @@ DiskCentroidSample FeatureLock::measureDiskCentroid(const Frame& frame, LockRegi
     }
     out.cx = sumWX / sumW;
     out.cy = sumWY / sumW;
-    out.weight = sumW;
+    // In pixels of the camera: a search of another size may count only every second one.
+    out.weight = sumW * stride * stride;
     if (out.cx < x0 + 3.0 || out.cx > x1 - 4.0 || out.cy < y0 + 3.0 || out.cy > y1 - 4.0)
     {
         out.edgeClipped = true;

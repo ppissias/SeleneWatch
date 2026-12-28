@@ -156,7 +156,6 @@ bool FrameStabilizer::initEstimator(const Frame& frame, std::optional<LockRegion
     initialized_ = false;
     method_ = StabilizationMethod::None;
     source_ = StabilizationSource::None;
-    const bool isolatedFrame = FeatureLock::isIsolatedDisk(frame);
     const bool byMiddle = FeatureLock::isPlanet(frame);
     // Harmonised with FeatureLock: a guiding box drawn around an isolated
     // planet/disk uses DiskCentroid (rotation-invariant); a guiding box on
@@ -182,7 +181,8 @@ bool FrameStabilizer::initEstimator(const Frame& frame, std::optional<LockRegion
         initialized_ = true;
         return true;
     }
-    if (initFeatureLock(frame, std::nullopt) || (isolatedFrame && initDiskCentroid(frame)))
+    // Never the middle of a larger disk. Its surface is tried again on the next frame.
+    if (initFeatureLock(frame, std::nullopt))
     {
         initialized_ = true;
         return true;
@@ -566,7 +566,7 @@ void FrameStabilizer::populateLockBounds(FrameShift& shift) const
     {
         const double cx = refCx_ + shift.dx;
         const double cy = refCy_ + shift.dy;
-        const int radius = std::clamp(static_cast<int>(std::lround(std::sqrt(refWeight_ / 3.14159265358979) * 1.15)), 24, 240);
+        const int radius = std::max(static_cast<int>(std::lround(std::sqrt(refWeight_ / 3.14159265358979) * 1.15)), 24);
         shift.lockX = static_cast<int>(std::lround(cx)) - radius;
         shift.lockY = static_cast<int>(std::lround(cy)) - radius;
         shift.lockWidth = radius * 2;

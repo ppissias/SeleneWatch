@@ -135,6 +135,8 @@ private slots:
     void frameStabilizerHandlesOcclusionCloudsAndRecenter();
     void faintGroundIsHeldByNearlyTheWholePicture();
     void aWholeMoonIsHeldByItsSurface();
+    void aMoonOnALargeSensorIsNoPlanet();
+    void anOverexposedMoonIsLockedAsSoonAsItsSurfaceShows();
     void automaticTrackingKeepsTheShortFlashSearchable();
     void enhancedFlashAdmissionAndCapture();
     void enhancedShadowAdmissionAndCapture();
@@ -2633,10 +2635,77 @@ void DetectionTest::aWholeMoonIsHeldByItsSurface()
     }
     QVERIFY2(worst < 0.4, qPrintable(QString("a Moon that stands still moved by %1 px").arg(worst)));
 
-    // A planet turns, and stays with its middle.
-    FrameStabilizer planet;
-    const auto r = planet.step(faintMoon(0, 960, 960, 480, 480, 150, 60, 0, 0), 1.0 / 30.0);
-    QCOMPARE(r.shift.method, StabilizationMethod::DiskCentroid);
+    // A planet turns, and stays with its middle. The box shown is as large as the planet.
+    for (const int radius : {150, 280})
+    {
+        Frame frame = faintMoon(0, 960, 960, 480, 480, radius, 0, 0, 0);
+        for (int y = 0; y < 960; ++y)
+            for (int x = 0; x < 960; ++x)
+                if (std::hypot(x - 480, y - 480) < radius) frame.data[static_cast<size_t>(y) * 960 + x] = 185;
+        FrameStabilizer planet;
+        const auto r = planet.step(frame, 1.0 / 30.0);
+        QCOMPARE(r.shift.method, StabilizationMethod::DiskCentroid);
+        QVERIFY2(std::abs(r.shift.lockWidth - 2.3 * radius) < 8, qPrintable(QString("a planet of %1 px has a box of %2").arg(2 * radius).arg(r.shift.lockWidth)));
+    }
+}
+
+// Feature-140: half of a large sensor is more than the whole Moon. A crescent there counted
+// as a planet, or did not, as it stood a few pixels higher or lower.
+void DetectionTest::aMoonOnALargeSensorIsNoPlanet()
+{
+    for (const double y : {1504.0, 1528.0})
+    {
+        FrameStabilizer stabilizer;
+        for (uint64_t i = 0; i < 4; ++i)
+        {
+            const Frame frame = faintMoon(i, 3008, 3008, 1504, y, 742, 60 + 6.0 * (i % 3), 0, 0);
+            if (i == 0) QVERIFY(FeatureLock::isIsolatedDisk(frame) && !FeatureLock::isPlanet(frame));
+            const auto r = stabilizer.step(frame, 1.0 / 30.0);
+            QCOMPARE(r.shift.state, StabilizationState::Locked);
+            QCOMPARE(r.shift.method, StabilizationMethod::FeatureLock);
+            QVERIFY(r.shift.lockWidth > 2600 && r.shift.lockHeight > 2600);
+            QVERIFY2(std::hypot(r.shift.dx, r.shift.dy) < 1, qPrintable(QString("a Moon that stands still moved by %1, %2 px").arg(r.shift.dx).arg(r.shift.dy)));
+        }
+    }
+    // Smaller than half of the shorter side, and the Moon all the same. A planet in a small region stays one.
+    QVERIFY(!FeatureLock::isPlanet(faintMoon(0, 3096, 2080, 1548, 1040, 420, 60, 0, 0)));
+    QVERIFY(FeatureLock::isPlanet(faintMoon(0, 400, 400, 200, 200, 110, 60, 0, 0)));
+}
+
+void DetectionTest::anOverexposedMoonIsLockedAsSoonAsItsSurfaceShows()
+{
+    const auto moon = [](uint64_t index, bool burnt) {
+        Frame frame = faintMoon(index, 960, 960, 480, 480, 425, 60, 0, 0);
+        if (burnt)
+            for (int y = 0; y < 960; ++y)
+                for (int x = 0; x < 960; ++x)
+                    if (std::hypot(x - 480, y - 480) < 425) frame.data[static_cast<size_t>(y) * 960 + x] = 255;
+        return frame;
+    };
+    FrameStabilizer stabilizer;
+    uint64_t index = 0;
+    for (; index < 5; ++index)
+    {
+        const auto r = stabilizer.step(moon(index, true), 1.0 / 30.0);
+        QCOMPARE(r.shift.state, StabilizationState::LostFallback);
+        QCOMPARE(r.shift.mode, ShiftMode::Off);
+        QCOMPARE(r.shift.method, StabilizationMethod::None);
+    }
+    int locked = -1;
+    for (int i = 0; i < 10; ++i)
+    {
+        const auto r = stabilizer.step(moon(index++, false), 1.0 / 30.0);
+        if (locked < 0 && r.shift.state == StabilizationState::Locked)
+        {
+            locked = i;
+            QVERIFY(r.resetDetector);
+            QCOMPARE(r.logEvent, std::string("registration_locked method=feature_lock"));
+        }
+        if (locked < 0) continue;
+        QCOMPARE(r.shift.method, StabilizationMethod::FeatureLock);
+        QVERIFY(r.shift.lockWidth > 800 && std::hypot(r.shift.dx, r.shift.dy) < 1);
+    }
+    QVERIFY2(locked >= 0 && locked <= 5, qPrintable(QString("locked after %1 frames").arg(locked)));
 }
 
 void DetectionTest::nonDiskStationarySceneUsesFeatureLockWithoutJumping()

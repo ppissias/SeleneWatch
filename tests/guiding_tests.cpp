@@ -1248,6 +1248,53 @@ private slots:
         QVERIFY2(mCloudy.reason.find("area") != std::string::npos, mCloudy.reason.c_str());
     }
 
+    // Feature-140: a search area of more than 640 pixels counts every second pixel only. The
+    // disk is then no smaller than it was in the box, whatever the size of the box.
+    void aPlanetKeepsItsAreaInASearchOfAnySize()
+    {
+        const auto planet = [](double lit = 1) {
+            auto frame = std::make_shared<Frame>();
+            frame->width = frame->height = 960;
+            frame->data.assign(960 * 960, 6);
+            for (int y = 0; y < 960; ++y)
+                for (int x = 0; x < 960; ++x)
+                    if (std::hypot(x - 480, y - 480) < 150 && x < 330 + 300 * lit) frame->data[static_cast<size_t>(y) * 960 + x] = 185;
+            return frame;
+        };
+        const auto still = planet(), halfLit = planet(0.5);
+        for (const int side : {540, 580, 620, 660})
+        {
+            std::string refusal;
+            const auto lock = FeatureLock::take(*still, {480 - side / 2, 480 - side / 2, side, side}, refusal);
+            QVERIFY2(lock && lock->method() == LockMethod::DiskCentroid, refusal.c_str());
+            for (const int radius : {LockTracker::kTrackRadius, LockTracker::kSearchRadius})
+            {
+                const LockMatch match = lock->find(*still, 0, 0, radius);
+                QVERIFY2(match.valid, qPrintable(QString("box %1, search %2: %3").arg(side).arg(radius).arg(match.reason.c_str())));
+                QVERIFY(std::hypot(match.dx, match.dy) < 0.6);
+                const LockMatch dimmed = lock->find(*halfLit, 0, 0, radius);
+                QVERIFY(!dimmed.valid && dimmed.reason.find("area") != std::string::npos);
+            }
+        }
+
+        // Automatic guiding holds it by its middle, and the Moon on a large sensor by its surface.
+        LockTracker tracker;
+        QVERIFY2(tracker.lockAutomatically(*still), tracker.status().message.c_str());
+        QCOMPARE(tracker.status().method, LockMethod::DiskCentroid);
+        Frame moon;
+        moon.width = moon.height = 3008;
+        moon.data.assign(size_t{3008} * 3008, 6);
+        for (int y = 762; y < 2246; ++y)
+            for (int x = 762; x < 2246; ++x)
+            {
+                const double u = (x - 1504) / 742.0, v = (y - 1504) / 742.0;
+                if (u * u + v * v < 1) moon.data[static_cast<size_t>(y) * 3008 + x] = u > 0.1 * std::sqrt(1 - v * v) ? 185 : 18;
+            }
+        QVERIFY2(tracker.lockAutomatically(moon), tracker.status().message.c_str());
+        QCOMPARE(tracker.status().method, LockMethod::FeatureLock);
+        QVERIFY(tracker.status().region.width > 2600 && tracker.status().automatic);
+    }
+
     // Multi-hour lunar guiding: LockTracker refreshes its Feature Lock template
     // only after sustained gentle decay in [0.72, 0.85), preserving sub-pixel offset.
     void lockTrackerRefreshesTemplateOnGentleDecay()
