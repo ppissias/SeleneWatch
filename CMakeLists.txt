@@ -625,7 +625,7 @@ set_tests_properties(lunar_atlas PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscre
 # Run by hand, with an explicit input and output path; never part of CTest.
 add_executable(SeleneWatchProbe tools/recording_probe.cpp tools/detection_probe.cpp tools/rearming_probe.cpp tools/translation_estimator.cpp
     tools/lock_probe.cpp tools/guide_probe.cpp tools/pulse_probe.cpp tools/overview_probe.cpp tools/darkening_probe.cpp
-    tools/stabilize_bench.cpp tools/star_drift_probe.cpp tools/flash_bench.cpp tools/tile_bench.cpp tools/faint_probe.cpp)
+    tools/stabilize_bench.cpp tools/star_drift_probe.cpp tools/flash_bench.cpp tools/tile_bench.cpp tools/faint_probe.cpp tools/load_probe.cpp)
 # The probes include each other as "tools/…", from the repository root.
 target_include_directories(SeleneWatchProbe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_include_directories(SeleneWatchProbe SYSTEM PRIVATE ${OpenCV_INCLUDE_DIRS})

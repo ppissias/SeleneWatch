@@ -15,6 +15,7 @@
 #include "tools/star_drift_probe.h"
 #include "tools/tile_bench.h"
 #include "tools/faint_probe.h"
+#include "tools/load_probe.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
@@ -55,6 +56,11 @@ int main(int argc, char** argv)
     if (mode == "faint-search")
     {
         try { return runFaintProbe(args); }
+        catch (const std::exception& ex) { err << ex.what() << '\n'; return 1; }
+    }
+    if (mode == "camera-load")
+    {
+        try { return runLoadProbe(args); }
         catch (const std::exception& ex) { err << ex.what() << '\n'; return 1; }
     }
     if (mode == "overview" || mode == "darkening" || mode == "iss" || mode == "stabilize-bench" || mode == "star-drift"
