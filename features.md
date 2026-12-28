@@ -1067,6 +1067,61 @@ The sum reads about 1.8 times as much. The search needs a score of 7, so in a st
 
 **Not tried:** a faint find that an automatic flash joins later, 16 bits, and real clips.
 
+### Independent review of Feature-135 (28 December 2026)
+
+**Recommendation.** Proceed with rise-only faint overviews, small pictures centred on the find, **Flash evidence** open by default and the original search readings. Keep the decision to leave out a second fit. The search explains why a candidate was saved. The existing 3 px fit gives a useful comparison. Reconsider another fit only if real observations after Feature-133 show a recurring discrepancy away from hot pixels.
+
+The four refinements below are recommendations for implementation. They leave the detection thresholds, candidate selection, `flash_support_N`, report filters and group notices unchanged.
+
+#### 1. Distinguish the detection window from the duration of the light
+
+**When.** A faint find wins on the sum of three frames. Eight of the ten separate faint finds reviewed in the simulated watch did so.
+
+**Effect.** The observer could read “three lit frames” as three separate measurements above threshold. In [FaintFlashSearch::see](src/detection/faint_flash_search.cpp), `before` is at least `summed - 1`. Then `decide()` includes those frames in `framesLit`. The duration estimate therefore includes the winning window even when each individual reading is below the single-frame threshold.
+
+**Reproduced.** Compare `light`, `frames_summed` and `frames_lit` in the 28 December simulated watch's `faint/faint.txt` with the corresponding triggers in `event.txt`. The combined score uses its own noise estimate.
+
+| Find | First reading | Second reading | Logged frame | Combined score | Recorded frames lit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 001 | 4.8 σ | 3.8 σ | 4.2 σ | 7.1 | 3 |
+| 007 | 5.6 σ | 5.3 σ | 3.3 σ | 7.7 | 3 |
+| 016 | 4.4 σ | 4.7 σ | 5.2 σ | 8.0 | 3 |
+| 017 | 3.1 σ | 4.4 σ | 4.5 σ | 7.1 | 3 |
+
+**Proposed fix.** Label the frames used for detection, the search's estimate of how long the light lasted and the aperture light curve's continuous 3 σ range separately. For a faint-only overview replace “Around the peak at K …” in [clip_overview.cpp](src/recording/clip_overview.cpp) with the find ID, score and actual frame numbers. K belongs to the live detector. Also check the reverse case, find 012, which scored on one frame and had two recorded as lit.
+
+#### 2. Keep the original search readings visible when the neighbour check fails
+
+**When.** A clip ends soon after a flash, has a gap near it or contains too few background frames.
+
+**Effect.** If the new readings are drawn inside the existing seven-picture display, the observer can lose the explanation of the trigger even though the search measured it.
+
+**Code check.** [flashNeighbours](src/recording/flash_neighbours.cpp) requires three consecutive frames on each side and at least 24 background frames. [showNeighbours](src/recording/flash_review.html) returns immediately on `n.reason`. Test with a saved faint find followed by only two frames, then with a gap immediately before the trigger.
+
+**Proposed fix.** Render the find ID, score, search and fitted widths, and available readings with their source frame numbers before the neighbour check can return. Keep the reason for the missing comparison visible. Match readings to tiles by frame number. A frame skipped by the live faint search can still be in the clip. Leave missing readings blank and preserve the original score.
+
+#### 3. Use one find for the overview, caption and peak preview
+
+**When.** A faint-only clip contains several finds and a later one has a higher score at another position.
+
+**Effect.** The caption can describe a different flash from the one in the small pictures or peak preview.
+
+**Code check.** In [event_writer.cpp](src/recording/event_writer.cpp), `overviewCaption()` chooses the strongest faint find, `overviewRequest()` anchors on the first, and the fallback for `02_event_peak.png` compares bright-pixel counts. Those counts do not rank faint finds. The simulated clip containing 001, 002 and 003 demonstrates multiple finds in one clip. Their printed scores tie. To expose the mismatch, give the last, distant find a higher score in a test.
+
+**Proposed fix.** Select the highest-scoring faint find once for a faint-only clip, keeping the first on an exact tie. Carry its ID, position, frame and width through the caption, strip, run description, preview and GIF. Keep the other marks and individual analyses. Check both trigger orders in mixed clips and retain the automatic peak when present.
+
+#### 4. Identify overlap in the neighbour comparisons
+
+**When.** The three-frame score includes the two frames just before the logged frame in the seven-picture strip.
+
+**Effect.** The preceding average and plot contain part of the detection. The brighter immediate neighbour can itself be a contributor. Calling all six surrounding frames “quiet” can make this look like independent support.
+
+**Reproduced.** Compare frames 3460–3462 for finds 016 and 017 with `neighbours.sequence` in each saved analysis. Both strips cover 3459–3465. [flash_neighbours.cpp](src/recording/flash_neighbours.cpp) includes 3460 and 3461 in the preceding average and compares 3461 with 3463 for the neighbour rating. The two finds have different readings at the same frame numbers.
+
+**Proposed fix.** Mark the contributing frames on both picture rows and the plot. Label any overlap with **Mean before** and **Neighbouring light**. Say “six surrounding frames” in the [display scale explanation](src/recording/flash_review.html). Keep the measurements and ratings as they are. Check that the marks and readings stay with the correct find when two share a frame.
+
+**Review scope.** Checked the source, journal, clip metadata and all ten saved faint analysis pages from the simulated watch. The proposed display changes, live skips, a stronger later find, 16-bit input and real recordings still need implementation tests.
+
 ## Feature-136 — Export a flash candidate for the LIF website
 
 **Proposed on 28 December 2026.** The observer chooses a flash in the report, checks the evidence in SeleneWatch and saves one ZIP to upload by hand to the Lunar Impact Flashes (LIF) website. Confirm the import rules with LIF before calling the file ready to upload.
