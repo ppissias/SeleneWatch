@@ -21,6 +21,7 @@
 
 #include <QtCore/QDateTime>
 #include <QtCore/QDeadlineTimer>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QSize>
 #include <QtCore/QString>
 #include <QtGui/QImage>
@@ -424,6 +425,7 @@ private:
     void showEvent(QShowEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
     void showClosingProgress();
+    void showClosingSession(const QString& work);
     // Feature-95: a group watch is finished before the program closes.
     void showCollabClosingProgress();
     void stopAfterPartnerChecks(std::function<void()> stop);
@@ -772,6 +774,11 @@ private:
     QLabel* stabilizeLabel_{nullptr};
     QTimer* bufferReadoutTimer_{nullptr};
     QTimer* finishingTimer_{nullptr};
+    // Feature-137: what is still being done after Stop. Shown once each time.
+    QDialog* closingSession_{nullptr};
+    QLabel* closingSessionText_{nullptr};
+    QElapsedTimer closingSince_;
+    bool closingSessionShown_{false};
     QPushButton* recordButton_{nullptr};
     // Whether the Record button is drawn as the red Stop button (Feature-33).
     bool recordButtonStops_{false};
@@ -936,9 +943,11 @@ private:
     double flashesOverlayDriftDx_{0.0};
     double flashesOverlayDriftDy_{0.0};
     bool flashesSolveWasLost_{false};
-    // The camera was opened again, for Monitoring or with other settings: the coordinates
-    // that the observer had are found again once the stabilization holds the Moon.
-    bool flashesSolveAgain_{false};
+    // The coordinates were lost, because a cloud broke the stabilization or the camera was
+    // opened again. Wanted: they are looked for as soon as the stabilization holds the Moon.
+    // Trying: the solver has the picture. There is one try; after it nothing happens by itself.
+    enum class SolveAgain { No, Wanted, Trying };
+    SolveAgain flashesSolveAgain_{SolveAgain::No};
     double flashesLastCumDx_{0.0};
     double flashesLastCumDy_{0.0};
     CollabImageTrack flashesTrack_;

@@ -450,7 +450,7 @@ void Session::closeWatch(const QString& reason, bool resume)
             if (!alive) return;
             --reportsPending_;
             if (done) done(path, error);
-        });
+        }, true);
     });
     writer_.setOutputRoot(eventsRoot());
 }

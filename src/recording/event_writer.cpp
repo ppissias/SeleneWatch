@@ -623,8 +623,9 @@ void EventWriter::waitForFlashSolves()
 QString EventWriter::pendingWork() const
 {
     std::scoped_lock lock(mutex_, flashSolveMutex_);
+    // First, because the report waits for it.
+    if (flashSolveActive_ || !flashSolveQueue_.empty()) return QStringLiteral("Finding the lunar coordinates of the last flash");
     if (busy_ || !queue_.empty()) return QStringLiteral("Writing observation files and reports");
-    if (flashSolveActive_ || !flashSolveQueue_.empty()) return QStringLiteral("Solving saved flash images");
     return {};
 }
 
@@ -898,7 +899,7 @@ void EventWriter::logSessionStart(const StreamInfo& stream, const ObservingSite&
     ready_.notify_one();
 }
 
-void EventWriter::finishReport(QString folder, std::function<void(QString, QString)> finished)
+void EventWriter::finishReport(QString folder, std::function<void(QString, QString)> finished, bool afterSolves)
 {
     {
         std::lock_guard lock(mutex_);
@@ -907,6 +908,7 @@ void EventWriter::finishReport(QString folder, std::function<void(QString, QStri
             Job job;
             job.folder = std::move(folder);
             job.reportFinished = std::move(finished);
+            job.afterSolves = afterSolves;
             queue_.push_back(std::move(job));
             ready_.notify_one();
             return;
@@ -986,6 +988,8 @@ bool EventWriter::duringMountCorrection(std::chrono::system_clock::time_point ti
 
 void EventWriter::shutdown()
 {
+    // First, so that a report still to be written does not wait for them and says so.
+    cancelFlashSolves();
     if (thread_.joinable())
     {
         {
@@ -996,6 +1000,10 @@ void EventWriter::shutdown()
         thread_.join();
     }
     meteorWorker_.waitForDone();
+}
+
+void EventWriter::cancelFlashSolves()
+{
     std::deque<PendingFlashSolve> cancelledJobs;
     {
         std::lock_guard<std::mutex> lock(flashSolveMutex_);
@@ -1116,6 +1124,7 @@ void EventWriter::writeQueuedJobs(std::stop_token stopToken)
             try
             {
                 meteorWorker_.waitForDone();
+                if (job.afterSolves) waitForFlashSolves();
                 path = writeNightlyReport(job.folder, error);
             }
             catch (const std::exception& ex)

@@ -483,7 +483,7 @@ The **Ends** row above the image says when Monitoring or a time-lapse will end b
 - **When it ends:** at a local time; after a duration; **at dawn**, when the Sun rises above an altitude (−10° unless you change it); or, for the Moon, **when the Moon is below** an altitude (10°). Tick any of them: the first one met ends the session. Dawn and the Moon need the site's position ([1.4](#14-your-site-and-instrument)).
 - **What the mount does then** (with a mount connected): **Stops tracking** or **Keeps tracking**. SeleneWatch asks the first time. On a German equatorial mount, hours of tracking unattended can turn the telescope into the pier, so if it keeps tracking, set the limits in the mount's driver. It sends no slew and does not park the mount.
 
-A session also ends by itself when the camera fails, when the disk reaches its reserve, or when guiding is lost ([chapter 6](#6-feature-lock-and-guiding)). After capture stops, **Finishing previous session…** shows which files or reports are still being prepared. Start becomes available when that work has finished. **Waiting for mount to stop tracking** blocks mount-dependent starts while the mount command is pending. If its result is uncertain, check the mount and acknowledge the warning. The reason and the mount result are recorded with the session. **When you press Stop yourself**, the mount is left as it is.
+A session also ends by itself when the camera fails, when the disk reaches its reserve, or when guiding is lost ([chapter 6](#6-feature-lock-and-guiding)). After you click **Stop** or **Stop monitoring**, the button says **Closing…** until everything is saved. When that takes longer, a small window says what is still being done, for example finding the place of the last flash on the Moon. The nightly report comes after that, so it has the place of every flash that could be found. You can start again when the button is back. **STOP** for the mount works all the time. **Waiting for mount to stop tracking** blocks mount-dependent starts while the mount command is pending. If its result is uncertain, check the mount and acknowledge the warning. The reason and the mount result are recorded with the session. **When you press Stop yourself**, the mount is left as it is.
 
 ### 1.9 Checking on SeleneWatch from your phone
 
@@ -967,9 +967,9 @@ SeleneWatch can find out which part of the Moon the camera sees. Each flash then
 
 *A real recording of the earthlit Moon after **Determine Lunar Coordinates**. The green line on the right says **Locked**, with the centre of the picture and the size of a pixel on the Moon. The rings and the yellow edge fit the picture.*
 
-The coordinates then follow the drift of the Moon by themselves. If the stabilization breaks, or you change the lock box, SeleneWatch says **Lost**. Click the button again when it has locked.
+The coordinates then follow the drift of the Moon by themselves. They are lost when a cloud breaks the stabilization, or when you change the lock box. SeleneWatch then looks for them **once more by itself**, with the **Solver** you chose, as soon as the stabilization holds the Moon again. If this one try finds nothing, the line says why, and nothing more happens until you click the button.
 
-**You can find them in Preview, before the watch.** **Start monitoring** opens a camera again, and so does a change of its settings that needs a new start. The stabilization then begins anew, and SeleneWatch finds the coordinates again by itself: it adds up another 120 frames, about 12 seconds with a camera of 25 frames a second. Until then the line says so, and a flash is treated as without coordinates. If the second try fails, the line says why, and you can click the button.
+**You can find them in Preview, before the watch.** **Start monitoring** opens a camera again, and so does a change of its settings that needs a new start. The stabilization then begins anew, and SeleneWatch finds the coordinates again by itself: it adds up another 120 frames, about 12 seconds with a camera of 25 frames a second. Until then the line says so, and a flash is treated as without coordinates. Here too there is one try.
 
 **In the report.** The card of an event gives the place of its best flash, for example *at 2.73° N, 6.86° E, 41 km from Triesnecker*. **Event details ↗** has it for each flash, with an estimate of how far it can be off, and says how it was found. The distance is to the centre of the nearest crater with a name in SeleneWatch's list.
 
@@ -983,7 +983,7 @@ The coordinates then follow the drift of the Moon by themselves. If the stabiliz
 | **Local -> SkySolver fallback** | Asks the website skysolver.app if the local maps give no answer | One stretched picture, at most 1280 pixels wide or high |
 | **SkySolver only** | Always asks the website | The same picture |
 
-When the coordinates are found again after a new start, the website gets a new picture if this solver asks it.
+When SeleneWatch looks for the coordinates once more, after a new start or after a cloud, the website gets a new picture if this solver asks it.
 
 The saved video frames are never changed or sent.
 

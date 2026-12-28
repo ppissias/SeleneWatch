@@ -197,7 +197,7 @@ ReadyStep place(const FlashReadyFacts& f)
         break;
     case Place::Lost:
         s.mark = Mark::Again;
-        s.text = "Lost, because the stabilization lost the Moon. Determine them again.";
+        s.text = "Lost, because the stabilization lost the Moon. Determine them again when it holds.";
         break;
     case Place::Unknown:
         if (!f.placeProblem.isEmpty()) s.text = "Not found: " + f.placeProblem;

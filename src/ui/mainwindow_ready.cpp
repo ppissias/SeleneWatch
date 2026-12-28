@@ -117,7 +117,7 @@ FlashReadyFacts MainWindow::flashReadyFacts()
     }
 
     using Place = FlashReadyFacts::Place;
-    f.place = flashesSolveAgain_ || flashesSolveCollecting_ || flashesSolveRunning_ ? Place::Finding : flashesLockedSolve_ ? Place::Known
+    f.place = flashesSolveAgain_ != SolveAgain::No || flashesSolveCollecting_ || flashesSolveRunning_ ? Place::Finding : flashesLockedSolve_ ? Place::Known
         : flashesSolveWasLost_ ? Place::Lost : Place::Unknown;
     f.placeProblem = flashesLastSolveNote_;
     f.checksPartners = collabDialog_ && collabDialog_->checksPartners();

@@ -10143,3 +10143,55 @@ A second AI assistant (Claude Code) reviewed the finished work. One fault and so
 **Seen, but not part of this feature.** The report is written when the watch stops. If the place of the last flash is still being worked out then, its card and its event page keep the text "queued in background", although the **Flash Analysis** page gets the place a moment later. This happens only when the coordinates were not found before the flash. Drawing the report again corrects it. Not changed; the maintainer decides.
 
 All 56 test suites passed.
+
+## Feature-137 — Closing a watch, and coordinates after a cloud
+
+**Status: built (28 December 2026), for 2026.12-04.** Two gaps were left after [Feature-132](#feature-132--the-coordinates-stay-with-the-watch) and the review of [Feature-134](#review-and-fixes-28-december-2026):
+
+- The nightly report was written while the place of the last flash was still being worked out. Its page kept the text "queued in background".
+- After a cloud had broken the stabilization, the coordinates stayed **Lost** until the observer clicked.
+
+### Decisions of the maintainer on Feature-137
+
+1. **Closing.** "When we click stop, it should be obvious to the user that something is still happening, so it should show that it is closing while waiting for the final pending action."
+2. **After a cloud.** "Yes, it should try once, with the configured solver choice(s). After that it should not do anything if it fails."
+
+### How Feature-137 fits
+
+**1. What the observer gets.** After **Stop** or **Stop monitoring**, the button says **Closing…** and a small window says what is still being done. The report comes after that and has the place of every flash. After a cloud, the coordinates come back without a click, if one try finds them.
+
+**2. Where it joins the picture.** `Session::finishingWork` already knows what is pending, and **Start** already waits for it. The report of a watch that ends now also waits for the solver of the saved clips. For the coordinates, the way of Feature-132 after the camera is opened again also serves a broken stabilization.
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | The coordinates are measured afresh, never carried over. The report gives a place, or says why there is none. |
+| Modes and watches | The coordinates belong to Flashes only, in Preview and Monitoring. Closing is the same for all watches. A batch scan waits in the same way, so its reports have the last place too. |
+| Frame path | Only the report of the watch that has just ended waits. A report that is written again later, for example at the end of a group watch, does not, because clips of a new watch could then wait behind it. |
+| Window | Nothing blocks. The small window does not lock the main one, so **STOP** of a mount can always be clicked. |
+| Ending | When the program closes, open solves are cancelled first, and then the report is written. It says so. |
+| Group watch | Until the coordinates are there again, a station works as without them, as today. The end of a group watch does not wait longer. |
+| Privacy | With SkySolver as the solver, one more picture goes to the website after each loss. The manual says so. |
+
+The other rows do not apply.
+
+**4. What could be left out.** No second try, no waiting time to set, and no other rule for a cloud than for a changed lock box: whenever the coordinates are lost while the stabilization is on, there is one try.
+
+### What was built for Feature-137
+
+- **Closing.** `EventWriter::finishReport` has a new choice, `afterSolves`, and `Session::closeWatch` uses it: the report of the watch that ends is written after the open solves of its clips. `Session::finishingWork` names the solve first. `MainWindow::showClosingSession` shows the small window when closing takes longer than 0.7 s. It has no button, does not take the keyboard, and does not lock the main window. The observer can close it; it does not come back for the same Stop.
+- **The start does not wait longer than before.** **Start** already waited for the open solves. Only the report comes later than before, and complete.
+- **Closing the program** cancels the open solves first. The report then says that they were cancelled, no longer "queued in background".
+- **One try.** `flashesSolveAgain_` now has three states: `No`, `Wanted` and `Trying`. A cloud that interrupts the adding up of the 120 frames costs no try, because nothing has been compared yet. Once the solver has the picture, the try counts, also when another cloud interrupts it. When a try has found the coordinates, the next loss has a try of its own.
+- **When the observer switches the stabilization off,** nothing is looked for. The line says **Lost** as before.
+- The same rule now holds after the camera is opened again. Before, a cloud during that solve could start another one.
+
+### Tests for Feature-137
+
+Both go through the real window, in `flash_ready`:
+
+- `afterACloudThereIsOneTry`: a simulated camera whose picture turns dark, five times. The maps in the program find the coordinates again, 13 s after the Moon is back. With **SkySolver only** the picture went to a stand-in on the same computer, never to the website. One try is interrupted by the next cloud and one finds nothing. After neither did a second one follow, also not after another cloud.
+- `closingWaitsForTheLastPlace`: a short recording with a flash half a second before **Stop**. The button says **Closing…**, the window says what is being done, and the report has the place of the flash. With the old order of the report, this test fails with "queued in background".
+
+**Not tried:** real clouds at a telescope, and SkySolver itself after a cloud.

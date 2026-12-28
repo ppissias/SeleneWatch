@@ -1,10 +1,13 @@
 // Feature-131: the list of preparations for a flash watch. First what it says about given
 // facts, then in the real window with the simulated camera.
 
+#include "display/local_lunar_solver.h"
+#include "recording/ser_writer.h"
 #include "ui/cameras/camera_settings_editor.h"
 #include "ui/cameras/simulated_camera_panel.h"
 #include "ui/detection_panel.h"
 #include "ui/flash_ready_dialog.h"
+#include "ui/lunar_atlas_client.h"
 #include "ui/mainwindow.h"
 #include "ui/preview_widget.h"
 
@@ -14,10 +17,14 @@
 #include <QtCore/QSettings>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QUuid>
+#include <QtNetwork/QNetworkAccessManager>
+#include <QtNetwork/QNetworkProxy>
+#include <QtNetwork/QTcpServer>
 #include <QtTest/QtTest>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
+#include <QtWidgets/QDialog>
 #include <QtWidgets/QDockWidget>
 #include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QLabel>
@@ -25,8 +32,10 @@
 #include <QtWidgets/QToolButton>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <functional>
+#include <random>
 
 using Mark = ReadyStep::Mark;
 using Need = ReadyStep::Need;
@@ -73,6 +82,8 @@ private slots:
     void theLightsMeanNothingForARecording();
     void leadsThroughTheWindow();
     void theCoordinatesReachTheReport();
+    void afterACloudThereIsOneTry();
+    void closingWaitsForTheLastPlace();
     void belongsToTheFlashesOnly();
 };
 
@@ -310,7 +321,7 @@ void FlashReadyTest::theCoordinatesReachTheReport()
     window.findChild<QDoubleSpinBox*>("historySeconds")->setValue(1);
     window.findChild<QDoubleSpinBox*>("postSeconds")->setValue(3);
     window.findChild<QPushButton*>("monitoringButton")->click();
-    QVERIFY2(status().startsWith("The camera was opened again."), qPrintable(status()));
+    QVERIFY2(status().startsWith("The stabilization began anew."), qPrintable(status()));
     QTRY_VERIFY2_WITH_TIMEOUT(status().startsWith("Locked ("), qPrintable(status()), 25000);
     qInfo() << "there again after" << timer.elapsed() << "ms:" << status();
 
@@ -373,6 +384,207 @@ void FlashReadyTest::theCoordinatesReachTheReport()
     QVERIFY2(details >= 2, qPrintable(QString::number(details)));
     if (const QString folder = qEnvironmentVariable("SELENEWATCH_READY_PICTURES"); !folder.isEmpty())
         QVERIFY(QFile::copy(report(), folder + "/report.html") || QFile::exists(folder + "/report.html"));
+}
+
+// Feature-137: a cloud breaks the stabilization. The coordinates are looked for once more by
+// themselves. When that finds nothing or is interrupted, nothing more happens until a click.
+void FlashReadyTest::afterACloudThereIsOneTry()
+{
+    QSettings settings;
+    settings.clear();
+    settings.setValue("simulatedCamera/age", 3.1);
+    settings.setValue("simulatedCamera/aperture", 80);
+    settings.setValue("simulatedCamera/focalLength", 380);
+    settings.setValue("guiding/mountKind", 0);
+    QTemporaryDir output;
+    MainWindow window(nullptr, output.path());
+    window.setTestingTools(true);
+    ObservingSite place;
+    place.latitudeDeg = 41.2;
+    place.longitudeDeg = 12.9;
+    place.apertureMm = 80;
+    place.focalLengthMm = 380;
+    window.applySite(place, false, {});
+    // Nothing goes to the website: its way leads to this PC, where nobody answers.
+    QTcpServer nobody;
+    QVERIFY(nobody.listen(QHostAddress::LocalHost));
+    auto* website = window.findChild<LunarAtlasClient*>("flashesLunarClient");
+    auto* network = website ? website->findChild<QNetworkAccessManager*>() : nullptr;
+    QVERIFY(network);
+    network->setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", nobody.serverPort()));
+    int asked = 0;
+    connect(website, &LunarAtlasClient::solveStatusChanged, this, [&](const QString& text) { asked += text.startsWith("Querying"); });
+
+    auto* source = window.findChild<QComboBox*>("sourceComboBox");
+    source->setCurrentIndex(source->findData("simulated"));
+    emit source->activated(source->currentIndex());
+    window.show();
+    auto* camera = window.findChild<SimulatedCameraPanel*>()->controls();
+    camera->setControlValue(0, 40000);
+    window.findChild<QPushButton*>("startButton")->click();
+
+    auto* determine = window.findChild<QPushButton*>("determineLunarCoordsButton");
+    auto* solver = window.findChild<QComboBox*>("flashesLunarSolverCombo");
+    const auto status = [&] { return window.findChild<QLabel*>("lunarCoordsStatusLabel")->text(); };
+    const auto cloud = [&](bool there) { camera->setControlValue(0, there ? 40 : 40000); };
+    const QString waiting = "The stabilization began anew.";
+    const auto choose = [&](LunarAtlasSolverMode mode) { solver->setCurrentIndex(solver->findData(static_cast<int>(mode))); };
+    QTRY_VERIFY2_WITH_TIMEOUT(determine->isEnabled(), qPrintable(status()), 15000);
+    determine->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(status().startsWith("Locked ("), qPrintable(status()), 25000);
+
+    // Found again with the maps in the program.
+    cloud(true);
+    QTRY_VERIFY2_WITH_TIMEOUT(status().startsWith(waiting), qPrintable(status()), 15000);
+    QTest::qWait(500);
+    QVERIFY2(status().startsWith(waiting), qPrintable(status())); // It waits for the Moon.
+    cloud(false);
+    QElapsedTimer timer;
+    timer.start();
+    QTRY_VERIFY2_WITH_TIMEOUT(status().startsWith("Locked ("), qPrintable(status()), 40000);
+    qInfo() << "found again after" << timer.elapsed() << "ms";
+    QCOMPARE(asked, 0);
+
+    // With the solver that the observer chose. Another cloud interrupts the one try.
+    choose(LunarAtlasSolverMode::SkySolverOnline);
+    cloud(true);
+    QTRY_VERIFY2_WITH_TIMEOUT(status().startsWith(waiting), qPrintable(status()), 15000);
+    cloud(false);
+    QTRY_COMPARE_WITH_TIMEOUT(asked, 1, 25000);
+    cloud(true);
+    QTRY_VERIFY2_WITH_TIMEOUT(status().startsWith("Lost"), qPrintable(status()), 15000);
+    cloud(false);
+    QTRY_VERIFY2_WITH_TIMEOUT(determine->isEnabled(), qPrintable(status()), 25000);
+    QTest::qWait(1500);
+    QVERIFY2(status().startsWith("Lost earlier"), qPrintable(status()));
+
+    // The try finds nothing. Neither now nor after another cloud does anything more happen.
+    choose(LunarAtlasSolverMode::LocalOffline);
+    determine->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(status().startsWith("Locked ("), qPrintable(status()), 25000);
+    nobody.close(); // Now the way is closed, which is known at once.
+    choose(LunarAtlasSolverMode::SkySolverOnline);
+    cloud(true);
+    QTRY_VERIFY2_WITH_TIMEOUT(status().startsWith(waiting), qPrintable(status()), 15000);
+    cloud(false);
+    QTRY_VERIFY2_WITH_TIMEOUT(status().startsWith("Not solved: "), qPrintable(status()), 40000);
+    QCOMPARE(asked, 2);
+    cloud(true);
+    QTRY_VERIFY_WITH_TIMEOUT(!determine->isEnabled(), 15000);
+    cloud(false);
+    QTRY_VERIFY_WITH_TIMEOUT(determine->isEnabled(), 25000);
+    QTest::qWait(1500);
+    QVERIFY2(status().startsWith("Not solved: "), qPrintable(status()));
+    QCOMPARE(asked, 2);
+}
+
+// Feature-137: a flash just before Stop. The window says that it is closing until the place of
+// the flash is found, and the report has it.
+void FlashReadyTest::closingWaitsForTheLastPlace()
+{
+    QSettings().clear();
+    QTemporaryDir output;
+    // A full Moon as dark as the earthlit ground, so that flashes are looked for.
+    auto solver = std::make_shared<LocalLunarSolver>();
+    if (!solver->loadMaps(defaultLunarMapDirectory())) QSKIP("The lunar maps are missing.");
+    const auto start = std::chrono::sys_days{std::chrono::year{2018} / 7 / 27} + std::chrono::hours{20};
+    QImage moon;
+    QVERIFY(moon.loadFromData(QByteArray::fromBase64(solver->renderSyntheticMoonJpeg(computeLunarEphemeris(start), 220, 640, 640, false, 15, 1)), "JPEG"));
+    moon = moon.convertToFormat(QImage::Format_Grayscale8);
+    const QString path = output.filePath("moon.ser");
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        SerWriter writer(file);
+        QString error;
+        std::mt19937 random(7);
+        std::normal_distribution<double> noise(0, 1.5);
+        for (int i = 0; i < 180; ++i)
+        {
+            Frame frame;
+            frame.width = moon.width();
+            frame.height = moon.height();
+            frame.format = PixelFormat::Mono8;
+            frame.significantBits = 8;
+            frame.frameIndex = i;
+            frame.timestamp = start + std::chrono::milliseconds(i * 50);
+            for (int y = 0; y < frame.height; ++y)
+                for (int x = 0; x < frame.width; ++x)
+                    frame.data.push_back(static_cast<uint8_t>(std::clamp(5 + 0.22 * moon.constScanLine(y)[x] + noise(random), 0.0, 255.0)));
+            if (i == 0) QVERIFY2(writer.start(frame, "TestCam", error, false), qPrintable(error));
+            QVERIFY2(writer.append(frame, error), qPrintable(error));
+        }
+        QVERIFY2(writer.finish(error), qPrintable(error));
+    }
+
+    MainWindow window(nullptr, output.path());
+    window.setTestingTools(true);
+    window.show();
+    window.selectRecording(path);
+    window.findChild<QDoubleSpinBox*>("historySeconds")->setValue(1);
+    window.findChild<QDoubleSpinBox*>("postSeconds")->setValue(1);
+    auto* begin = window.findChild<QPushButton*>("startButton");
+    auto* monitoring = window.findChild<QPushButton*>("monitoringButton");
+    QTRY_VERIFY_WITH_TIMEOUT(begin->isEnabled(), 10000);
+    QCOMPARE(begin->text(), QString("Start preview"));
+    begin->click();
+    QTRY_VERIFY_WITH_TIMEOUT(monitoring->isEnabled(), 10000);
+    monitoring->click();
+    QTRY_COMPARE_WITH_TIMEOUT(monitoring->text(), QString("Stop monitoring"), 5000);
+    window.findChild<QDoubleSpinBox*>("blipAmplitudeSpinBox")->setValue(120);
+    auto* preview = window.findChild<PreviewWidget*>();
+    QTRY_VERIFY(!preview->imageRect().isEmpty());
+    QTest::mouseClick(preview, Qt::LeftButton, Qt::NoModifier, preview->imageRect().center() + QPoint(20, 30));
+    auto* flash = window.findChild<QPushButton*>("injectBlipButton");
+    QTRY_VERIFY(flash->isEnabled());
+    QTest::qWait(3000); // The detector learns.
+    flash->click();
+    QTest::qWait(500);
+
+    window.findChild<QPushButton*>("stopButton")->click();
+    QElapsedTimer timer;
+    timer.start();
+    QCOMPARE(begin->text(), QString("Closing…"));
+    QVERIFY(!begin->isEnabled());
+    const auto report = [&] {
+        QDirIterator it(output.path(), {"report.html"}, QDir::Files, QDirIterator::Subdirectories);
+        return it.hasNext() ? it.next() : QString();
+    };
+    bool shown = false;
+    QString said;
+    while (report().isEmpty() && timer.elapsed() < 60000)
+    {
+        QTest::qWait(20);
+        QVERIFY(!begin->isEnabled() || !report().isEmpty());
+        auto* closing = window.findChild<QDialog*>("closingSession");
+        if (!closing || !closing->isVisible()) continue;
+        if (const QString folder = qEnvironmentVariable("SELENEWATCH_READY_PICTURES"); !shown && !folder.isEmpty())
+        {
+            closing->grab().save(folder + "/closing.png");
+            window.grab().save(folder + "/closing-main.png");
+        }
+        shown = true;
+        QVERIFY(!closing->isModal());
+        said = closing->findChild<QLabel*>()->text();
+    }
+    qInfo() << "report after" << timer.elapsed() << "ms, said:" << said;
+    QVERIFY(!report().isEmpty());
+    QVERIFY(shown || timer.elapsed() < 1500);
+    if (shown) QVERIFY2(said.contains("Still closing."), qPrintable(said));
+    QTRY_COMPARE(begin->text(), QString("Start preview"));
+    QVERIFY(begin->isEnabled());
+    if (shown) QVERIFY(!window.findChild<QDialog*>("closingSession")->isVisible());
+
+    int places = 0;
+    for (QDirIterator it(QFileInfo(report()).dir().filePath("events"), {"event-*.html"}, QDir::Files); it.hasNext();)
+    {
+        QFile page(it.next());
+        QVERIFY(page.open(QIODevice::ReadOnly));
+        const QString html = QString::fromUtf8(page.readAll());
+        QVERIFY2(!html.contains("queued in background"), qPrintable(page.fileName()));
+        places += html.count(QRegularExpression("Lunar position</span><span class='v'>\\d+\\.\\d\\d° [NS]"));
+    }
+    QCOMPARE(places, 1);
 }
 
 void FlashReadyTest::belongsToTheFlashesOnly()

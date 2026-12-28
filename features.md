@@ -1207,7 +1207,6 @@ Work that earlier features set aside. None is designed yet; each would become a 
 | Leave out a fresh detector's first seconds when Monitoring starts without a Preview before it (on a recording, Feature-48's runs saved a clip in the first second) | Feature-48 | Whether it happens at the telescope, where Monitoring follows Preview |
 | Time-lapse: automatic PNG copies of stacks (local de-warping is now Feature-96) | Feature-18 | — |
 | More camera families | Project description, stage 12 | An observer with the hardware |
-| Find the lunar coordinates again by themselves after a cloud has broken the stabilization. Today the observer clicks | [Feature-132](implemented%20features.md#feature-132--the-coordinates-stay-with-the-watch) | The maintainer's decision: with SkySolver each try sends a picture |
 | Sounds or Windows notifications for a highlight of Watch together, and the tasks of the station on the phone's status page | [Feature-98](implemented%20features.md#feature-98--what-this-station-is-doing) | The observer's interest |
 | The Python client on PyPI, and a search for faint spots in Python | [Feature-101](implemented%20features.md#feature-101--a-python-client-for-group-watches) | A first user |
 

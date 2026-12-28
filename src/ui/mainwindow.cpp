@@ -87,6 +87,7 @@
 #include <QtWidgets/QMenuBar>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QMessageBox>
+#include <QtWidgets/QProgressBar>
 #include <QtWidgets/QProgressDialog>
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QStatusBar>
@@ -112,6 +113,9 @@ constexpr int kSyntheticWidth = 640;
 constexpr int kSyntheticHeight = 480;
 
 constexpr uint64_t kGiB = uint64_t{1024} * 1024 * 1024;
+
+// Most sessions are closed sooner than this, and then no window appears for it.
+constexpr int kClosingShownAfterMs = 700;
 
 constexpr const char* kRecordTip = "In Preview or Monitoring, writes every frame to one SER file in recordings/ "
                                    "until stopped (or the optional frame limit is reached).";
@@ -1290,7 +1294,7 @@ void MainWindow::onWatchRequested(Watch watch)
         return;
     }
     watch_ = watch;
-    flashesSolveAgain_ = false;
+    flashesSolveAgain_ = SolveAgain::No;
     invalidateFlashesLunarSolve(QStringLiteral("watch changed"), false);
     if (watch_ == Watch::Sky || watch_ == Watch::SkySlow) lastSkyWatch_ = watch_;
     else lastLunarWatch_ = watch_;
@@ -2425,7 +2429,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
         for (QWidget* w : std::initializer_list<QWidget*>{
                  measureWindow_, manualDialog_, tipsDialog_, acknowledgementsDialog_,
                  aboutDialog_, captureStorageDialog_, remoteDialog_, collabDialog_, closingProgress_,
-                 collabClosingProgress_, partnerCheckProgress_})
+                 collabClosingProgress_, partnerCheckProgress_, closingSession_})
         {
             if (w) w->close();
         }
@@ -2484,6 +2488,41 @@ void MainWindow::showClosingProgress()
     }
     closingProgress_->show();
     closingProgress_->raise();
+}
+
+// Feature-137. The main window stays free, so that a mount can be stopped at any time.
+void MainWindow::showClosingSession(const QString& work)
+{
+    if (work.isEmpty())
+    {
+        closingSince_.invalidate();
+        if (closingSession_) closingSession_->hide();
+        return;
+    }
+    if (!closingSince_.isValid())
+    {
+        closingSince_.start();
+        closingSessionShown_ = false;
+    }
+    if (!closingSession_)
+    {
+        closingSession_ = new QDialog(this);
+        closingSession_->setObjectName("closingSession");
+        closingSession_->setWindowTitle("Closing the session");
+        closingSession_->setAttribute(Qt::WA_ShowWithoutActivating);
+        closingSessionText_ = new QLabel(closingSession_);
+        closingSessionText_->setMinimumWidth(360);
+        auto* bar = new QProgressBar(closingSession_);
+        bar->setRange(0, 0);
+        bar->setTextVisible(false);
+        auto* rows = new QVBoxLayout(closingSession_);
+        rows->addWidget(closingSessionText_);
+        rows->addWidget(bar);
+    }
+    closingSessionText_->setText("Still closing. You can start again when this is done.\n" + work + "…");
+    if (closingSessionShown_ || !closingSince_.hasExpired(kClosingShownAfterMs)) return;
+    closingSessionShown_ = true; // The observer may have closed it.
+    closingSession_->show();
 }
 
 void MainWindow::showCollabClosingProgress()
@@ -4379,6 +4418,9 @@ void MainWindow::updateControls()
     const bool finishingSession = !finishing.isEmpty();
     if (finishingSession && !finishingTimer_->isActive()) finishingTimer_->start();
     else if (!finishingSession) finishingTimer_->stop();
+    // A time-lapse says so by itself, and a report of an earlier watch closes nothing.
+    const bool closing = finishingSession && !timeLapseFinalizing && !monitoring && !timeLapsing;
+    showClosingSession(closing ? finishing : QString{});
     const bool busy = running || timeLapseFinalizing || finishingSession;
     const bool recordPending = session_->recordingStartPending();
     const bool pending = session_->modeChangePending();
@@ -4389,6 +4431,7 @@ void MainWindow::updateControls()
     const bool syntheticSelected = sourceKey == "synthetic";
     ui_->startButton->setEnabled(!busy && !startWhenRead_ && chosen && (!selected || selected->hasCamera()));
     ui_->startButton->setVisible(!running);
+    ui_->startButton->setText(closing ? "Closing…" : "Start preview");
     if (connectAtStartup_)
     {
         connectAtStartup_->setVisible(selected != nullptr);
@@ -4407,7 +4450,7 @@ void MainWindow::updateControls()
         && !pending && (monitoring || (!finishingSession && !mountStartBlocked() && !recordPending
             && !session_->recordingStatus().active)));
     ui_->monitoringButton->setVisible(running && !showTlPrimary && !showAtlasPrimary);
-    ui_->monitoringButton->setText(monitoring?"Stop monitoring":"Start monitoring");
+    ui_->monitoringButton->setText(monitoring ? "Stop monitoring" : closing ? "Closing…" : "Start monitoring");
     const bool canOpenImage = canOpenLunarAtlasImage();
     if (toolbarAtlasOpenImageButton_)
         toolbarAtlasOpenImageButton_->setVisible(canOpenImage);
@@ -5069,7 +5112,7 @@ void MainWindow::startStream(Session::Mode mode, bool preserveMeasurements)
     if (flashesLockedSolve_ || flashesSolveCollecting_ || flashesSolveRunning_)
     {
         // They were measured from a place of the Moon that the new stabilization does not know.
-        flashesSolveAgain_ = true;
+        flashesSolveAgain_ = SolveAgain::Wanted;
         invalidateFlashesLunarSolve(QStringLiteral("camera opened again"), false);
     }
     ui_->previewWidget->clear();
@@ -5116,7 +5159,8 @@ void MainWindow::startStream(Session::Mode mode, bool preserveMeasurements)
         recording_ = nullptr;
         for (const auto& family : cameraFamilies_) family.panel->forgetSource();
         invalidateFlashesLunarSolve(QStringLiteral("stream could not start"), false);
-        flashesSolveWasLost_ = flashesSolveAgain_ = false;
+        flashesSolveWasLost_ = false;
+        flashesSolveAgain_ = SolveAgain::No;
         updateFlashesLunarCoordsUi();
         syncEffectiveSite();
         updateMeasure();
@@ -5238,7 +5282,8 @@ void MainWindow::finishStream(const std::string& reason)
     }
     session_->stop(reason);
     invalidateFlashesLunarSolve(QStringLiteral("stream stopped"), false);
-    flashesSolveWasLost_ = flashesSolveAgain_ = false;
+    flashesSolveWasLost_ = false;
+    flashesSolveAgain_ = SolveAgain::No;
     updateFlashesLunarCoordsUi();
     chooseDrawing(Drawing::None);
     updateMeasure();
@@ -5349,7 +5394,8 @@ void MainWindow::onSourceKindChanged()
 {
     if (session_->isRunning()) return;
     invalidateFlashesLunarSolve(QStringLiteral("source changed"), false);
-    flashesSolveWasLost_ = flashesSolveAgain_ = false;
+    flashesSolveWasLost_ = false;
+    flashesSolveAgain_ = SolveAgain::No;
     resetMeasurements();
     if (startWhenRead_)
     {
@@ -5615,7 +5661,7 @@ void MainWindow::showLatestFrame()
                         : QStringLiteral("stabilization lost"),
                     true);
             }
-            if (flashesSolveAgain_ && stabEnabled && st == StabilizationState::Locked && !flashesSolveCollecting_ && !flashesSolveRunning_)
+            if (flashesSolveAgain_ == SolveAgain::Wanted && stabEnabled && st == StabilizationState::Locked && !flashesSolveCollecting_ && !flashesSolveRunning_)
                 onDetermineLunarCoordsClicked();
             if (flashesSolveCollecting_ && st == StabilizationState::Locked && !flashesSolveRunning_)
             {
@@ -5852,6 +5898,7 @@ void MainWindow::solveFlashesStack()
     const uint64_t gen = ++flashesSolveGen_;
     flashesSolveCollecting_ = false;
     flashesSolveRunning_ = true;
+    if (flashesSolveAgain_ == SolveAgain::Wanted) flashesSolveAgain_ = SolveAgain::Trying;
     flashesSolveStatusText_ = online ? QStringLiteral("Querying SkySolver (stacked earthshine)…")
         : QStringLiteral("Matching stacked frames against NASA LRO/LOLA maps…");
     updateFlashesLunarCoordsUi();
@@ -5921,7 +5968,7 @@ void MainWindow::acceptFlashesLunarSolveResult(uint64_t gen, double baseDx, doub
     }
 
     flashesSolveRunning_ = false;
-    flashesSolveAgain_ = false;
+    flashesSolveAgain_ = SolveAgain::No;
     flashesSolveStatusText_.clear();
     if (isAcceptableLunarSolution(lv))
     {
@@ -5961,10 +6008,15 @@ void MainWindow::invalidateFlashesLunarSolve(const QString& reason, bool warnUse
     if (flashesEpisodeTimer_) flashesEpisodeTimer_->stop();
     flashesEpisode_ = {};
     if (session_) session_->setLockedLunarSolve(std::nullopt);
-    if (hadActive && warnUser && !flashesSolveAgain_)
+    if (hadActive && warnUser && flashesSolveAgain_ != SolveAgain::Wanted)
     {
-        flashesSolveWasLost_ = true;
-        showMessage(QString("Lunar coordinates lost (%1). Re-lock stabilization and click Determine Lunar Coordinates.").arg(reason), 8000);
+        // Not when the one try was under way, or the observer has switched the stabilization off.
+        const bool again = flashesSolveAgain_ == SolveAgain::No && detectionPanel_ && detectionPanel_->settings().stabilizeDetection;
+        flashesSolveAgain_ = again ? SolveAgain::Wanted : SolveAgain::No;
+        flashesSolveWasLost_ = !again;
+        showMessage(QString("Lunar coordinates lost (%1). ").arg(reason) + (again
+            ? "SeleneWatch looks for them once more as soon as the stabilization holds the Moon."
+            : "Re-lock stabilization and click Determine Lunar Coordinates."), 8000);
     }
     updateFlashesLunarCoordsUi();
 }
@@ -6014,9 +6066,9 @@ void MainWindow::updateFlashesLunarCoordsUi()
         if (collabDialog_)
             collabDialog_->setLunarCoordsLockStatus(true, statusText + QStringLiteral(" — instant full reports active"));
     }
-    else if (flashesSolveAgain_)
+    else if (flashesSolveAgain_ == SolveAgain::Wanted)
     {
-        statusText = QStringLiteral("The camera was opened again. The coordinates are found again as soon as the stabilization holds the Moon.");
+        statusText = QStringLiteral("The stabilization began anew. SeleneWatch looks for the coordinates once more as soon as it holds the Moon.");
         tone = 1;
         if (collabDialog_)
             collabDialog_->setLunarCoordsLockStatus(false, QStringLiteral("Being found again (until then: early notice + post-clip solve)"));

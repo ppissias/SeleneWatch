@@ -174,7 +174,9 @@ public:
     // writing to the old folder first.
     void setOutputRoot(QString outputRoot, bool sessionLayout = false);
     // Finish a specific watch after earlier evidence jobs have drained.
-    void finishReport(QString folder, std::function<void(QString, QString)> finished);
+    // afterSolves: the places of the saved flashes are found first, so that the report has
+    // them. Only for a watch that has just ended: clips of a running one would wait too.
+    void finishReport(QString folder, std::function<void(QString, QString)> finished, bool afterSolves = false);
     // Called once earlier jobs finish or the writer stops. May run on the
     // writer thread or the caller's thread if the writer has already ended.
     void afterQueued(std::function<void()> finished);
@@ -209,6 +211,7 @@ private:
         bool sessionLayout{false};
         QString folder, fileName;
         std::function<void(QString, QString)> reportFinished;
+        bool afterSolves{false};
         std::function<void()> drained;
         std::optional<SessionStart> sessionStart;
         bool guiding{false};
@@ -277,6 +280,7 @@ private:
 
     // Optional post-clip offline lunar solver thread so plate solving never delays evidence writing.
     void enqueueFlashSolve(PendingFlashSolve job);
+    void cancelFlashSolves();
     void deliverFlashOutcome(FlashSolveOutcome outcome);
     void runFlashSolver(std::stop_token stopToken);
     mutable std::mutex flashSolveMutex_;
