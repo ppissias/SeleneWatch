@@ -187,7 +187,7 @@ On the 8-inch the moving air stays: jumps of more than 1 pixel from one frame to
 
 ## What the searches cost
 
-> **Since [Feature-130](../features.md#feature-130--large-cameras-without-lost-frames) the searches are faster.** They share a large picture between several cores and find exactly the same. Measured on the same laptop with simulated cameras, for one frame: stabilization and standard detection 5 ms with 1.2 megapixels, 18 ms with 6.4 and 29 ms with 9; the faint search 9, 19 and 27 ms. Five quiet recordings of 1280 x 960 pixels were read at 184 frames a second instead of 104 with standard detection, and at 93 instead of 73 with all three. The numbers below are from before.
+> **Since [Feature-130](../implemented%20features.md#feature-130--large-cameras-without-lost-frames) the searches are faster.** They share a large picture between several cores and find exactly the same. Measured on the same laptop with simulated cameras, for one frame: stabilization and standard detection 5 ms with 1.2 megapixels, 18 ms with 6.4 and 29 ms with 9; the faint search 9, 19 and 27 ms. Five quiet recordings of 1280 x 960 pixels were read at 184 frames a second instead of 104 with standard detection, and at 93 instead of 73 with all three. The numbers below are from before.
 
 Mean time for one frame on one laptop (AMD Ryzen 9 9955HX, 16 cores), stabilization on. Standard and enhanced detection share one thread, the faint search has its own.
 
@@ -216,7 +216,7 @@ So all three together keep up with 30 frames a second with room to spare, and wi
 First conclusions from two nights and one simulation, not rules:
 
 1. **Use the faint search, with Stabilize detection on.** It finds the most, costs little and adds almost no false finds. Both are on from the start, the search since Feature-112 and the stabilization since Feature-116.
-2. **Keep standard detection.** It saves the clip and tells your group at once. The faint search decides a second or two later. Since [Feature-126](../features.md#feature-126--faint-finds-like-all-other-finds) it tells the group too.
+2. **Keep standard detection.** It saves the clip and tells your group at once. The faint search decides a second or two later. Since [Feature-126](../implemented%20features.md#feature-126--faint-finds-like-all-other-finds) it tells the group too.
 3. **Enhanced detection is for very sharp pictures,** with a point of light of 2 or 3 pixels. It costs so little that it can stay.
 
 A flash that several searches find is saved once.

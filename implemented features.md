@@ -4,6 +4,8 @@ Historical record of completed features in the program. Open proposals stay in [
 
 Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here on 21 November 2026, when their software was complete. Some of their texts say they stayed in `features.md` until a field check was done; those checks are now listed under [Field validation](features.md#field-validation) in `features.md`.
 
+Features 95, 98, 100, 101 and 124 to 132 were moved here on 28 December 2026 with their whole texts, all built. What they left open is in `features.md`: the [two measurements of Feature-95](features.md#feature-95--two-measurements-left), the checks under [Field validation](features.md#field-validation) and the [ideas not yet proposed](features.md#ideas-not-yet-proposed).
+
 ## Contents
 
 - [Feature-2 — Preview and synthetic source (Stage 2)](#feature-2--preview-and-synthetic-source-stage-2)
@@ -93,6 +95,19 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-120 — The processing previews without the alignment points](#feature-120--the-processing-previews-without-the-alignment-points)
 - [Feature-121 — The automatic box also for guiding](#feature-121--the-automatic-box-also-for-guiding)
 - [Feature-122 — More cameras in the simulator, and lost frames that are real](#feature-122--more-cameras-in-the-simulator-and-lost-frames-that-are-real)
+- [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026)
+- [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing)
+- [Feature-100 — A search for faint flashes](#feature-100--a-search-for-faint-flashes)
+- [Feature-101 — A Python client for group watches](#feature-101--a-python-client-for-group-watches)
+- [Feature-124 — A simulated sky for the polar alignment assistant](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant)
+- [Feature-125 — Polar errors up to 15°, in two steps](#feature-125--polar-errors-up-to-15-in-two-steps)
+- [Feature-126 — Faint finds like all other finds](#feature-126--faint-finds-like-all-other-finds)
+- [Feature-127 — Exposure and gain during a polar alignment](#feature-127--exposure-and-gain-during-a-polar-alignment)
+- [Feature-128 — Guiding starts where the Moon is](#feature-128--guiding-starts-where-the-moon-is)
+- [Feature-129 — Go to the Moon](#feature-129--go-to-the-moon)
+- [Feature-130 — Large cameras without lost frames](#feature-130--large-cameras-without-lost-frames)
+- [Feature-131 — Get ready for a flash watch](#feature-131--get-ready-for-a-flash-watch)
+- [Feature-132 — The coordinates stay with the watch](#feature-132--the-coordinates-stay-with-the-watch)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -3941,7 +3956,7 @@ After pressing **Identify Moon**, the observer saw crater labels sometimes fall 
 
 ### External tracking review (1 December 2026 at `b690271`)
 
-*Reviewed on 1 December 2026 at `b690271`.* [Implementation and original review](implemented%20features.md#feature-57--lunar-atlas-tracking-and-settling)
+*Reviewed on 1 December 2026 at `b690271`.* [Implementation and original review](#feature-57--lunar-atlas-tracking-and-settling)
 
 The windowed correlation now works on copies in both the tracker and the solve stacker. The stacker also skips frames with weak matches or large shifts. The tracker checks the saved terrain before declaring a slew, keeps the old reference through a loss of match, and hides its labels after three bad anchor samples. In the same 30-second, real-time ping-pong replay used for the first review, the revised tracker stayed locked for all 1,051 samples across three simulated solve points, continuing past both reversals in each run. The earlier implementation stayed locked for 206 of those samples and differed by up to 41 native pixels from a fresh-reference comparison. The revised tracker agreed with that comparison at the precision recorded by the probe. [Windowed correlation and stacker](src/display/lunar_atlas.cpp#L102) · [Tracker](src/display/lunar_atlas.cpp#L1079)
 
@@ -3963,7 +3978,7 @@ The windowed correlation now works on copies in both the tracker and the solve s
 
 ### Follow-up on Lunar Atlas tracking fixes (1 December 2026 at `01dd753`)
 
-*Reviewed on 1 December 2026 at `01dd753`.* [Original findings and fixes](implemented%20features.md#feature-57--lunar-atlas-tracking-and-settling)
+*Reviewed on 1 December 2026 at `01dd753`.* [Original findings and fixes](#feature-57--lunar-atlas-tracking-and-settling)
 
 - The original 28 px jump at 5.000 s now leaves the tracker **Settling** with no automatic solve request. The next 28 px step enters **Moving**. A 192 × 160 solve reference paired with a 256 × 160 live frame now returns no match and leaves the tracker **Settling**. The window now compares live drift with the last shift sent to the overlay, so subpixel steps accumulate toward a redraw. [Steady-sample gate](src/display/lunar_atlas.cpp#L1267) · [Solve-reference geometry](src/display/lunar_atlas.cpp#L1004) · [Overlay update](src/ui/mainwindow_atlas.cpp#L221)
 - On the original 30-second lunar ping-pong replay, the tracker stayed locked for all 353 samples after the middle simulated solve point. This included both playback reversals. [Locked tracking](src/display/lunar_atlas.cpp#L1152)
@@ -4006,7 +4021,7 @@ The windowed correlation now works on copies in both the tracker and the solve s
 
 ### External local solver review (1 December 2026 at `b690271`)
 
-*Reviewed on 1 December 2026 at `b690271`, including the shared EventWriter solver and faster flash-report path.* [Implementation and original verification](implemented%20features.md#feature-58--local-offline-lunar-plate-solver-lunar-atlas--flash-reports)
+*Reviewed on 1 December 2026 at `b690271`, including the shared EventWriter solver and faster flash-report path.* [Implementation and original verification](#feature-58--local-offline-lunar-plate-solver-lunar-atlas--flash-reports)
 
 #### Correctness findings
 
@@ -4043,7 +4058,7 @@ The windowed correlation now works on copies in both the tracker and the solve s
 
 ### Follow-up on local solver fixes (1 December 2026 at `01dd753`)
 
-*Reviewed on 1 December 2026 at `01dd753`.* [Original findings and fixes](implemented%20features.md#feature-58--local-offline-lunar-plate-solver-lunar-atlas--flash-reports)
+*Reviewed on 1 December 2026 at `01dd753`.* [Original findings and fixes](#feature-58--local-offline-lunar-plate-solver-lunar-atlas--flash-reports)
 
 #### Verified fixes
 
@@ -4074,7 +4089,7 @@ The shared solver and quantized slopes reduce resident map memory to about 55.6 
 
 ## Feature-57 and Feature-58 — Final Lunar Atlas review
 
-*Reviewed on 1 December 2026 at `446ee2d`.* [Feature-57 history](implemented%20features.md#feature-57--lunar-atlas-tracking-and-settling) · [Feature-58 history](implemented%20features.md#feature-58--local-offline-lunar-plate-solver-lunar-atlas--flash-reports)
+*Reviewed on 1 December 2026 at `446ee2d`.* [Feature-57 history](#feature-57--lunar-atlas-tracking-and-settling) · [Feature-58 history](#feature-58--local-offline-lunar-plate-solver-lunar-atlas--flash-reports)
 
 - **Source boundary.** In the same window, the earlier steady recording retained its solution at natural EOF. Starting the 0.75 s mirrored recording cleared the old result, and **Identify Moon** stayed disabled through that recording's EOF. [Stream start](src/ui/mainwindow.cpp#L3796)
 - **Flash coordinates and provenance.** The third worksheet in the original fixture now records the missing trigger frame and returns no coordinates. The two present triggers still agree within 1.6 km in that controlled 32 px translation test. The actual worksheet JavaScript, run with a mocked online response, exports **online service (timing provenance not reported)** and leaves the undated estimate field empty. [Trigger registration](src/recording/flash_photometry.cpp#L263) · [Worksheet mapping](src/recording/flash_review.html#L450) · [CSV export](src/recording/flash_review.html#L212)
@@ -4118,7 +4133,7 @@ The review reproduced the four cases with offscreen probes against the existing 
 
 ## Feature-61 — Lunar Atlas dock selection and topography retry
 
-*Proposed on 2 December 2026 after reviewing `81c33c2`, and implemented the same day.* The follow-up review verified the original preview hit-testing, cold-start online topography and `Esc` fixes, and reproduced two remaining cases offscreen. [Feature-59 history](implemented%20features.md#feature-59--reliable-lunar-atlas-feature-inspection)
+*Proposed on 2 December 2026 after reviewing `81c33c2`, and implemented the same day.* The follow-up review verified the original preview hit-testing, cold-start online topography and `Esc` fixes, and reproduced two remaining cases offscreen. [Feature-59 history](#feature-59--reliable-lunar-atlas-feature-inspection)
 
 ### P2 — The dock can open the wrong feature after drift
 
@@ -5380,7 +5395,7 @@ See the [maintainer feedback and updated behavior](#maintainer-feedback-and-upda
 
 #### Implement with these scope decisions
 
-- **§2 · Capture settings.** Start by refusing live edits, ROI changes and automatic camera changes during an active or pending continuous recording. Use one session-owned admission decision for the controls and actual application of settings. Account for requests already queued when capture starts and take the evidence configuration from settled readback. Preserve the opted-in sky follower during Monitoring when it can close the active evidence cleanly and restart with a fresh configuration. That restart is an existing observing behavior. Defer automatic file rollover for arbitrary edits. [Camera control enablement](src/ui/mainwindow.cpp#L3399) · [Live apply](src/ui/mainwindow.cpp#L4125) · [Follower's Monitoring restart](src/ui/mainwindow.cpp#L1246) · [Feature-15 history](implemented%20features.md#part-b--exposure-that-follows-the-sky)
+- **§2 · Capture settings.** Start by refusing live edits, ROI changes and automatic camera changes during an active or pending continuous recording. Use one session-owned admission decision for the controls and actual application of settings. Account for requests already queued when capture starts and take the evidence configuration from settled readback. Preserve the opted-in sky follower during Monitoring when it can close the active evidence cleanly and restart with a fresh configuration. That restart is an existing observing behavior. Defer automatic file rollover for arbitrary edits. [Camera control enablement](src/ui/mainwindow.cpp#L3399) · [Live apply](src/ui/mainwindow.cpp#L4125) · [Follower's Monitoring restart](src/ui/mainwindow.cpp#L1246) · [Feature-15 history](#part-b--exposure-that-follows-the-sky)
 - **§3 · Run identity.** A delayed disk-reserve result can end the run that happens to be active when it arrives. Tag the work when it is queued. Use a source generation for callbacks from replaced streams and an observing-run ID for clips and reports that may finish later. An internal camera restart can belong to the same observing run. Reuse the time-lapse ID and writer generation where they already serve that purpose. Keep old results with their originating run and scope the first change to callbacks that mutate active state or provide a run-specific result. Test an old disk-reserve notification and an old source failure after Stop/Start. [Clip result handler](src/ui/mainwindow.cpp#L4256) · [Queued source notifications](src/session/session.cpp#L1500) · [Time-lapse ID](src/session/session.cpp#L992) · [Writer generation](src/recording/recording_writer.cpp#L508)
 - **§5 · Detector re-arm.** Reconfirm a continuing wide change once at Monitoring entry. Keep the learned reference and clear the active event state. Use the same re-arm contract in auto-tune, retaining the detector's existing one-frame wide-change rule and the selected compact-patch confirmation rule. Use a full reference reset when the baseline itself is invalid. Test both directions of wide change and compact two-frame confirmation. [Re-arm and reset](src/detection/flash_detector.cpp#L287) · [Wide-change decision](src/detection/flash_detector.cpp#L799) · [Monitoring entry](src/capture/event_capture.cpp#L38) · [Auto-tune re-arm](src/autotune/auto_tune_watch.cpp#L214)
 - **§6 · Lunar-limb work.** Budget the expensive fits deterministically on both paths and record which candidates went unclassified. Preserve the candidates through the existing bounded capture and journal rules, with the filter outcome explicitly unknown. Measure total detector cost and drops in Release at stated frame sizes and rates. A cap on fits alone cannot guarantee an unchanged frame rate, and the reported Debug timeout was on the other path. Defer worker handoff unless Release measurements show the bounded source path still misses the required cadence. [Filtered fit](src/detection/flash_detector.cpp#L682) · [Unfiltered cap](src/detection/flash_detector.cpp#L718) · [Overload policy](PROJECT_DESCRIPTION.md#overload-policy)
@@ -5616,7 +5631,7 @@ The flash detector itself and **Auto-tune** already account for this exposure re
 2. **Highlight-safe locking on mixed overexposed/Earthshine boxes** ([src/guiding/feature_lock.cpp](src/guiding/feature_lock.cpp), [src/guiding/lock_tracker.cpp](src/guiding/lock_tracker.cpp)):
    - Evaluate a soft highlight clamp or saturated-pixel exclusion (for example, capping/masking clipped pixels and their immediate blooming fringe in the structure check and ZNCC template when a region mixes saturated sunlit crust with faint Earthshine) so faint Earthshine detail and dark-limb geometry remain usable without degrading normal sunlit-Moon or planetary `DiskCentroid` tracking.
    - Verify template-refresh behaviour (`LockTracker`) on long Earthshine runs where the sunlit terminator slowly advances across craters.
-3. **Optional glare-halo margin on `Ignore brighter than`** ([src/detection/flash_detector.cpp](src/detection/flash_detector.cpp)). Taken over by [Feature-79](implemented%20features.md#feature-79--fewer-false-flash-candidates-on-an-earthlit-crescent) item 1 (13 December 2026):
+3. **Optional glare-halo margin on `Ignore brighter than`** ([src/detection/flash_detector.cpp](src/detection/flash_detector.cpp)). Taken over by [Feature-79](#feature-79--fewer-false-flash-candidates-on-an-earthlit-crescent) item 1 (13 December 2026):
    - Add a small spatial dilation (margin of a few pixels, configurable or automatic) around pixels excluded by `mean_[i] > ignoreAboveShare` so seeing-induced glare flicker at the `30%` boundary cannot trigger false flash candidates while keeping interior Earthshine sensitivity unchanged.
    - Reflect the dilated exclusion margin in the **Excluded mask** preview overlay so the observer sees the exact protected band around the sunlit limb and terminator.
 
@@ -6745,7 +6760,7 @@ The night now has a flash 5b, 2.5 s after the spot beside the Moon. Volos cancel
 | Crete is killed 1.8 s after a flash and started again | It observes again after 12 s. The others also confirm a flash that falls while Crete is away. Crete's report had been sent. Its earlier clips and its log can be read, and the copy it left is deleted. |
 | Corfu uses **Stop monitoring** while it waits for the frames of a check, and starts again 15 s later | The check is finished and its clip saved first. Both nightly pages have the group's section. |
 | The host removes Athens-B | Its report is written at once. Its next flash has a clip and reaches nobody. |
-| Corfu's line is cut for 10 s, with a flash of the others in between | Corfu searches its frames as soon as it is back, and finds the flash. (Until [Feature-98](features.md#messages-missed-while-the-connection-was-lost) it never searched for it.) |
+| Corfu's line is cut for 10 s, with a flash of the others in between | Corfu searches its frames as soon as it is back, and finds the flash. (Until [Feature-98](#messages-missed-while-the-connection-was-lost) it never searched for it.) |
 | **Stop Server** without **Close Group** | Every station writes its report within two seconds |
 
 **Found and fixed:**
@@ -6755,7 +6770,7 @@ The night now has a flash 5b, 2.5 s after the spot beside the Moon. Volos cancel
    - *What happened:* `client_session.jsonl` had `local_report_sent` for it. The report page and My Station were right.
    - *Fix:* the line is now called `local_report_made`. As before, `local_report_acked` follows when the server has it. A notice, report or check that does not reach the group gets `local_message_not_sent` with the reason.
 
-**Decided by the maintainer on 23 December 2026, and built:** reports and results of checks that become ready while the connection is lost are kept, and sent when it returns ([Feature-98](features.md#reports-and-results-wait-for-the-connection)). Early notices that are too old are still dropped. The scenario now demands the late report.
+**Decided by the maintainer on 23 December 2026, and built:** reports and results of checks that become ready while the connection is lost are kept, and sent when it returns ([Feature-98](#reports-and-results-wait-for-the-connection)). Early notices that are too old are still dropped. The scenario now demands the late report.
 
 **It notices real faults.** Three more protections were switched off, one at a time, in copies of the program, and the normal night was played with each:
 
@@ -6900,7 +6915,7 @@ The maintainer answered all five review questions on 23 December 2026. The numbe
 - **Reference stack selection (open question).** Today **Process time-lapse** defaults to the sharpest clear kept stack (`bestStackIndex_`, stack #43 on `20261216-184356-436`) and lets the observer pick any stack manually. Decide whether to keep that default or add a gentle preference for a sharp stack near the middle of the kept run when sharpness is close, to halve worst-case shadow, libration and scale differences.
 - **Acceptance guide and late-session blur.** Treat the 20% fine-detail target on the first recording (`20261216-153828-565`) as a guide rather than a hard floor to over-tune toward. On `20261216-184356-436`, stack quality visibly drops past roughly halfway through the session (likely lower altitude and/or focus drift leaving later stacks blurrier); take that degradation into account when measuring shake, drift and acceptance.
 - **Original `stacks/` stay unsharpened and untouched.** Confirmed as a strict invariant: live capture writes only unsharpened stacks (`stacks/` with `sharpeningProfile = "none"` and no capture-time sharpening option), and **Process time-lapse** never modifies `stacks/`, always writing processed outputs to separate folders.
-- **Apparent lunar disc size change in reports (separate feature).** Promoted to [Feature-99](implemented%20features.md#feature-99--lunar-distance-apparent-size-and-atmospheric-flattening-in-reports).
+- **Apparent lunar disc size change in reports (separate feature).** Promoted to [Feature-99](#feature-99--lunar-distance-apparent-size-and-atmospheric-flattening-in-reports).
 
 **Starting values remain proposals.** The original plan was to enable burst tiles for the Moon after one successful real session and processing tiles after several comparisons. The review recommends starting both off. Check memory, cadence and coverage across the intended image sizes and rates before revisiting live use. Check processing on several runs including a short run and a small crop beside the terminator.
 
@@ -7276,7 +7291,7 @@ The detector is the program's own, not a formula, so all rules count: K, the pat
 
 - Drawn flashes have the ideal shape. Real ones, through moving air, are found a little less well.
 - ADU are the camera's own steps. The value is good for comparing settings on one evening, not two telescopes. True magnitudes need a star of known brightness in the same field, which SeleneWatch does not measure today.
-- It covers the live detection only. The [search for faint flashes](features.md#feature-100--a-search-for-faint-flashes) does not depend on K and goes lower, but only writes a list.
+- It covers the live detection only. The [search for faint flashes](#feature-100--a-search-for-faint-flashes) does not depend on K and goes lower, but only writes a list.
 
 ### Feature-103 questions for the maintainer
 
@@ -7295,7 +7310,7 @@ The detector is the program's own, not a formula, so all rules count: K, the pat
 
 ## Feature-104 — A clip for each possible faint flash
 
-*Asked for by the maintainer on 24 December 2026: an option to save clips with the [search for faint flashes](features.md#feature-100--a-search-for-faint-flashes). Specification only. No code has been changed.*
+*Asked for by the maintainer on 24 December 2026: an option to save clips with the [search for faint flashes](#feature-100--a-search-for-faint-flashes). Specification only. No code has been changed.*
 
 ### What is saved today
 
@@ -8234,3 +8249,1405 @@ Ten minutes of guiding, 600 s each. Guiding never stopped, and the memory in use
 - **`deliversFramesThroughTheRealSource`** found a mistake of the new thread: a picture that was drawn a few milliseconds late moved all later ones, so that 33 ms became 37 ms, and guiding refused the slower frame rate. The rhythm is now kept, as with a real camera.
 
 **Not checked:** a long watch with the largest camera.
+
+## Feature-95 — Code review (22 December 2026)
+
+*Consolidated on 23 December 2026 at the maintainer's request. This replaces three rounds of review with one list of work. No program code has been changed yet.*
+
+The code of 21–22 December 2026 was reviewed three times: the first review (22 December), a follow-up review and an assessment by OpenAI Codex, and a reality check and this final review by Claude Opus 5.6. Together they produced 65 issues. Many share a cause, so 29 of them are merged here into **11 essential fixes**. The full text of every review is kept in the history: `git show acf36e0:features.md`. Issue IDs are unchanged. Line numbers refer to the source at `b24246e`, which has not changed since.
+
+| Result | Issues |
+| --- | --- |
+| **Essential fixes** (29) | `C1`, `C2`, `C3`, `C6`, `H1`, `H4`, `H5`, `H6`, `H7a`, `H7b`, `H7c`, `H7e`, `H7f`, `H9b`, `H9c`, `H9e`, `H9f`, `H9g`, `H11`, `H12`, `H13`, `H14`, `M4a`, `M5a`, `M6`, `M7a`, `M8a`, `M9`, `L8a` |
+| **Small fixes** (13) | `C5`, `H2`, `H7d`, `H8a`, `H8c`, `H8d-coloc`, `H8e`, `H9a`, `H9d`, `H10`, `L6a`, `L7a`, `M10a` |
+| **Measure before changing anything** (2) | `M1`, `M3` |
+| **Not now** (21) | `C4`, `H3`, `H8b-timeout`, `L3a`, `L4a`, `L8b`, `M2`, and the 14 issues the maintainer had already rejected |
+
+### Changes from the earlier decisions
+
+The maintainer agreed to these changes on 23 December 2026. All other earlier decisions stand. On the same day the maintainer decided that a report is no longer created during a watch, and asked for clear end conditions; see [fix 1](#fix-1--one-final-report-when-the-watch-ends).
+
+| Issue | Earlier decision | Now | Why |
+| --- | --- | --- | --- |
+| `H14` | New, not decided | Essential | With fast cameras the flash is gone before the check starts, so Recover cannot work. |
+| `M1` | Implement | Measure first | The proposed fix could move positions by several kilometres in the wrong direction. |
+| `M3` | Implement | Measure first | The wrong trigger is common, but it is not shown to make any solve fail. |
+| `C4` | Implement | Not now | The SeleneWatch window cannot cause it. Needed only for a permanent shared server. |
+| `H8b-timeout`, `L4a` | Implement | Not now | No effect an observer would notice in a private group. |
+| `L3a` | Implement | Drop | Needs another program writing to the database, and the wait could delay every station. |
+| `L8b` | Implement | Not now | It changes the detection limit, and no recording shows the problem. |
+
+### Essential fixes
+
+| Fix | What goes wrong today | Issues |
+| --- | --- | --- |
+| [1](#fix-1--one-final-report-when-the-watch-ends) | The final report can be empty or stop halfway through the night, and the end of a watch is not clearly defined | `H9g`, `H13` |
+| [2](#fix-2--the-report-must-say-what-this-station-really-saw) | The report claims evidence the station does not have, or hides events it should inspect | `H9f`, `H9e`, `M8a` |
+| [3](#fix-3--a-check-must-belong-to-one-event-one-group-and-one-watch) | Duplicate clips and checks, or a clip in the wrong watch | `H7e`, `C3`, `M4a` |
+| [4](#fix-4--recovery-results-and-clips-must-be-correct) | Recovery checks and clips carry wrong or missing facts | `H4`, `H12`, `M5a`, `M7a`, `C3` |
+| [5](#fix-5--recover-must-keep-the-right-frames-without-endangering-the-capture) | Recover can stop Monitoring, or lose the frames it needs | `C1`, `C2`, `C6`, `H14`, `H7a`, `H7b`, `H7c`, `L8a`, `M5a` |
+| [6](#fix-6--test-flashes-must-stay-local) | A test flash can reach partners as a real observation | `H11` |
+| [7](#fix-7--hosting-must-work-on-a-local-network-and-stop-cleanly) | Hosting on a local network fails; stopping a tunnel freezes the window | `H9b`, `H9c`, `M6` |
+| [8](#fix-8--polar-alignment-must-check-where-the-telescope-really-points) | The obstruction check can follow the wrong path | `H1` |
+| [9](#fix-9--the-window-must-stay-responsive-during-a-lunar-solve) | The window can freeze during a lunar solve | `H5`, `H6` |
+| [10](#fix-10--playback-must-keep-real-times-and-honest-labels) | Playback tests of Watch together use wrong times and labels | `H7f` |
+| [11](#fix-11--licence-notices-before-the-next-release) | Licence notices are missing from the release package | `M9` |
+
+#### Fix 1 — One final report when the watch ends
+
+*`H9g`, `H13`. Do this first. Design agreed with the maintainer on 23 December 2026.*
+
+**Status: implemented on 23 December 2026**, together with fix 2, `H8a` and `H9d`. See [what was built](#what-was-built-for-fixes-1-and-2).
+
+**Decision.** A Watch together report is created once, when the group watch ends, just as the nightly report is created when monitoring ends. It can no longer be created or opened during the watch. Nothing in the Feature-93 specification asked for that. **Live Events** already shows events, reports and checks, and the logs are saved continuously. The one useful thing that only the report shows, which events were inside my field, moves to **Live Events**.
+
+- **When it happens.**
+  - `H13`: a host or observer opens a report during the watch, more events or clips arrive, and they then stop or disconnect without creating the report again.
+  - `H9g`: after **Stop Server** or **Disconnect**, they click **Generate / Open Report** or **Generate / Open My Report**. A rarer case is **Close Group** followed at once by **Stop Server**, while the server's export is still on its way.
+  - The last flash: the watch ends while its clip, solve or check is still unfinished.
+  - No end for partners: the host uses **Stop Server** without **Close Group**.
+- **What happens.**
+  - With `H13`, everything after the first report is missing. With `H9g`, the saved report and its tables are replaced by empty ones, and the watch's own `report.html` can lose its Watch together section.
+  - The report is written at once, so the last flash can be missing or have no clip. The nightly report does wait for its clips.
+  - Partners are not told that the watch is over. SeleneWatch keeps trying to reconnect until they disconnect.
+- **How to reproduce.** From reading the code; not yet run in the window.
+  1. Receive event A, open the report, receive event B, then disconnect. The saved report has no event B.
+  2. Click the report button again. The saved report now has no events.
+  3. Disconnect within a few seconds of a flash. Its clip is not linked.
+  4. Stop the server without closing the group. The partners' windows stay at "Reconnecting".
+
+**What ends a watch**
+
+| What happens | Monitoring on this PC | Group watch |
+| --- | --- | --- |
+| **Stop monitoring**, or the recording ends | Ends, with the normal nightly report | Continues. The observer may be refocusing or waiting for clouds, and can start again in the same group. |
+| The observer uses **Disconnect** | Continues | Ends for this observer |
+| The host uses **Close Group** | Continues | Ends for everyone |
+| The host uses **Stop Server** | Continues | Ends for everyone. SeleneWatch closes the group first, so that partners are told. |
+| The host removes an observer | Continues | Ends for that observer |
+| SeleneWatch is closed | Ends | Ends for this observer, and for everyone if this PC is the host |
+| The connection is lost, or the host's PC fails | Continues | **Does not end.** SeleneWatch keeps reconnecting until it succeeds or the observer disconnects. |
+
+The planned duration only stops new observers from joining (`M7a`). It does not end a running watch.
+
+- **Fix.**
+  1. **No report during the watch.** Replace **Generate / Open Report** and **Generate / Open My Report** with **Open report**. It is available only after the group watch has ended, until the next one starts. **Open Log Folder** stays available throughout, and older reports are found there.
+  2. **Finish first.** At the end, show "Finishing the watch…" and wait for clips, solves and checks that had already begun, and for a server export already requested. New detections no longer belong to this group watch. Wait at most 60 s, because solves usually take 5–30 s. On **Disconnect**, stay connected during this time, so that the last report still reaches the group. The window stays usable, and closing SeleneWatch shows the same kind of progress window as a time-lapse does.
+  3. **Write once.** Write the report from the last data before that data is cleared, then offer **Open report** in the same way as the nightly report. If something was not finished in time, the report says what. If saving fails, keep the data, say so and let the observer try again.
+  4. **Never rewrite.** **Open report** only opens the saved file. An export that arrives later is ignored.
+  5. **Tell the partners.** **Stop Server** and closing SeleneWatch on the host's PC first close the group, and give connected observers a moment to receive this before the server stops. This needs `H8a`.
+  6. **In my field, live.** For each event, **Live Events** shows "in my field" with the expected pixel, "outside my field" or "unknown". It uses the same result as the report, with the rules of fix 2.
+- **After the fix.** Each group watch gives one report that covers all of it, including the last flash. Opening it never changes it. Everyone in the group knows when the watch is over.
+- **Known limit.** When the host closes the group, a partner's flash that is still being solved can no longer be sent. It appears in that partner's own report, but not in the group report.
+- **Test.**
+  - Every row of the table above, for the host and an observer, including a host who also observes.
+  - A flash just before the end, with a fast solve, a slow solve and one that takes longer than 60 s.
+  - A failed save followed by a second try, and an export that arrives late.
+  - Stopping and restarting monitoring within one group watch: both nightly reports get their Watch together section.
+  - The HTML, the CSV files and `collab_summary.json` are identical before and after **Open report**.
+  - The existing tests and the picture gallery create reports during a watch (`tests/collab_tests.cpp:513–514, 872`), so change them to end the watch first.
+- **Manual.** Update the Watch together section, its table of controls and its pictures of the Host and Client tabs.
+- **Code.** `collab_dialog.cpp:525–530, 738–743, 1072–1076, 1166–1183, 1838–1860, 1940–2005, 2370–2500`, `collab_client.cpp:125–150, 209–232, 572–600, 735–744`, `collab_session_log.cpp:259–273, 412–450`, `mainwindow.cpp:2322–2358, 3067–3110, 5852–5860`.
+
+#### Fix 2 — The report must say what this station really saw
+
+*`H9f`, `H9e`, `M8a`.*
+
+**Status: implemented on 23 December 2026.** See [what was built](#what-was-built-for-fixes-1-and-2).
+
+- **When it happens.**
+  - `H9f`: a station in the Recover role answers a check with "not seen", "inconclusive" or "unable to check", or it saves a recovered clip.
+  - `H9e`: an event arrives before **Determine Lunar Coordinates** has locked, or after the lock is lost, while a camera or recording is running.
+  - `M8a`: this station also sent a check, or a partner first checked an event and later reported it.
+- **What happens.**
+  - Every check, even "not seen", counts as this station's own evidence, so an event can appear under **Confirmed With My Evidence**.
+  - Recovered clips are never linked to their event. One can even be linked to a different report made within 2.5 s, and linking a clip erases the field-of-view result.
+  - An event that arrives before the lock is marked "not in my field" for good, so it is missing from the list of events to inspect.
+  - `my_evidence.csv` counts this station's own check as partner feedback, and does not match the HTML report.
+- **How to reproduce.** From reading the code.
+  1. Let two partners confirm an event, and answer "unable to check". The report lists it as confirmed with my evidence.
+  2. Connect, start the camera, receive an event inside the field, then lock the coordinates. The event stays "no".
+- **Fix.**
+  - Only a report or a supporting check counts as this station's evidence. Other results appear with their real outcome, under events in my field or other events.
+  - Pass the event ID along with the recovered clip and link it by that ID. Add the clip to the existing entry instead of replacing it, and never link one clip to two reports.
+  - Without a lock, the field of view is "unknown". A later lock may answer it only if the image was still held by the same stabilization reference when the event happened.
+  - Use one list of partner results, without this station and without replaced checks, for both the CSV and the HTML.
+- **After the fix.** The report separates "I saw it", "I looked and did not see it" and "I could not check". Recovered clips open from their event, and the CSV and HTML agree.
+- **Test.** Every check result with a confirmed and an unconfirmed event, a recovered clip beside another report within 2.5 s, and an event before and after the lock.
+- **Code.** `collab_session_log.cpp:412–473, 535–550, 939–1003`, `mainwindow.cpp:3067–3075, 5852–5860`.
+
+#### Implementation notes for fixes 1 and 2
+
+*Practical gotchas noted on 23 December 2026 before and during implementation of fixes 1 and 2.*
+
+- **Multiple monitoring runs in one group watch (`mainwindow.cpp:3102–3110`).** `CollabSessionLogger::linkedWatchFolders()` (`collab_session_log.cpp:277–288`) already tracks every watch folder seen during the group watch and emits `watchCollabSummaryUpdated` for each one (`collab_dialog.cpp:2456–2457`). However, `MainWindow` currently filters that signal with `session_->mode() != Session::Mode::Monitoring && watchFolder == session_->lastWatchFolder()`, which skips earlier watch folders from the same group watch and also skips an already-finished run if the observer disconnects while a later run is still monitoring. Because `writeNightlyReport(folder, err)` (`nightly_report.h:7`) reads only files inside `folder`, regenerate the nightly report for every updated watch folder that is not the currently active monitoring folder; the active run will pick up its `collab_summary.json` when it stops.
+- **Clips finishing during the 60 s wait (`collab_dialog.cpp:2514–2517`, `mainwindow.cpp:5852–5860`).** `CollabDialog::isActiveSession()` checks `observerClient_->isLive()`, which flips to `false` as soon as the host closes the group or removes the observer—right when the observer enters "Finishing the watch…". If `MainWindow::onClipWritten()` keeps gating on `isActiveSession()`, an already-writing clip from the last flash is dropped instead of reaching `notifyLocalClipSaved()`. Separate "accepts new detections" from "active or finishing (accepts already-started clip and solve completions)" so new detections stop at once while in-flight clips still land in the report.
+- **Three edge cases in the 60 s finishing flow (`collab_dialog.cpp:1994–2002`).**
+  - Provide a **Finish now** escape action during "Finishing the watch…" so an observer is not stuck waiting a full 60 s if SkySolver stalls or the host PC died right before **Disconnect**; write the report with whatever is ready and note what was still pending.
+  - When a host who also observes in the same window uses **Close Group** or **Stop Server**, drain the local observer's in-flight clip, solve and report *before* sending `closeGroup()`, so the server does not reject the host's own last report; **Stop Server** also needs `H8a` so connected observers receive the closed state before the server shuts down.
+  - `onDisconnectClientClicked()` currently clears live state immediately after `finalizeClientSession()`. Keep a frozen copy of the final snapshot, map image and `lastHostExport_` until writing succeeds, so retrying after a failed save does not produce an empty report.
+- **Backfilling the field of view on a later lock (`collab_session_log.h:40–63`, `mainwindow.cpp:3067–3075`, `mainwindow.h:775`).** `CollabLocalEvidenceLink` does not yet store the stabilization generation (`session_->stabilizerGeneration()`) or sensor drift (`flashesLastCumDx_`, `flashesLastCumDy_`) active when an unlocked event arrives. Calling `fovProjector_` after a later lock would project using the *current* drift instead of where the Moon stood during the flash. Snapshot `(eventStabGen, eventCumDx, eventCumDy, frameW, frameH)` on arrival when stabilization is active, project on a later lock only if `eventStabGen == flashesSolveStabGen_` using `(eventCumDx - baseSensorDx, eventCumDy - baseSensorDy)`, and otherwise keep the field of view "unknown".
+- **Linking recovered clips by event ID without wiping the field of view (`collab_session_log.cpp:427–445`, `mainwindow.cpp:5852–5860`).** Carry an optional `collabEventId` through `EventClip` → `EventWriter` → `ClipWriteResult` → `onClipWritten()` → `notifyLocalClipSaved()`. Merge only the clip paths into the existing `byEventId_[eventId]` record (preserving `fovChecked` and `inMyFov`), track already-claimed clip folders so one clip cannot bind to two reports, and reuse the same field when implementing fix 4.
+
+**Evaluation of these notes (Claude, 23 December 2026).** Checked against the code: all five are real, and all five are included. Three details differ from the text above.
+
+- *Clips finishing during the wait.* Telling "accepts new" from "finishing" is not enough, because a clip begun after the end also finishes during the wait. Every clip now has a number, and the watch takes the clips between its first and its last number. This also keeps a clip of a monitoring run that was stopped meanwhile.
+- *Finish now.* SkySolver cannot hold up this wait: saved clips are always solved on this PC. What can is a queue of clips to solve, or a host PC that is gone, because a report is sent again for up to about a minute.
+- *A later lock.* The drift when the event arrives is not the drift when the flash happened: a report arrives 5–30 s later when it was solved from a clip. SeleneWatch therefore keeps the image shift once a second and looks up the time of the flash.
+
+#### What was built for fixes 1 and 2
+
+*23 December 2026.*
+
+- **The end of a watch** (`collab_dialog_watch_end.cpp`). This station and the host each have a watch that is running, finishing or ended. A timer looks four times a second at what is still pending, so nothing blocks the window. The report is made from one record of the last data, which is kept until it is saved. A watch folder that cannot be created no longer lets the next report replace the last one.
+- **A lost connection** ends nothing. When the hosting PC's own server stops by itself, its group cannot return, so the group report is written at once and says so.
+- **Closing SeleneWatch** shows a progress window with **Finish now**. An unsaved report is tried once more, and then the observer decides.
+- **The nightly report** of every monitoring run in the watch gets its section. It is written again in the writer's own queue, not in the window's thread.
+- **What this station saw** (`collab_session_log.cpp`). One rule places an event in the report, and the page, `my_evidence.csv` and `collab_summary.json` all use it. Reports that never reached the group have their own section. A continuous recording that was started after a flash is no longer linked to it.
+- **`H8a`.** The server first closes its open requests, then the database, at most 2 s later.
+- **`H9d`.** All links to local files in the collaborative reports and in the nightly report's Watch together section use double quotes.
+- **Tests.** `collab_end_*` covers the rows of the tables above with a real server, `core` covers the clip numbers, and a Go test covers the server's stop. The wait of 60 s itself is shortened in the tests. No camera, mount or second PC was used; that is left for the supervised session at the end of this plan.
+
+#### Fix 3 — A check must belong to one event, one group and one watch
+
+*`H7e`, `C3` (late results), `M4a`.* **Status: implemented on 23 December 2026.** See [what was built](#what-was-built-for-fixes-3-4-and-6).
+
+- **Decisions of the maintainer, 23 December 2026.**
+  - The fixes for `H7e` and `M4a` are agreed, with a wait of at most 60 s for our own report.
+  - **Early notices stay.** They are essential to this feature: a smaller telescope keeps its frames and later searches them at a known place and time, and so can support a flash that its own detection would never have reported. A proposal to remove notices, and one to skip a check instead of waiting, were rejected.
+  - For `C3`, **Stop monitoring**, a new run and a change of group wait until the search has finished. Stop shows **Finishing a partner's check…**, and Monitoring continues, so that a clip lands in the right watch and report. It also waits for a flash that a partner has announced but not yet placed. The wait is at most 60 s, and **Stop now** ends it.
+  - Stops that cannot wait (the camera disconnects, the recording ends, a planned end parks the mount, or **Stop now**) have one small guard: if the monitoring run or the group has ended, the late result is dropped with a line in the log.
+
+- **When it happens.**
+  - `H7e`: two stations see the same flash, and the partner's report arrives before the server has answered ours. This is the main purpose of Watch together, so expect it. Rarely, the observer changes group while a check is waiting.
+  - `C3`: a check finishes after **Stop monitoring**, after a change of target, or after a new watch has started.
+  - `M4a`: without locked coordinates, a second detection comes before the first clip is solved (typically 5–30 s), for example on a night with many false triggers.
+- **What happens.**
+  - The station searches for its own flash. If the search succeeds, it saves a duplicate clip and sends a needless check.
+  - A late clip is saved outside its watch, or inside a new watch that did not record it.
+  - The first solve uses up or cancels the second detection's notice, so partners delete frames they still need.
+- **Found on 23 December 2026, from reading the code.**
+  - `H7e`: the station looks for its own report only when the partner's report arrives. It then waits about 3 s for the frames after the flash, and does not look again before it starts the check. By then its own report has usually been answered.
+  - `H7e`: Recover needs locked coordinates, and with them our own flash is reported within about half a second. The wait for our own report is therefore usually short. It is long only when the report has to be sent again, or when the flash came before the lock and its clip is still being solved.
+  - `C3`: **Stop monitoring** during those 3 s drops the check without a note in the log. Only a check that is already searching can deliver a late clip, so today the window is short. Waiting for our own report, as this fix does, would make it longer.
+  - `C3`: every group numbers its events from 1001. A late result from the previous group can therefore be sent to an event of the new group.
+  - `M4a`: a notice is sent for every new patch, not for every clip. Two spots in one clip send two notices, and the first is never cancelled.
+  - `M4a`: some detections never get a solve: a darkening, a large brightening, a clip that was not saved, and a solve that was dropped because more than four were waiting. Their notice is not cancelled, and its ID can be used for the next flash.
+- **How to reproduce.** From reading the code. Delay the server's answer to our report until the partner's report has arrived. For `C3`, hold back a check result until after Stop, and again until after a restart. For `M4a`, finish two unlocked solves in reverse order, with one of them failing.
+- **Fix.**
+  - Give every check its group session, event and monitoring run when it is created. Verify them when the wait ends, before saving a clip and before sending the result.
+  - Skip the check if this station has already reported the event or a linked event. If our own report or solve for that moment is still pending, wait for it, and check only if it fails (rules 2 and 3 of the [protocol](docs/collab-protocol-v1.md)).
+  - Accept a recovered clip and close the watch in one protected sequence, so that a result cannot slip in between. A lock around the test alone is not enough, because the watch folder is closed before the mode changes.
+  - Carry the notice ID with its own clip and solve instead of keeping one "current" ID. Cancel that notice if its clip is dropped or cannot be solved.
+- **After the fix.** Each station reports or checks an event once. Late results are dropped with a note in the log, and overlapping detections keep their own notices.
+- **Test.** The cases above, plus a change of group in which the new group uses the same event number.
+- **Code.** `collab_dialog.cpp:221–245, 1203–1262, 2172–2242`, `session.cpp:100–120, 192–205, 337–357`, `mainwindow.cpp:5480–5605`.
+
+#### Fix 4 — Recovery results and clips must be correct
+
+*`H4`, `H12`, `M5a` (clip facts), `M7a` (check facts), `C3` (disk reserve). Agreed by the maintainer on 23 December 2026, with the additions below.* **Status: implemented on 23 December 2026.** See [what was built](#what-was-built-for-fixes-3-4-and-6).
+
+- **When it happens.**
+  - `H12`: with every supporting check.
+  - `M7a`: with every "not seen" or "unable to check" reply.
+  - `M5a`: with every recovered clip.
+  - `C3`: with every recovered clip, but it matters only when the drive is already near **Disk reserve**.
+  - `H4`: when the coordinates were locked by SkySolver. The wrong service name is written every time. The second report needs a lock with confidence below 0.35, or below 0.45 when SkySolver did not mark its match as verified.
+- **What happens.**
+  - `offset_km` contains the sender's position uncertainty, not a measured distance. Search times, exposure, frame counts and the number of positions tried are not sent.
+  - The time of the check, and a measured value of zero or below, are missing.
+  - The clip's overview shows a meaningless "before the trigger" time, and trigger details are missing.
+  - Recovered clips ignore **Disk reserve**.
+  - A weaker SkySolver lock is rejected, so the recovered clip is solved again and sent as a second, independent report. That could wrongly confirm an event.
+- **Found on 23 December 2026, from reading the code.**
+  - `H4`: our own flashes are affected too. With such a lock a flash is reported at once, and again after its clip is solved. The two reports come from one station, so this is a duplicate and not a false confirmation.
+  - `M7a`: the search is limited to 20 pixels, but the calculated search radius ignores that limit. At 0.3 km per pixel it would say 12 km after a search of 6 km.
+  - `M5a`: `hold_frames.txt` does not record the camera's dropped-frame counts, so a clip recovered from the disk cache loses them.
+- **How to reproduce.**
+  - `H12`, reproduced: with the flash exactly at the predicted place, changing only the sender's uncertainty from 4 to 10 km changed `offset_km` from 4 to 10.
+  - `C3`, reproduced: a recovered clip had a disk reserve of zero.
+  - `H4`: from reading the code. Lock with a SkySolver result of confidence 0.2, then recover a clip.
+- **Fix.**
+  - Measure the distance on the Moon between the reported and the found position. Leave `offset_km` out when nothing was measured. Send the real search times, exposure, frame and drop counts, and positions tried.
+  - Send the search radius that was really used, after the limit of 20 pixels.
+  - Send the search times whenever frames were searched. When nothing could be searched, send the reason and no times, because a time would suggest that a search was made.
+  - Send a measured value of zero, and show "nothing above the noise" and "not measured" as different results.
+  - Fill in the clip's trigger time, trigger details, frame times and dropped frames. Store the dropped-frame counts in the disk cache.
+  - Give the clip the capture settings of its own watch, including **Disk reserve**.
+  - Keep the solver's name and its own acceptance rule with the lock. **A recovered clip never sends an independent report and never cancels a notice**, whatever its solve does. A flash that was already reported at once is not reported again after its clip is solved.
+- **After the fix.** Partners can judge how thorough a check was. Recovered clips are complete, respect the disk reserve, and never count as a second observation.
+- **Test.** A flash at the predicted place and one beside it; a check with a measured value of zero; clips from memory and from disk; a nearly full drive; SkySolver locks above and below 0.35 and 0.45, for a recovered clip and for our own flash; a search cut short by the limit of 20 pixels; dropped frames in a clip from the disk cache.
+- **Code.** `collab_recovery_checker.cpp:109–112, 324–335, 386–439`, `collab_types.cpp:486–504`, `flash_photometry.cpp:189–207, 280–315`, `event_writer.cpp:280–292, 541–555`, `session.cpp:192–205`.
+
+#### Fix 5 — Recover must keep the right frames without endangering the capture
+
+*`C1`, `C2`, `C6`, `H14`, `H7a`, `H7b`, `H7c`, `L8a`, `M5a` (cache limit). These share one frame store, so change them together. Making the memory buffer smaller for `C1`, for example, would make `H14` worse.*
+
+- **When it happens.** Only in the Recover role, while Monitoring **Moon Flashes** with locked coordinates.
+  - `C1`: a very high data rate, or a scratch disk that cannot keep up. At 1280 × 960, 8-bit and 30 fps, ten seconds is about 370 MB against the default 2 GiB **RAM ceiling**, so this is not expected there.
+  - `C2`: a notice arrives while the output disk is asleep or very busy.
+  - `C6`: a partner's solve arrives after the flash has left memory, which is common. The amount matters for large or fast cameras: about 1.4 GB for six seconds of 1920 × 1080, 16-bit at 60 fps, but about 220 MB at 1280 × 960, 8-bit and 30 fps.
+  - `H14`: a partner with locked coordinates reports at once, without an earlier notice, and this camera delivers more than about 147 MB/s.
+  - `H7a`: a second notice asks for an earlier start than the first. The flash itself is lost only if it was more than two seconds earlier.
+  - `H7b`: memory still covers the flash but fewer than four comparison frames, although a complete copy is on disk.
+  - `H7c`: two flashes appear at almost the same place within 15 s and share one saved file.
+  - `L8a`: any raw Bayer colour camera.
+- **What happens.**
+  - Monitoring can stop with "RAM limit reached" (`C1`). A disk copy is read outside the memory limit, and a failed allocation can close the program (`C6`). Waiting for the disk can cost camera frames (`C2`).
+  - The check answers "frames expired" or "not enough frames" although it could have had them (`H14`, `H7b`), or trusts a file that lacks the frames it promises (`H7a`).
+  - A real flash is called "inconclusive" because of the other one (`H7c`).
+  - Colour cameras fill memory and disk with frames that cannot be checked (`L8a`), and the cache limit is not enforced while writing (`M5a`).
+- **How to reproduce.**
+  - `H14`, reproduced with synthetic frames and calculated again for other cameras. The check starts three seconds after the flash, and memory holds at most 512 MiB:
+
+    | Camera | Data rate | Oldest frame still in memory, relative to the flash | Result |
+    | --- | ---: | ---: | --- |
+    | 1280 × 960, 8-bit, 30 fps (calculated) | 37 MB/s | −7.0 s | Works |
+    | 1920 × 1080, 8-bit, 60 fps | 124 MB/s | −1.3 s | Works |
+    | 3096 × 2080, 8-bit, 30 fps (calculated) | 193 MB/s | +0.2 s | Flash lost |
+    | 1920 × 1080, 16-bit, 60 fps | 249 MB/s | +0.9 s | Flash lost |
+    | 3840 × 2160, 8-bit, 30 fps (calculated) | 249 MB/s | +0.9 s | Flash lost |
+
+  - `H7a`, `H7b` and `H7c`, reproduced with synthetic frames: notices starting at −4 s and then −5 s left the file starting at −4 s; a 16 MiB memory buffer gave "not enough frames" where the disk copy gave an answer; a second spot at +2.5 s changed "supporting" to "inconclusive".
+  - `C6`: a small test confirmed that the disk copy is read outside the memory limit. `C1` and `C2`: from reading the code. Test them with a deliberately slow scratch disk.
+- **Fix.**
+  1. **One allowance.** Give Recover a fixed share of the **RAM ceiling** that covers its buffer, its waiting disk writes and its disk reads. When it is full, Recover drops its own copy and says so. The capture never waits.
+  2. **No disk work under the camera's lock.** Check free space and create or delete folders outside it, then confirm that Recover is still on.
+  3. **Save at once.** When an immediate report arrives, open a disk copy straight away, exactly as for a notice (`requestNoticeHold`). The station then keeps the frames before the flash and collects the rest. Release the copy if fix 3 cancels the check.
+  4. **Describe what is there.** Open a separate copy when a notice needs earlier frames. Choose between memory and disk by the frames each really has, and use the same time range and the same minimum counts (two search frames, four comparison frames) for both.
+  5. **Read little.** A check only looks at a square of at most 53 px around the expected position. Read the disk copy frame by frame and keep only that square. Load full frames only for a clip that will be saved, and shorten the clip around the flash if it does not fit.
+  6. **Fail safely.** Catch a failed allocation and answer "unable to check", with the reason. Missing frames must never become "not seen".
+  7. **Say it early.** Keep no frames for raw Bayer cameras, and show in the **Client** tab that Recover is not available for them. For other cameras, show how many seconds Recover can hold at the present data rate. Enforce the cache limit and **Disk reserve** while writing.
+- **After the fix.** Recover never stops or slows the local capture. Fast cameras can check immediate reports whenever the frames were still in memory on arrival. Otherwise the observer sees why not.
+- **Test.** All the cameras in the table with a known flash; a slow disk while a local clip is being written; a small RAM ceiling; a failed allocation; two notices in reverse order; a colour camera, which must still be able to send reports.
+- **Not included.** The detection thresholds stay as they are.
+- **Code.** `collab_hold_store.cpp:130–340, 370–600, 700–770`, `collab_recovery_checker.cpp:120–240, 474–495`, `collab_dialog.cpp:193–220, 1184–1262`, `session.cpp:1558–1586`.
+
+#### Fix 6 — Test flashes must stay local
+
+*`H11`. Agreed by the maintainer on 23 December 2026.* **Status: implemented on 23 December 2026.** See [what was built](#what-was-built-for-fixes-3-4-and-6).
+
+- **When it happens.** **Testing tools** are switched on (they are off by default), the station is connected with automatic sharing, and the observer uses **Inject blip** during Monitoring to check sensitivity.
+- **What happens.** Partners receive the test flash as an ordinary report and start checking it. A test spot in a recovery search can also be returned as a supporting signal.
+- **How to reproduce.** The recovery half was reproduced: a synthetic spot marked as a test flash was accepted as a supporting signal. The sending half is from reading the code.
+- **Fix.** Carry the test mark with the detection through notices, both kinds of report and recovery checks. Save it with disk copies too, because `hold_frames.txt` does not record it today. Never send marked detections, and never count marked frames as evidence. The **Test Lab** keeps working as now.
+- **After the fix.** An observer can test sensitivity during a real watch without misleading anyone.
+- **Test.** A test flash with and without locked coordinates, then a clean flash in the same watch. Only the clean one is sent.
+- **Code.** `mainwindow.cpp:5239–5265, 5500–5580`, `flash_photometry.cpp:326–334`, `collab_recovery_checker.cpp:149–161, 386–439`, `core/frame.h:134–137`.
+
+#### What was built for fixes 3, 4 and 6
+
+*23 December 2026.*
+
+- **One check for each event** (`collab_dialog_checks.cpp`). A timer looks ten times a second at the checks that wait. Before a search starts, and again before its result is sent, SeleneWatch looks whether it has reported or checked the event or a linked one. While its own report for that moment is on its way, the check waits, and its frames are kept on disk.
+- **Stop monitoring** waits as decided above. Every check has a number of its own, so a result of an earlier group is recognised although event numbers begin again. The session accepts a recovered clip only while the watch folder is open, under the same lock that closes it.
+- **One notice for each clip.** *(Since Feature-97 one for each moment of a clip.)* The detection carries the number of its clip. The clip's result, solved or not, ends exactly that notice.
+- **One result for each own clip.** The writer now says for every clip whether it has a position, also when it was not solved. A flash detected before the lock whose clip was written with the lock used to be lost, and is now reported. The continuation of a long flash in the next clip is not reported again.
+- **What a check says** comes from the search itself. "Nothing above the noise" and "not measured" are different, on screen and in the reports.
+- **Dropped frames** are the larger of the gaps in the frame numbers and the camera's own count, because some cameras show the same loss in both.
+- **SkySolver locks** keep their name and their own limits. The position in a clip's worksheet says when it comes from SkySolver.
+- **Test flashes** are marked from the frame to the detection, the clip and the disk copy. A whole test source, such as a replayed recording or a manufacturer's test camera, can still be used to try Watch together; only flashes that are drawn in are blocked. A replayed recording read back from the disk copy is no longer marked TEST by mistake.
+- **Tests.** `collab_end_checks` and `collab_end_window` cover the cases above with a real server, the second one with the real window. `collab`, `session_record` and `lunar_atlas` cover the search, the disk copy, Disk reserve and the locks. Each protection was switched off once, and the matching test failed. The wait of 60 s is shortened in the tests. No camera, mount or second PC was used.
+- **Left open, and done with fix 5.** The search radius allowed a fixed 4 km for our own position, whatever our image scale. With a coarse scale, our own reports state a larger uncertainty than that.
+
+#### What was built for fixes 5 and 10 and `H7d`
+
+*23 December 2026. The maintainer agreed to a simpler design than the one specified in fix 5, and to the rules below.*
+
+- **One flash, one copy** (`collab_hold_store`). Every notice, and every report without a notice, saves its own frames at once, and a check always reads them from the disk. The choice between memory and disk is gone, and so is the merging of overlapping notices into one longer file. This removes `H7a`, `H7b` and `H14` without code for special cases. A copy is shared only when it already covers all that the second flash needs.
+- **The capture comes first** (`C1`, `C2`). All disk work, including the check of the free space, is in Recover's own thread. Frames that wait to be written stay in the one memory buffer, so there is one limit: a quarter of the **RAM ceiling**. Recover also gives its frames up when the capture needs the memory, and its unfinished copy when a continuous recording falls behind.
+- **Little memory for a check** (`C6`). Only the square that is searched is kept of each frame. Full frames are loaded for a clip only, within the memory limit, and the clip is shorter when they do not fit. Without memory the answer is "unable to check".
+- **What is kept.** The maintainer decided that the frames of a find are evidence, also when it is only a good chance. A flash found is saved as a clip, as before. A spot that passes the limit and is stronger than everything in the quiet frames, but not clearly enough, is now saved too; it stays "inconclusive" and confirms nothing. The temporary copy is deleted only after the clip is on the disk. If the clip cannot be saved, SeleneWatch says so and keeps the copy until Monitoring stops.
+- **"Not seen" needs frames of the whole search time** (new, from reading the code). Two search frames and four quiet frames used to be enough, even if the moment of the flash was missing.
+- **Two flashes in one place** (`H7c`). The quiet frames now always end 1.5 s after the search, so a second flash counts only when it falls within that time.
+- **Limits** (`M5a`). **Cache cap** and **Disk reserve** are checked with the expected size before a copy is opened, and while it is written.
+- **Raw colour cameras** (`L8a`). Recover is off for them, and the **Client** tab says so. They still detect and report. Turning the searched square into grey (2 × 2 pixels into one) was proposed, and the maintainer left it out for now. **Enhanced flash detection** has the same limit.
+- **Our own position error.** The search radius now uses the uncertainty that our own reports state, four of our pixels and at least 4 km, instead of a fixed 4 km. At 4.3 km per pixel and a partner's 4 km this makes 5 pixels instead of 4. Below 1 km per pixel nothing changes.
+- **Hot pixels** (`H7d`). Only quiet frames that have moved at least 2 px from the flash can show a hot pixel.
+- **Playback** (`H7f`). The exact times of a frame come back from the disk copy, because they stay in memory beside it. An immediate report has the time at which the flash began. A clip is linked to its report by its number instead of the time; in playback the clip is dated when it is saved, so the 2.5 s allowed were never enough.
+- **How sensitive the search is** (measured in drawn frames of 160 × 160 pixels, noise of 2 units, spot 3 px wide, 12 scenes for each brightness). All flashes were found when the brightest pixel was 5.5 times the noise, 5 of 12 at 5 times, 1 of 12 at 4.5 times and none at 4 times. The wider search radius made no difference. No accepted spot scored below 10σ, so the test of the spot's shape decides, not the limit of 3.5–5.2σ. An uncertain find therefore happens only when the quiet frames contain a spot too. The detection thresholds were not part of this work and are unchanged.
+- **Tests.** The new suite `collab_recover` covers the five cameras of the table in fix 5, a slow disk, a small RAM ceiling, a recording that needs the disk, the limits, notices in reverse order, colour frames, the exact frame times, missing frames, uncertain finds, bright features and hot pixels. `collab_end_checks` covers what happens to the frames after each result, with a real server. Sixteen protections were switched off once, and the matching tests failed. No camera, mount or second PC was used.
+
+#### Fix 7 — Hosting must work on a local network and stop cleanly
+
+*`H9b`, `H9c`, `M6`.*
+
+- **When it happens.**
+  - `H9b`: the host enters `0.0.0.0:8787`, as the tooltip suggests for a local network, and clicks **Start Hosting**.
+  - `H9c`: the host stops a tunnel, or stops test nodes that are still waiting for approval. Separately, SeleneWatch crashes or is ended in Task Manager while they run.
+  - `M6`: the host stops the tunnel by hand. Less often, the tunnel fails to start, or its address arrives in two pieces.
+- **What happens.**
+  - No group is created, because Windows cannot connect to `0.0.0.0`.
+  - The window probably freezes for about 2.3 s when a tunnel stops (1.5 s + 0.8 s of waiting in the code; not timed). After a crash, the tunnel and waiting test nodes keep running.
+  - The address of the stopped tunnel stays on screen and can be copied. A failed start can show `api.trycloudflare.com` as the address to share.
+- **How to reproduce.** `H9b` was reproduced: Windows refused `0.0.0.0` (error 10049) and accepted `127.0.0.1` on the same port. `H9c` and `M6` are from reading the code. Start and stop a tunnel, time the pause, and look at the address box.
+- **Fix.**
+  - Keep two addresses. This PC, the tunnel and test nodes use `127.0.0.1`. Observers are shown this PC's address on the local network, found in the same way as the phone link (`remote/phone_link.cpp`). Treat `[::]` the same way.
+  - End the tunnel directly, because it has nothing to save, and never wait for a program in the window's thread. Tie the helper programs to SeleneWatch with a Windows job object, so that they end with it. Make waiting test nodes watch for the stop signal.
+  - Read the tunnel's output line by line, ignore `api.trycloudflare.com`, and put back the local address and status after every stop.
+- **After the fix.** A host on a local network gets an address that works from a second PC. Stopping is immediate, nothing keeps running, and the address shown is always one that works.
+- **Test.** Join from a second PC, stop a tunnel and six waiting test nodes, end SeleneWatch in Task Manager, and feed in a split address and a failed start.
+- **Code.** `collab_process.cpp:32–47, 160–245, 255–377`, `collab_dialog.cpp:495, 1005–1038, 1960–1973`, `selenewatch-server/main.go:62–67`, `selenewatch-testnode/main.go:195–205, 798–909`.
+
+##### Decisions on fix 7 (23 December 2026)
+
+*From the discussion with the maintainer. No code has been changed. Where this differs from the text above, this applies. Work continues after the three-station test of [Feature-97](#feature-97--a-whole-group-watch-as-a-regression-test).*
+
+**Measured since the review**, with a small program that uses SeleneWatch's own classes, and a stand-in for `cloudflared` that does not react when asked to end:
+
+- Stopping the tunnel blocks for 2.3 s.
+- Stopping six test nodes that wait for approval blocks for 13.9 s. Approval is automatic, so the wait is normally short.
+- A failed start shows `https://api.trycloudflare.com` as the address. An address that arrives in two pieces is never shown.
+- After a crash, waiting test nodes and the tunnel stand-in keep running.
+- Windows refuses connections to `0.0.0.0` and to `[::]` (error 10049).
+
+**Decided by the maintainer:**
+
+- **Address (`H9b`).** The host chooses from a list: `127.0.0.1`, or one of the other IP addresses of this PC. An address of the PC is also needed to forward a port from the router directly to it. `0.0.0.0` is no longer offered.
+- **Reaching the host from outside (`M6`, tunnel part of `H9c`).** How this is set up is the observer's own matter: a forwarded port, a VPN or a tunnel. SeleneWatch does not care which one it is.
+- **The tunnel button goes.** The **Start Quick Tunnel** button, which starts `cloudflared` when it is installed, is removed with its status line and code. All tunnel problems above go with it, and no Windows job object is needed.
+- **Two instruments at one site (`H8d-coloc`).** One site tag stands for one place, and both instruments use it. Their nicknames tell them apart. The server compares sites as the screen does, ignoring capitals and outer spaces.
+- **Test nodes (rest of `H9c`, `H8e`).** Agreed as proposed: a node listens for the stop signal from its start, also while it waits for approval, and the simulator's random numbers are drawn before the lock is released.
+- **Buttons and lunar lock (`L7a`).** Agreed as proposed: the buttons stay, and only text that is different changes. The lunar lock is cleared when the camera cannot be reopened.
+
+**What follows from this** (to confirm before the work starts):
+
+- The server listens on the chosen address only, and the host's own station and the test nodes use that same address. Two separate addresses are not needed.
+- The port stays visible and fixed, 8787 unless changed, because a forwarded port or a tunnel needs a known one. When it is in use, SeleneWatch says so and does not take another one.
+- The router can give the PC another address later. When the chosen address is gone, SeleneWatch says so and does not start on another one.
+- SeleneWatch cannot know the public address, so a line beside **Server URL** says that observers outside the network need the address of the forwarded port, VPN or tunnel. [MANUAL.md](MANUAL.md) describes the three ways briefly.
+- The server speaks plain HTTP. With a directly forwarded port, invite codes, access tokens and messages cross the internet unencrypted. A VPN or an HTTPS tunnel encrypts them. The manual must say this.
+
+**Why one tag for one place (`H8d-coloc`).** Using each tag only once, with variations such as `athens-A` and `athens-B`, was considered and not chosen:
+
+- The number of sites is what makes an event **Confirmed**. `athens-A` and `athens-B` would count as two sites, so a satellite glint seen by two telescopes side by side would be shown as confirmed.
+- Telescopes far apart see a satellite in front of different places on the Moon. For a satellite at 36,000 km and sites 100 km apart, the difference is about 0.16°, a third of the Moon's width (calculated). Telescopes side by side see it in the same place.
+- The two instruments can already be told apart by their nicknames, such as `Athens-A` and `Athens-B`. The nickname is the natural place for the variation.
+- The screen and reports of SeleneWatch already handle this correctly. Only the server's log and export need the same comparison, which is a small change. Scenario 1 of Feature-97 also has two telescopes at one site.
+
+**`H8c` is left out** (decided by the maintainer on 23 December 2026). SeleneWatch never sends a check from a station that is not in Recover, so it takes another or an altered program.
+
+#### What was built for fix 7, `H8d-coloc`, `H8e` and `L7a`
+
+*23 December 2026.*
+
+- **Address** (`H9b`). The host chooses `127.0.0.1` or another IPv4 address of this PC from a list, and a port. Both are remembered. Before anything is created, SeleneWatch tries whether the server can use them. When the address is gone or the port is taken, it says which of the two it is and does not start. When the server itself fails to start, its last message is shown.
+- **Tunnel** (`M6`, part of `H9c`). The button, the status line and the code are gone. A line under **Server URL** says that observers outside the network need another address, and that a forwarded port alone is not encrypted. The manual compares VPN, tunnel and forwarded port.
+- **Test nodes** (rest of `H9c`, `H8e`). A node reads its commands from its start, so it also stops while it waits for approval, and when SeleneWatch has crashed. A flash is ignored until the host has approved the node.
+- **One site** (`H8d-coloc`). The server compares site tags without capitals and outer spaces. A check from a site that has reported the flash itself is no recovery.
+- **Buttons** (`L7a`). The buttons of a row stay while it shows the same station, in the two tables of the host and in the Test Lab. Only text that is different is changed.
+- **Lunar coordinates** (`L7a`). They are cleared when the camera cannot be opened again.
+
+**Measured again:** stopping six test nodes that wait for approval took 13.9 s and now takes 3 ms. After SeleneWatch is ended by force, no server and no test node stays. **Still to try by a person:** joining from a second PC, with the question of the Windows firewall, and a real VPN, tunnel or forwarded port.
+
+#### Fix 8 — Polar alignment must check where the telescope really points
+
+*`H1`. This protects equipment.*
+
+- **When it happens.** The observer uses an obstruction map that limits travel, the mount's reported position is more than about 1° (up to the accepted 8°) from the solved position, and there is a wall, roof or railing within that difference.
+- **What happens.** After a solve, SeleneWatch checks the solved position only at the end of the next turn. The path in between, the zenith and meridian margins, the watch during the turn and the final adjustment all use the mount's reported position. The telescope could therefore move through an obstruction between two clear ends. The observer approves and watches every turn.
+- **How to reproduce.** From reading the code; never seen on a mount. Use a simulated mount with a 6° offset, and an obstruction between two clear end positions. The turn should be refused, but today it is offered.
+- **Fix.** After the first solve, check both the reported and the solved path, along the whole turn, during the turn and during the final adjustment. One solve does not give the mount's true axis, so a fixed offset is not enough: widen the margin along the path by what is still unknown. If the path cannot be shown to be clear, refuse the turn and say why.
+- **After the fix.** Rough alignment still works under open sky. Near an obstruction, a turn is offered only when the telescope's real path is clear.
+- **Test.** Offsets of 0°, 3°, 6° and 8°, with obstructions at the ends, between them, and near the meridian and zenith. Then a supervised check on the mount.
+- **Code.** `polar_sequence.cpp:95–97, 148–159, 174–185`, `polar_alignment.cpp:187–197, 225–237, 327–337`.
+
+##### Decision on fix 8 (23 December 2026)
+
+**Not implemented.** The maintainer accepts this limitation. The telescope may move through a blocked zone. It only must not take pictures there, because walls hide the sky. The observer approves and watches every slew.
+
+`H2` is left out too. A live run already needs the pole within 0.1°, an hour angle that fits uninterrupted tracking within 1°, the same connection and pier side, and the observer's tick that the mount is at pole home. Moving the mount by hand with open clutches is what remains, and no time limit can detect that.
+
+**The question behind it is settled as well.** SeleneWatch used to assume that the telescope must not travel through the marked zones, unless the observer ticked **Allow the telescope to move through hidden sky**. The maintainer's rule is now the only one: **the obstruction map says what the camera can see, and does not limit travel.**
+
+- **Removed:** the box, the question **My map is visibility only…**, and the checks of the way from home, of a turn and during a turn against the map.
+- **Kept:** open sky for every planned view, before each exposure and while the knobs are adjusted. The limits for the Sun, the altitude and the meridian on the whole way, the approval of each slew, and the observer's confirmation of the full travel of both axes.
+- **What is lost:** whoever marked something that the telescope could really hit is no longer stopped by the map. The Obstructions tab, the run window and the manual say so.
+- **Saved maps** stay as they are. A map saved without the tick now allows travel.
+- **What is left of `H1`:** the limits of altitude and meridian along the way still follow the position that the mount reports.
+
+#### Fix 9 — The window must stay responsive during a lunar solve
+
+*`H5`, `H6`.*
+
+- **When it happens.**
+  - `H5`: at every **Determine Lunar Coordinates**. The pause should be short at 1280 × 960. Large sensors and raw Bayer colour cameras are the real case.
+  - `H6`: the Watch together window is opened, or its shading or theme is changed, while a lunar solve is running.
+- **What happens.** The image is prepared in the window's own thread, at full size and without the Bayer smoothing that the Lunar Atlas uses, so SkySolver also receives very large pictures. The Watch together map waits for the running solve, which can take many seconds.
+- **How to reproduce.** From reading the code; the pauses have not been timed. Time a solve with a large 16-bit or Bayer recording. Then open Watch together for the first time during a solve.
+- **Fix.** Prepare the image in the solver's own thread, with the same smoothing and 1280 px limit as the Lunar Atlas, and convert positions back to the camera's own pixels. Draw the Watch together map in the background from the map images alone, without waiting for the solver, and show the previous picture until the new one is ready.
+- **After the fix.** The window responds during every solve, and uploads to SkySolver are small.
+- **Test.** The longest pause before and after with a small mono and a large Bayer recording. A known crater must land on the same camera pixel as before.
+- **Code.** `mainwindow.cpp:5374–5401`, `lunar_atlas.cpp:367–372, 418–420, 552–555, 722–793`, `collab_moon_map.cpp:200–247, 307–309`, `local_lunar_solver.cpp:644–647, 893, 1889–1890`.
+
+#### What was built for fix 9, `C5`, `H10` and `M10a`
+
+*23 December 2026. Agreed with the maintainer after timing the solve with a drawn Moon.*
+
+- **Small pictures** (`H5`). Each frame is reduced to at most 1280 px when it is stacked, and raw colour is smoothed, as in the Lunar Atlas. Shifts and results stay in pixels of the camera.
+- **No freeze** (`H5`). The picture is prepared in the solver's thread.
+
+  | Camera picture | Window frozen before | Preparation now, in the background | Window's time for each of the 120 frames, before and now | Size of the pictures, before and now |
+  | --- | --- | --- | --- | --- |
+  | 1280 × 960 | 0.5 s | 0.4 s | 4 and 3 ms | 1.5 and 1.5 MB |
+  | 3008 × 3008 | 4.4 s | 0.6 s | 24 and 11 ms | 8.7 and 1.6 MB |
+  | 3008 × 3008, raw colour | 4.3 s | 0.6 s | 23 and 29 ms | 12.4 and 1.5 MB |
+  | 6248 × 4176 | 43 s | 0.4 s | 72 and 26 ms | 25 and 0.9 MB |
+
+- **Watch together map** (`H6`). It is drawn in the background with the same code as before, and the previous picture stays until the new one is ready. A second way of drawing it, as first proposed, is not needed.
+- **Closing** (`C5`). The crash was already fixed with fix 1. Closing now also cancels a running solve instead of waiting for it.
+- **AVI export** (`H10`). The progress window appears at once, and Escape cancels the export.
+- **Limb measurement** (`M10a`). "Measuring the limb…" disappears when Monitoring starts. A width measured earlier is kept.
+
+#### Fix 10 — Playback must keep real times and honest labels
+
+*`H7f`. Dated live cameras are not affected, but most tests of the other fixes use playback.*
+
+- **When it happens.** Watch together is tried with a recording, or with a camera that gives no usable time stamps.
+- **What happens.** The report carries the time when the solve finished, 5–30 s after the notice, so the server does not match them (it allows ±2 s). In a disk copy of an undated recording the first frame is dated 2026 and the next 1970. Real recordings are marked as test data.
+- **How to reproduce.** The disk errors were reproduced: an undated recording came back marked as test data, with frame 0 in 2026 and frame 1 at 0.05 s after the start of 1970.
+- **Fix.** Fix the playback time once, when the flash starts, and use it for the notice, the clip and the report. Record in the disk copy whether a source time exists, instead of treating zero as "none", and keep its full precision. Mark frames as test data only when they are.
+- **After the fix.** Playback behaves like a live watch, and real recordings are never labelled as tests.
+- **Test.** A dated and an undated recording with a slow solve. Compare times and test marks before and after the disk copy.
+- **Code.** `mainwindow.cpp:5488–5495, 5576–5591, 5857–5858`, `collab_hold_store.cpp:566–569, 725–760`.
+
+#### Fix 11 — Licence notices before the next release
+
+*`M9`.*
+
+- **When it happens.** In every release package that contains `SeleneWatchServer.exe`.
+- **What happens.** The server contains eight more Go modules whose notices are not shipped: `dustin/go-humanize`, `mattn/go-isatty`, `ncruces/go-strftime`, `remyoudompheng/bigfft`, `golang.org/x/sys`, and `modernc.org/libc`, `mathutil` and `memory`. `google/uuid`, named in the first review, is not in the program. For developers only: building the `SeleneWatch` target alone can leave an old server beside it, and a package built without Go passes the check although hosting cannot work.
+- **How to reproduce.** Confirmed: run `go version -m SeleneWatchServer.exe` and compare the list with `packaging/licenses/Go-and-sqlite-LICENSE.txt`.
+- **Fix.** Add the eight notices, word for word, and update `THIRD_PARTY_LICENSES.md`. Make the package check compare the notices with the modules in the built server. Make a release without the server fail unless it is asked for, and build the server together with SeleneWatch when Go is present. Go stays optional for development.
+- **After the fix.** Every release carries the required notices, and hosting is never missing by accident.
+- **Test.** Build a package with and without Go, and with one notice removed.
+- **Code.** `packaging/licenses/Go-and-sqlite-LICENSE.txt`, `packaging/check_package.ps1:63–67`, `packaging/package.cmake:18–21`, `CMakeLists.txt:254–288`.
+
+#### What was built for fix 11
+
+*24 December 2026.*
+
+- **The notices.** `packaging/make_go_notices.ps1` writes `Go-and-sqlite-LICENSE.txt` from the license files of Go and of exactly the modules that the built server names, word for word. It now has ten sections: Go, SQLite's driver and the eight missing modules, with the code that two of them took from others (musl libc, go-netdb, nixpkgs, mmap-go). `THIRD_PARTY_LICENSES.md` lists them with their licenses, all MIT or BSD.
+- **The check.** `packaging/check_go_notices.ps1` compares the notices with the server. The new suite `go_notices` does it at every test run, so a changed `go.mod` is noticed at once, and the package check does it with the files in the package.
+- **A release without the server fails**, with a message that says what to set. `SELENEWATCH_PACKAGE_WITHOUT_SERVER` allows it on purpose.
+- **Building `SeleneWatch` alone** now also builds the server and the Test Lab's station program when Go is present.
+- **Tested** with a real package (accepted), a copy without the server (refused), the same copy with the option (accepted) and a copy with one notice changed (refused).
+
+### Small fixes
+
+Real, but rare or with little effect. Do each one together with the essential fix that touches the same code.
+
+| Issue | When it happens and how to reproduce it | Fix | After the fix |
+| --- | --- | --- | --- |
+| `C5` Crash while closing (done) | SeleneWatch ends without the normal close, or a report failed to save while closing. Destroy the main window directly in a test. | Shut down and delete the Watch together window first, while the session still exists, and cancel a running Flashes solve (`mainwindow.cpp:1082–1143`). | Every way of closing is safe. |
+| `H2` Old pole-home confirmation (left out) | The polar window stays open for hours, or the mount is parked, moved or stops tracking meanwhile. The turn limit, route check and pier-side check still apply. | Let the confirmation expire after a set time, and cancel it when tracking is interrupted. The driver's position cannot prove mechanical home (`polar_turn.cpp:41–67`). | After a long wait or an interruption, SeleneWatch asks for home again. |
+| `H7d` Bright feature taken for a hot pixel (done) | A faint flash falls on a small bright feature, such as Aristarchus, while the image moves by 2 px or more. Put a test flash there, with and without movement, and compare it with a real hot pixel. | Compare only with frames that have moved at least 2 px from the flash frame. If there are too few, do not reject (`collab_recovery_checker.cpp:350–384`). | Real flashes on bright features pass; hot pixels are still rejected. |
+| `H8a` Errors when the server stops (done) | At every server stop with observers connected. The database is closed before the open requests end. | Release waiting observers, finish the open requests, then close the database once (`selenewatch-server/main.go:69–84`). | Observers disconnect cleanly, and a last export can finish. |
+| `H8c` Check from the wrong role (left out) | Reproduced on the server. SeleneWatch itself never sends one. | Refuse checks from stations that are not in the Recover role (`store.go:1679`). | The server applies the same rule as the program. |
+| `H8d-coloc` Same-site check counted as recovery (done) | Reproduced: one station reports and another at the same site checks. Only the server's log and export are wrong. | Compare registered sites, ignoring capitals and spaces, before calling it a recovery (`store.go:651–705, 1703–1727`). | The screen, log and export give the same verdict. |
+| `H8e` Race in the simulator (done) | Test Lab only, with random detections switched on. | Draw the random brightness before releasing the lock (`selenewatch-testnode/main.go:859–866`). | Reliable test runs. |
+| `H9a` Event missed on screen (done) | (a) A flash arrives in the moment when the list of stations is reloaded. (b) A web page arrives instead of data. Test both orders of arrival and an invalid reply. | Ignore older snapshots, and keep the present data when a reply is not valid (`collab_client.cpp:615–735`). | Each report gives exactly one notification, and a bad reply loses nothing. |
+| `H9d` Links fail with an apostrophe (done) | Reproduced: the folder path contains an apostrophe, such as `O'Brien`. | Use double quotes for links in the reports (`collab_session_log.cpp:33–60`, `nightly_report.cpp:924–1077`). | Links work for every folder name. |
+| `H10` Escape during an AVI export (done) | Escape within the first four seconds, before the progress window appears. The export continues out of sight and finishes correctly. | Show progress at once, and make Escape cancel the export (`clip_viewer_dialog.cpp:100–110, 892–932`). | There is always a visible way to cancel. |
+| `L6a` Old notices stay on screen (done) | A partner's connection ends before they cancel. On a slow connection, two approval requests can also overlap. | Allow one approval request at a time, remove expired notices from the screen and reset the counters on disconnect (`collab_client.cpp:122–149, 368–420`). | The Client tab shows only current notices. |
+| `L7a` Approve needs a second click (done) | While hosting, the buttons are rebuilt about every 1.5 s. Hold a click across a rebuild. | Leave unchanged rows alone. Clear the lunar lock if the camera cannot be reopened (`collab_dialog.cpp:1661–1729`, `mainwindow.cpp:4892–4906`). | One click, one action. |
+| `M10a` "Measuring the limb…" stays (done) | **Start Monitoring** during a limb measurement. No measurement is lost. | Clear the message when a running measurement is cancelled, and keep a finished width (`mainwindow.cpp:4867–4873`). | The Seeing tab shows the real state. |
+
+Two rare parts of `M7a` belong here too (done). A message sent just as the group closes shows "Revoked" instead of "Closed". The server also still accepts invites and approvals for a closed group (reproduced). **Fix:** tell the two answers apart, and refuse both after closing or after the closing time. **After the fix:** a closed group is shown as closed and admits nobody.
+
+### Measure before changing anything
+
+#### M1 — Do reported positions drift during a long watch?
+
+- **When it could happen.** Hours after **Determine Lunar Coordinates**, because our view of the Moon slowly turns (libration).
+- **What the reviews found.** Recovery checks keep the view from the moment of the solve. Immediate reports and clip worksheets refresh it. The two methods disagree, and which one is right depends on what the stabilizer follows:
+
+  | Stabilizer follows | View kept (recovery checks today) | View refreshed (reports today, and the first proposal for recovery) |
+  | --- | ---: | ---: |
+  | A patch of lunar terrain | about 2 km | about 14 km |
+  | The whole disk or the limb | about 14 km | near 0 km |
+
+  *Median error after 4 hours in a simple geometric model. The program itself has not been measured.*
+- **Why it matters.** With terrain, the stabilizer's shift already contains the turning, so a refresh adds it a second time. **Reports already sent and saved this way may drift by 3–4 km per hour.** The first proposal, to refresh recovery checks as well, would spread the error.
+- **How to measure it.** Take a dated recording of several hours. Lock once, and follow known craters near and far from the stabilizing patch, with both kinds of stabilization. Compare the positions given by recovery checks, reports, worksheets and the overlay at the same moments.
+- **Likely fix.** Use one shared calculation for all four, which chooses by the kind of stabilization. Keep the solved view for undated recordings.
+- **After the fix.** A crater keeps the same coordinates all night, in every part of the program.
+- **Code.** `collab_recovery_checker.cpp:122–165`, `mainwindow.cpp:3067–3075, 5564–5573`, `flash_photometry.cpp:262–273`, `frame_stabilizer.h:13–22`.
+
+#### M3 — Does the "saturated crescent" mask remove useful detail?
+
+- **When it happens.** While solving a full Moon or a bright close-up. The test looks at the stretched picture, not at the camera's real limit.
+- **What was measured.** Of 12 of the observer's recordings and clips, seven had no clipped pixels. In six of those seven the mask would still switch on. Whether any solve fails because of it is not known, since earlier passes often succeed first.
+- **How to measure it.** Solve the same recordings with and without the mask, including some with a truly clipped crescent. Compare the success rate and the position error.
+- **Likely fix.** Detect clipping from the camera's real pixel values, before stretching. If the masked pass fails on a nearly full Moon, try once without the mask.
+- **After the fix.** Bright craters stay available for matching, and clipped crescents are still masked.
+- **Code.** `local_lunar_solver.cpp:824–863, 1214–1230`, `lunar_atlas.cpp:388, 431–486`.
+
+### Not now
+
+| Issue | When it would happen | Fix, if it is ever needed | Why not now |
+| --- | --- | --- | --- |
+| `C4` Second group on one server | Reproduced: one database is used for two groups, and approving the first member of the second group fails. It needs `SeleneWatchServer.exe` run by hand; **Start Hosting** creates a new database each time. | Identify members by group and station everywhere, and convert old databases. | **Required before a permanent shared server is offered.** |
+| `H3` Slow mount drivers | An old serial or Bluetooth driver needs 2–3 s for each position, so a polar turn is aborted. | Set the time limits from the measured speed of the driver. | No such mount is known. Do not loosen a safety limit without testing on one. |
+| `M2` "Solving…" stays | A Flashes solve is still waiting when the observer uses **Identify Moon** or **Clear** in the Lunar Atlas. | Tell the waiting job that it was cancelled. | Rare, and only a message is wrong. |
+| `H8b-timeout` Stalled request | A connection drops in the middle of a message. | A 10 s limit for reading a message. | Other stations are not affected. |
+| `L3a` Database busy | Another program writes to the server's database during the watch. | A short wait. | Drop. It could delay every station. |
+| `L4a` Server settings and removed stations | The server is started by hand with no waiting time, or a station is removed while its notice is active. | Use one checked value; delete the notices with the station. | SeleneWatch always sets a valid time, and notices expire within two minutes. |
+| `L8b` Flash during a dip in brightness | A barely detectable flash coincides with thin cloud. | Correct the local brightness before the first test. | It changes the detection limit. Wait for a real recording that shows it. |
+| Margin around hot pixels | A single pixel above **Ignore brighter than** gets the whole margin, so no check looks at a square of 33 x 33 pixels around it (margin 16). Seen with the simulated ASI178MM at gain 462. | Give the margin only where at least 6 of the 25 pixels around a place are above the limit. | Decided on 27 December 2026. In a replay of one real clip from each of two nights, one pixel was above the limit and nothing stayed hidden with the stabilization on (0.1% of the dark side without it). In two simulated trials the squares covered 6 to 7% at the first frames and under 0.1% after about 6 s. The fix could cost small sunlit peaks their margin. |
+
+The maintainer decided on 22 December 2026 not to implement these 14 issues, and all later reviews agree:
+
+- **They need an attacker or a dishonest participant:** `H8b-dos` (flooding the server), `H8d-spoof` (a forged site; `H8d-coloc` covers the useful part), `L4b` (probing for information).
+- **They need input that SeleneWatch never produces:** `M7b` (impossible dates or a clock set back), `M8b` (a nickname that is a spreadsheet formula or contains `%1`), `L2` (a recording one pixel wide; not shown to fail).
+- **They are very rare, with little effect:** `M4b` (the lock is lost in the three seconds after a report), `M5b` (the output folder is changed, or shared by two SeleneWatch windows, during a watch), `M10b` (binning changes with the same image size and no focal length set), `L3b` (extra server work under heavy traffic), `L7b` (the solver mode is changed during a solve, or a very narrow strip is solved).
+- **They do not affect observing:** `L1` (could not be shown to fail), `L5` (simulator only), `L6b` (cannot be reached in the present program).
+
+Two notes for later. Use separate output folders when testing with two SeleneWatch windows (`M5b`). If the mode is changed to **Local only** during a solve, that one solve can still go to SkySolver (`L7b`); look at this again if fix 9 changes the same code.
+
+### Order of work
+
+1. **Reports:** fixes 1 and 2, with `H8a` and `H9d`. *Done on 23 December 2026.*
+2. **Checks and test flashes:** fixes 3, 4 and 6, with `L6a`, `H9a` and the rest of `M7a`. *Done on 23 December 2026.*
+3. **Recover's frame store:** fixes 5 and 10 together, with `H7d`. *Done on 23 December 2026.*
+4. **Hosting:** fix 7, with `H8d-coloc`, `H8e` and `L7a`; see [the decisions](#decisions-on-fix-7-23-december-2026). `H8c` is left out. *Done on 23 December 2026.*
+5. **Polar alignment:** fix 8 and `H2` are not implemented; see [the decision](#decision-on-fix-8-23-december-2026).
+6. **Responsive window:** fix 9, with `C5`, `H10` and `M10a`. *Done on 23 December 2026.*
+
+Fix 11 was done on 24 December 2026. Measure `M1` early, because it concerns positions that are already being reported.
+
+Each step gets automated tests for its cases, and an update of [MANUAL.md](MANUAL.md) where the observer sees a change. No review so far has used a live camera, a mount or a real group, so finish with a short supervised session: one host and two observers on different PCs, one of them in the Recover role.
+
+**Checked and found correct:** the AVI export of Feature-94; the background work and pixel calculations of **Measure**; that access tokens and precise locations stay out of all logs and reports; that **Local only** stays offline; that raw frames are never changed; and the direction of the stabilization shift throughout.
+
+## Feature-98 — What this station is doing
+
+*Requested by the maintainer on 23 December 2026 and built on the same day, after the seven-station test of Feature-97. What was decided while building is under [As built](#as-built-feature-98). Done before it, on the same day: the Moon in the map of Watch together is darker, a dim blue-grey disk as in earthlight with the sunlit part a little brighter.*
+
+**In short.** Watch together gets a **My Station** tab. It shows what this station is doing now, what it has done tonight, and the highlights: flashes confirmed by several sites, and faint flashes that were found only because another station reported them. The map of the whole group stays beside it.
+
+### What is missing today
+
+- **Tasks.** SeleneWatch announces, reports, keeps frames, searches and saves clips by itself. The observer sees single messages at the bottom of the window, and each one replaces the last.
+- **History.** The **Live Protocol Timeline** under the map shows the messages of the group, at most the last 120 lines, without a filter. This station's own steps are missing: that it waits for frames, that a search is running, why a check was dropped, or that a clip was saved. They are only in the log file.
+- **Highlights.** The header counts confirmed flashes, but puts a faint find under **Other**.
+
+### The tab
+
+**1. Highlights** (top). One line for each, the newest first. A click selects the flash in **Live Events** and on the map.
+
+| Highlight | Example |
+| --- | --- |
+| Confirmed by several sites | `EV-12 · confirmed by 3 sites · 16.0° N, 21.0° W · you reported it` |
+| This station found a partner's flash | `EV-14 · you found the faint flash of Crete-150 · 5.9σ · clip saved` |
+| A partner found this station's flash | `EV-15 · Patras-250 found your flash · 5.2σ` |
+| A partner found another partner's flash | `EV-16 · Volos-200 found the flash of Crete-150` |
+
+**2. Now** (middle). One row for each **flash**, not for each message, with its present step and since when. Most sending is too quick to be read, so a finished row stays for 10 seconds with its result.
+
+| Flash | Steps shown |
+| --- | --- |
+| Our own | Sending notice → Saving clip → Finding the position → Sending report → **Reported as EV-12**, or **Notice cancelled: no position** |
+| Our own, with locked coordinates | Sending report → **Reported as EV-12** → Saving clip |
+| A partner's | Keeping frames for Crete-150 → Waiting for its position → Waiting for frames, or for our own report → Searching our frames → Sending result → **Found**, **Possible (inconclusive)**, **Not seen** or **Could not check** with the reason → Saving clip |
+
+When nothing is going on, one line says whether the station is ready, or what is missing: `Ready to check partners' flashes`, or `Cannot check partners' flashes: lunar coordinates are not locked`. A lost connection is shown here too.
+
+**3. History** (below). Everything of this group watch, the newest first, with time, station, what happened and the result. A filter chooses one category:
+
+- **All**
+- **Highlights**
+- **My flashes**: notices and reports of this station
+- **Checks**: partners' flashes that this station has checked, with their result
+- **Clips**: saved, or not saved and why
+- **Group**: joins, reports and checks of the others
+- **Problems**: not sent, not saved, connection lost, check dropped
+
+### Simplifications
+
+- **One history.** It replaces the **Live Protocol Timeline**, so the map gets its space. Under the map stays one line with the present task, visible from every tab.
+- **One header count more.** **Faint finds** beside **Confirmed**, so that both kinds of highlight are always visible.
+- **No new messages to the server.** Each station shows its own work. What the partners are doing at this moment is not sent, only their notices, reports and results, as today.
+- **No second log.** The complete record stays in the session log, and the final report stays as it is. The history on the screen keeps the last 2,000 lines.
+
+### How it is built
+
+- A small class in `collab/` holds the tasks and the history, without any window code. `CollabDialog` tells it each step at the places where the step already happens, so that the screen cannot differ from what is done.
+- `CollabClient` reports a message that could not be sent together with the message itself. Today it gives only a text.
+- Rows are updated in place, as the tables of the host since fix 7 of Feature-95.
+- The states come from the steps that exist. The capture and the search are not changed.
+
+### Found while reading the code
+
+**A result is sent only once.** A report that does not arrive is sent again. A check result or a notice is not: after one failed attempt it is lost for the group, though it stays in this station's own report. The new history would show it as **not sent**. *Proposed:* send a check result again, as a report. A notice is not repeated, because it is of use only at once. The server already recognises the same result when it arrives twice and counts it once.
+
+### Tests
+
+- **The class:** each path of the table under **Now**, two flashes at the same time, a dropped check, a lost connection and the filter.
+- **The window:** with a real server and partners, each result appears in **Now** and then in **History**. A new watch starts with an empty tab.
+- **The group watch scenario (Feature-97):** the history and the highlights of every station must agree with the flashes that were drawn, and with its log. The scenario runs before every release.
+- **The desktop test (`tests/gui_e2e_test.ps1`):** it does **not** open Watch together today. A new step hosts a group on `127.0.0.1`, starts the simulated stations of the Test Lab, sends a bright and a faint flash, and reads the highlights and the history. It saves a picture. This is part of the test before every release.
+- **Documentation:** MANUAL.md, COLLABORATIVE_WATCHING.md, README.md where it lists the window's parts, and new pictures.
+
+### Left out
+
+- What each partner is doing at this moment (it needs new messages from every station).
+- Sounds or notifications of Windows for a highlight. Possible later.
+- Showing it on the phone's status page. Possible later.
+
+### As built (Feature-98)
+
+The tab, the history, the count **Faint finds** and the line under the map are built as specified. `CollabStationActivity` in `collab/` holds the tasks, the history and the highlights; `CollabStationPanel` shows them. The **Live Protocol Timeline** is gone. A check result is now sent again like a report, up to 5 times in all.
+
+Small decisions made while building:
+
+- **One line for each flash in Highlights.** If a flash is confirmed and was also found in a check, it counts as confirmed, and the rest is in the same line (`also found by …`). **Faint finds** counts only flashes that are not confirmed.
+- **The order** is by event number, the newest first.
+- **The history tells once that a flash is confirmed.** Further sites appear only in **Highlights**.
+- **Own messages** that come back from the server are not listed a second time.
+- **The tab follows the group that this station observes in**, otherwise the group that it hosts. Its lines stay after the watch, until another group begins.
+- **A partner's flash that cannot be checked** gets one line with the reason, in the role **Recover** only.
+- **Invite codes** are no longer written on the screen as part of the history.
+- **The message at the bottom of the window** after a check uses the same words as the tab, for example `Checked EV-14: Found · strongest spot 5.6σ (limit 4.2σ)`. It showed the names of the protocol before.
+- **The desktop test joins the group of the Test Lab** instead of starting a group of its own first. It needs no camera, so it also checks that the history says why nothing was checked.
+
+**Checked on 23 December 2026 (Release build):** all 45 suites, with the 83 window tests and the 56 cases of the end of a watch run separately; the group watch scenario with three stations (0 of 184 checks failed) and with seven (0 of 1,098), where highlights and history are compared with the drawn flashes and the logs; and the whole desktop test with its new step. Not checked: a real group with separate telescopes.
+
+### Reports and results wait for the connection
+
+*Agreed by the maintainer on 23 December 2026.*
+
+- *When:* the connection to the group is lost (**Reconnecting**), and at that moment a report or the result of a check becomes ready.
+- *What happened:* it was not sent, also not when the connection was back. It stayed in this station's own report, so a short network failure could cost a confirmation.
+- *Reproduce:* join a group, stop the network for a minute, and let a flash be detected in that minute.
+- *Fix:* `CollabClient` keeps the message and sends it when the connection is back. This includes a message that was on its way when the connection was lost. An early notice is never kept, because it helps only at once.
+
+Small decisions made while building:
+
+- **My Station** says `Report waits for the connection`, or `Not seen, waiting for the connection` for a check. The history has one line for it. It is a problem only if the message is never sent.
+- **When the watch ends without a connection**, SeleneWatch waits for it within the same limit of a minute as for other work. **Finish Now** ends the wait. What was not sent is in the log with the reason, and under **My Reports That Did Not Reach the Group**.
+- **When the group has closed meanwhile**, or the host has removed the station, the message is told as not sent at once.
+- **Kept messages are in memory only.** If SeleneWatch is killed, they are not sent. The clips and the log are on the disk.
+
+**Checked on 23 December 2026 (Release build):** all 45 suites, with the 83 window tests and the 59 cases of the end of a watch run separately; the desktop test; and the group watch scenario on its three nights: "wrong" 0 of 1,022 checks failed, seven stations 0 of 1,134, three stations 0 of 202. In "wrong", a station's connection is cut for 15 s when its report becomes ready. A check result that waits is covered by a test with a real server, a partner and a connection that is cut.
+
+### Messages missed while the connection was lost
+
+*Found while reading the code for the part above, and agreed by the maintainer on 23 December 2026.*
+
+- *When:* the connection to the group is lost for a few seconds, and a partner reports a flash in that time.
+- *What happened:* when the connection was back, the flash was in the list and on the map, but this station did not search for it. The answer to the partner was missing, although the frames were still in memory.
+- *Reproduce:* join a group with the role **Recover** and locked coordinates, interrupt the network for about 7 seconds, and let a partner report a flash meanwhile.
+- *Fix:* `CollabClient` remembers the last update that it handled, also while it reconnects. It shows the state of the group at once as before, then asks the server for the updates after that one, and handles them as if they had just arrived. If the server no longer has them, it goes on from the present state.
+
+Frames stay in memory for 10 seconds, so this helps after a short interruption. After a longer one the answer is **Could not check**, which also is new: before, the partner got no answer at all.
+
+**Checked on 23 December 2026 (Release build):** two new tests of the client and one with a real server and a line that is cut. The two that show the fault failed before the change. All 45 suites pass, seven stations 0 of 1,134 and "wrong" 0 of 1,022 checks failed. In "wrong", Corfu's line is now cut for 10 s with a flash of the others in between, and Corfu finds the flash after the connection is back.
+
+## Feature-100 — A search for faint flashes
+
+*Decided by the maintainer on 24 December 2026, after the [measurement of fainter live detection](docs/fainter-live-detection.md). Built the same day.*
+
+### What it is for
+
+In Watch together, a station that is told about a flash finds it in its own frames although it is too faint for its live detection. This feature uses the same kind of search on the whole picture, all the time, without being told. A small telescope can then keep a list of faint finds to compare with others.
+
+### What was decided
+
+- The search runs beside the live detection. Detection, its clips and the early notices of Watch together stay exactly as they are.
+- What it finds goes into the nightly report, in a list of its own: **Possible faint flashes**. No clip is triggered, no alarm is given and nothing is sent to a group.
+- It is off by default: **List possible faint flashes in the report (experimental)** in the Flashes watch. *Since Feature-112 it is on by default and called **Faint search (experimental)**. Since Feature-113 it always saves clips.*
+- Later, not now: when two stations of a group have a faint find at the same second and the same place on the Moon, show it as a candidate. *Since [Feature-126](#feature-126--faint-finds-like-all-other-finds) the group hears of every find, and two such stations confirm the flash.*
+
+### How it works
+
+- `FaintFlashSearch` (detection) works on pictures of half the size. It learns each place's brightness and noise, and looks for spots as wide as a point of light, on one frame and in the sum of three. A spot needs a score of 8. *Since Feature-114 a score of 7 is enough on calm ground.*
+- About a second later it decides. Too sharp (a particle), irregular (a track), moving in a line (a satellite) and lasting or flickering (a star, bright ground) are counted but not listed.
+- `FaintFlashWatch` (session) runs it on a thread of its own at low priority. A camera never waits for it: when four frames are waiting, the next is skipped and counted. A recording does wait, so all its frames are searched.
+- Each find gets a line in `faint/faint.txt`, a small SER of the raw frames around it, and a picture of seven frames. At most 200 finds of a watch get files. *Since [Feature-126](#feature-126--faint-finds-like-all-other-finds) each find has a full clip instead of the small SER, and there is no limit.*
+- Mono cameras only.
+
+### What was measured
+
+On the 167 clips of two real watches (19 minutes), 2 possible finds were left, both most likely flicker of bright ground. Of flashes drawn into those clips, 9 of 10 were listed from a height of 16 brightness steps. The live detection with the settings of those nights needed about 50 to 60. One frame takes about 6 ms. The full table and its limits are in the [measurement](docs/fainter-live-detection.md#the-search-in-the-program-feature-100).
+
+### Still open
+
+- A whole night at the telescope with the search on: false finds per hour, skipped frames, and whether the live detection's time stays the same.
+- The option to save a whole clip for each find is built: [Feature-104](#feature-104--a-clip-for-each-possible-faint-flash).
+
+## Feature-101 — A Python client for group watches
+
+*Asked for by the maintainer on 24 December 2026: a sample client, so that other people can add Watch together to their own programs. Built the same day.*
+
+### What it is
+
+[clients/python](clients/python/README.md) holds one file, `selenewatch_collab.py`, with four examples, a README and tests. It needs Python 3.10 or newer and no other package.
+
+### Why in this form
+
+- **One file without dependencies.** Astronomy programs come with their own versions of Python and of their packages. One file can be copied into any of them, and `pip install` works too.
+- **A client that does the difficult part, not only a script that shows the requests.** Staying connected, sending again, catching up after a failure and knowing which flashes to check are easy to get wrong, and a mistake there disturbs everybody in the group. The examples stay short because of it.
+- **The network runs in the background.** The same calls fit a window, a camera loop, a script and asyncio.
+- **Not generated from `openapi.yaml`.** A generated client knows the requests but not the rules of the protocol.
+- **It lives in this repository,** so that a change of the protocol and of the client go together, and the tests use the real server.
+
+### What it covers
+
+| Role | Covered |
+| --- | --- |
+| `follow` | Everything |
+| `compare` | Everything: early notices, cancellations and reports |
+| `recover` | The messages, which flashes to check, when to wait, and an example of which frames to keep. **Not the search in the frames.** The example answers `unable_to_check` until somebody adds a search |
+| Host | Only what tests and the example on one PC need. The host's program is SeleneWatch |
+
+### Found while building
+
+- **Three messages were missing in the published protocol:** `member_joined`, `member_revoked` and `group_closed`. They are in `docs/collab-protocol-v1.md` and `openapi.yaml` now. The server did not change.
+
+**A server could not hold two groups. Decided by the maintainer on 24 December 2026: one group per server.**
+
+- *When:* a second group was opened on a server that already had one with stations. SeleneWatch starts a new server with its own database for each group, so its observers did not meet this. It concerned people who run `SeleneWatchServer` by itself.
+- *What happened:* the host of the second group could not let anybody in. The approval ended with `500 internal_error` (`UNIQUE constraint failed: members.station_id`), because every group numbers its stations from `S1`.
+- *Reproduce:* start one server, open two groups, and approve one station in each.
+- *Fix:* the server refuses a second group with `409 group_exists` and says that another group needs a server with a new database. This also holds after the first group has closed, because its stations and reports are still in the database. The other way, to number the stations for each group, was left out: nobody needs two groups on one server.
+
+**A verdict had two names in the group report. Fixed on 24 December 2026.**
+
+- *When:* one station reported a flash, and another station looked and found nothing.
+- *What happened:* the report counted the flash as "Checked Negative" at the top, but its row said "Single-site". The window said "Single-site" too.
+- *Reproduce:* report a made-up flash while another station is monitoring with its Moon coordinates locked, and open the group report.
+- *Fix:* the row, the list in the window, the map and the observers' reports say "Checked negative". An inconclusive answer does not count as having looked in vain. The field `tier` in the files for other programs was right before; `tier_label` in `collab_summary.json` has the new name too.
+
+### Not tested
+
+- In a real watch, with separate PCs and telescopes.
+- On Linux or a Mac, and with a Python other than 3.12.
+
+### Later, if wanted
+
+- Publish it on PyPI, so that `pip install selenewatch-collab` works without this repository.
+- A search for a faint spot in Python, so that a small telescope can take part as `recover` without its own search.
+
+**Checked on 24 December 2026:** 20 tests, four times in a row, with the real server and with one that gives wrong answers; the project's matching vectors sent through the client; all four examples; the README's code as it is written; `pip install` in an empty environment; and a watch in which three Python stations and the project's own test node (Go) exchanged a notice, a report and checks.
+
+### A simulated watch with SeleneWatch
+
+Played twice on 24 December 2026, on one PC. SeleneWatch windows with the simulated cameras of Feature-97 observed together with two Python stations, and one of the windows hosted the group with its Host tab. The Python stations were:
+
+- **Volos-Python** (`compare`), which reported the flashes that the plan gave it.
+- **Corfu-Python** (`recover`), the example `check_frames.py` with a simulated 60 mm telescope and a search in its own frames. The search is simple and belongs to the test, not to the client.
+
+| In the sky | What the group made of it |
+| --- | --- |
+| A bright flash | Reported by two windows and Volos-Python: confirmed by 3 sites. Corfu-Python found it too |
+| A faint flash that only Volos-Python announced at once. Its report came 12 s later | The window with 100 mm and Corfu-Python found it in the frames that they had kept because of the notice. The 200 mm window, where a cloud hid it, answered that it saw nothing |
+| A flash that only one window detected | Corfu-Python found it. In the second run that window did not know its place on the Moon yet: it sent a notice at once and the report 14 s later |
+| Nothing: Volos-Python announced a flash and took it back | No event |
+| Nothing: Volos-Python reported a glint | Everybody who could check answered that nothing was there |
+
+The first run had two windows, the second three. All times were within 0.12 s of the plan (0.16 s for flashes found on request), all places within 20 km. The reports of the windows name the Python stations like all others, no temporary copies were left, and the Python stations noticed the end of the watch. The watch with three windows is now a repeatable test, `clients/python/tests/simulated_watch.py`, and the last part of `tests\regression_test.ps1`. Its first run there passed all 44 checks in 1.9 minutes.
+
+## Feature-124 — A simulated sky for the polar alignment assistant
+
+**Status: all four steps are built (27 December 2026), see [steps 1 and 2](#what-was-built-for-steps-1-and-2) and [steps 3 and 4](#what-was-built-for-steps-3-and-4). The work was done on the branch `feature-124-simulated-sky` and is now part of 2026.12-04. The two questions that were left, the misleading message and the older path with invented solutions, are answered by [Feature-125](#feature-125--polar-errors-up-to-15-in-two-steps).** Asked for by the maintainer: a simulator to validate the polar alignment assistant of [Feature-78](features.md#feature-78--polar-alignment-and-pointing-to-the-moon). At the time of the proposal the simulated camera, the simulated mounts and the assistant existed; the camera had to show star fields that a plate solver can solve.
+
+### How Feature-124 fits
+
+**1. What the observer gets.** The whole polar alignment can be practised indoors. The simulated camera shows the stars where the simulated telescope points, the mount stands crooked by an amount that you set, and you turn simulated knobs until the assistant is satisfied. Because the error is known, the simulation also shows whether the assistant measures it correctly.
+
+**2. Where it joins the picture.** At the very start of the frame path, in the simulated camera of [Feature-118](#feature-118--a-simulated-camera-with-a-real-looking-moon). The assistant takes its normal live path, with real plate solving and real ASCOM slews of a simulator.
+
+| Part | Exists already | New |
+| --- | --- | --- |
+| Camera | `SimulatedCameraApi`: five sensors, exposure, gain, noise, region, `ZwoSource` behind it | A choice **Picture: Moon / Stars** in its panel |
+| Picture | `SimulatedSky` makes a map of the light once and then moves, blurs and exposes it for each frame | A second maker of such a map, for stars, in a file of its own |
+| Stars | The star catalogue that comes with ASTAP, on the observer's computer. The assistant needs a solver anyway | A reader for its files. Nothing is copied into SeleneWatch |
+| Mount | The ASCOM mount simulator, or the one of EQMOD, chosen under **Guiding** and moved by the assistant itself | Nothing. Our own simulated mount takes only guide pulses and is not enough |
+| Direction | `TelescopeFollower` reads where the simulator points, but works out only how far that is from the Moon | The hour angle as well, and the crooked axis: the mount believes that it stands perfectly, and the camera looks along the axis as it really stands |
+| Knobs | The adjustment window, which says how far to turn | Two simulated knobs, altitude and azimuth |
+| Assistant | Complete, but switched off, and it refuses test pictures | One exception, for this simulation only |
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence, test flashes | Every frame is marked `testSource`, as today. The windows of the assistant say **Simulation** instead of **Live run**, and the result says that no real mount was measured. |
+| **Safety** (not in the list) | The exception needs three things together, checked again before every slew: **Testing tools** on, the simulated camera as the source, and a mount that `isAscomSimulator` knows by name. A simulated picture can then never move a real mount. |
+| Time | The frames have the real time of the PC, and the stars stand where they are at that time and place. Only the check for darkness is skipped, so that it can be used by day. |
+| Modes and watches | Preview only, like the assistant itself. The searches would see the stars as they see any other picture. |
+| Colour | Mono, like the simulated camera today. |
+| Frame path, window | The map of the stars is made on the worker that makes the Moon's. Until the stars of a new direction are ready, the camera shows sky without stars, never the old ones: an old field would give a wrong solution. |
+| Memory | One more map of the same size as the Moon's, and only one of the two exists at a time. |
+| Ending | A simulator that disconnects or stops halfway must end the run as a real mount would. Fix 17 of [Feature-123](features.md#feature-123--code-review-27-december-2026), the follower that goes on after the camera has changed, is done first. |
+| Settings | Kept with those of the simulated camera. **Site & instrument** and the obstruction map are only read. |
+| Output | No new files. MANUAL, DEVELOPER and the credits (Gaia, ESA) are updated. |
+| Privacy | The observer's site is used for the calculation only. Tests and pictures use an invented site. |
+| Simpler | See point 4. |
+
+The rows on the three checks, place, clips, more than one and group watch do not apply.
+
+**4. What could be left out.** The first version has no Moon or planets among the stars, no colour, no clouds (a **Stars hidden** box makes a solve fail on purpose), no flexing tube, and no star trails: with an axis that is off by 1° the stars move at most 0.26″ in a second. A **Random error** button, for practising without knowing the answer, is pleasant but not necessary.
+
+### One camera or two?
+
+**Recommended: one simulated camera, and separate code for the two pictures.** The code that draws the Moon stays as it is.
+
+- **Most of the camera has nothing to do with the Moon.** Sensors, exposure, gain, noise, air, lost frames, the panel and the settings are the same for stars. A second camera would need a copy of all that, and every later correction twice.
+- **The border is already in the code.** `SimulatedSky::makeLight` gives a map of electrons for each second and pixel. Everything after it only moves, blurs and exposes that map. The stars need another maker of the map, not another camera.
+- **Later the two belong together.** The next part of Feature-78 is to go from the stars to the Moon. That can only be tried in one sky.
+- **The Moon is protected by its tests.** The tests of the simulated Moon must pass unchanged after every step.
+
+### Tried before writing this
+
+Star fields were drawn with a small program outside the repository, from the D50 catalogue of ASTAP (Gaia DR3), with sky light, noise and seeing of 3″, and given to ASTAP with a rough direction:
+
+| Simulated telescope and camera | Field | Result |
+| --- | --- | --- |
+| 200 mm, 1280 mm, ASI2600MM | 1.05° × 0.70° | Solved in both places tried, one of them 4° from the pole |
+| 200 mm, 1280 mm, ASI533MM, mirrored | 0.51° × 0.51° | Solved |
+| 200 mm, 1280 mm, ASI178MM | 0.33° × 0.22° | Solved in three of four places. The fourth, 4° from the pole, only with another setting of the solver (`-z 2`) |
+| 80 mm, 400 mm, ASI120MM | 0.69° × 0.52° | Solved in both places tried |
+| 200 mm, 1280 mm, ASI120MM | 0.21° × 0.16° | **Not solved** in either place, also not with **Use full resolution in ASTAP** |
+
+- Every solution was within 0.05″ of the true centre, and the scale within 0.02%. ASTAP needed at most 0.2 s.
+- The last row may also hold for a real telescope: such a small field may be too small for ASTAP. This is worth a line in the manual, once it has been checked with a real picture.
+- The solver uses the same catalogue as the drawing. That is no weakness here: the assistant is tested, not ASTAP.
+- **The ASCOM mount simulator** went to pole home (hour angle −5.998 h, declination 89.95°), reports a German mount, slews while the program waits, and predicts the same side of the pier for places on the near side of the meridian. The assistant itself has not been tried with it. The run with the EQMOD simulator worked in December, with invented solutions.
+
+### Decisions to note
+
+- **The knobs belong in the adjustment window,** not in the camera's panel. The windows of the assistant block the rest of the program while they are open, so nobody could reach the panel. They appear only in the simulation. The error at the start is set in the panel.
+- **The simulator calculates the sky by itself.** The rule is one implementation of each behaviour. Here a second one is needed: if the simulator used the formulas of `polar_alignment`, a mistake in them would cancel itself out and the result would look perfect. This covers precession, refraction and the turned axis. It is checked against positions calculated with ERFA, as the tests of the assistant are today.
+
+### How it would be built
+
+Each step can be used by itself.
+
+1. **The stars.** The reader of the catalogue, the map of the stars, **Picture: Moon / Stars**. Then [**Plate-solve a star field**](MANUAL.md#plate-solve-a-star-field) works with the simulated camera and the ASCOM simulator.
+2. **The crooked mount.** The error of the axis in the panel, and the direction that follows from it.
+3. **The assistant.** The exception, the word **Simulation** in its windows, and the knobs.
+4. **The check** of the assistant with known errors, and the documents.
+
+#### What was built for steps 1 and 2
+
+- **Picture: Moon / Stars** in the panel of the simulated camera. The drawing of the Moon is as before, and its tests pass unchanged.
+- **The stars** are read from the database of ASTAP where the observer installed it (`star_catalogue`). A map of their light is made on the worker of the Moon's, 0.3 s for an ASI533MM and 0.8 s for an ASI2600MM. Each frame then moves and turns it, blurs it and adds the noise, as for the Moon.
+- **Where the telescope looks** (`star_direction`) follows from what the simulator's axes have really turned, the crooked axis, the refraction, the time and the place. It differs from positions of ERFA by 1″ to 5″, which is the difference between two formulas for the refraction. Nutation and aberration are left out.
+- **Never an old field:** while the simulator slews, until the new map is ready and below the horizon, the camera shows sky without stars. An exposure that began before the slew ended has none either.
+- **Polar axis too high / too far east** in the panel. A line below it says what the picture follows, what is missing, and when the simulator's longitude or clock differs from the observer's.
+- **Fix 17 of [Feature-123](features.md#feature-123--code-review-27-december-2026):** the thread that reads the simulator ends when another source is chosen. The test fails without the fix.
+
+**Measured:** ASTAP solved all seven fields of the tests: both hemispheres, turned, mirrored, and with an axis that is up to 2.5° off. The centre was within 0.2″ of the calculated direction. In the window, with the simulator of the ASCOM Platform, the solved position agreed within 1″ with a straight mount. With a mount 2.8° off it agreed within 6″, because its stars really drift by about 0.75″ a second while one solves and compares.
+
+#### What was built for steps 3 and 4
+
+- **The exception.** With the testing tools, the simulated camera, **Picture: Stars** and a mount simulator under **Guiding**, the **Polar alignment** button works and opens the assistant as **Simulation**. In every other case it stays grey, and with the testing tools on its tooltip says what is missing.
+- **No real mount can move.** The run asks for all of this again before every slew and ten times a second in between. It also asks the connected mount itself whether it is a simulator, by the driver that it was connected with and not by what the window shows. A simulated run solves only simulated frames, and a real run only real ones.
+- **One flag in the plan** (`PolarPlan::simulated`) goes through the whole run. It changes the words, and it leaves out the check of the Sun. Nothing else differs from a run with a real mount.
+- **Prepare the simulator** was not in the proposal. A run starts at pole home, and the ASCOM simulator starts somewhere else, with another place and without tracking. The button gives it the observer's place, switches its tracking on and turns it to pole home. The simulator keeps that place. The windows wait three seconds after it: with its new place the simulator can seem to be home before it starts to move, and a run that began in that moment was refused once in the tests.
+- **Simulated knobs,** 1′ and 10′ in each direction, in the window that asks for them. They change the two values in the camera's panel, so the true error can be read there at any time.
+- **Hide the stars, as clouds would,** in the run and beside the knobs.
+- **A turn of the knobs is no failed solve.** The stars of the new place need a moment to be drawn. If an image falls into that moment, the assistant takes another one by itself.
+- **`kPolarSimulationEnabled` is true,** other than proposed: first so that the maintainer could try it, and now because it is part of the release. False takes the practice out of a release. The assistant for real mounts stays switched off as before.
+- **Left out:** the **Random error** button.
+
+**Measured with calculated views,** without camera and solver: three latitudes (50° and 28° north, 35° south), three and five views, eight errors up to 3.9°, six plans each. The assistant found the error within 0.04′, and less than 0.02′ was left after the knobs. With one knob turned the wrong way on purpose, the error grew as it should.
+
+**Measured in the real windows,** with ASTAP and the simulator of the ASCOM Platform, while the Sun was up at the invented place:
+
+| Set: too high, too far east | Place | Views | Found | Left after the knobs |
+| --- | --- | --- | --- | --- |
+| 35′, 50′ | 50° north | 3 | 35′, 50′ | 0′, 0′ |
+| −42′, −28′ | 50° north | 3 | −42′, −28′ | 0′, 0′ |
+| 26′, −61′ | 35° south | 3 | 26′, −61′ | 0′, 0′ |
+| −33′, 47′ | 35° south | 3 | −33′, 47′ | 0′, 0′ |
+| 0′, 0′ | 50° north | 3 | within 1′ | 0′, 0′ |
+| 100′, −150′ | 50° north | 5 | 100′, −150′ | 0′, 0′ |
+
+The window shows whole arcminutes and the knobs turn by whole arcminutes, so 0′ means less than about 1′. The limit of 1′ from the proposal was right. One run takes about 50 seconds.
+
+**On `main`, before the release** (27 December 2026): all six alignments again, with the same result, and the cases below. A solved position is now compared with where the telescope looked during the last seconds: with a crooked mount its stars drift, and on a busy computer the comparison with *now* was once 10.2″ off.
+
+**STOP** during a slew, a simulator that is disconnected during a slew, and another picture during a slew ended the run, and the simulator stood still. Hidden stars failed one solve of the run and one beside the knobs, and both went on afterwards.
+
+**After a practice the simulator points at the pole.** A pulse in right ascension moves almost nothing there, so a calibration of the guiding fails with "The mount does not respond to pulses, or its guide rate is far too low". The manual says so.
+
+**Findings in the assistant:**
+
+1. **A misleading message with a very crooked mount.** With an axis almost 4° off and a view near the pole, the assistant refuses with "The measured turn does not match the plan. Check the RA direction and step." It measures the turn around the true pole, which is not good enough there. Refusing is right, but the message should also name the rough alignment. It happened in 2 of the 288 calculated plans, both at 28° north. In 6 others a view ended up lower than 15°, and there the message was right. Changed by [Feature-125](#feature-125--polar-errors-up-to-15-in-two-steps): all these plans now give a result.
+2. **A field at the limit.** With an ASI120MM at 600 mm (0.46° × 0.34°), ASTAP once did not solve a frame with 13 stars. The run then waits for a retry, as it should.
+
+**A proposal to make it simpler:** the run window still has an older path, "EQMOD simulator", with invented solutions. It has no button, and only tests open it. The practice does the same with real solutions, so the older path could go. Removed with [Feature-125](#feature-125--polar-errors-up-to-15-in-two-steps).
+
+### When it is right
+
+- ASTAP solves the drawn fields in both hemispheres, turned and mirrored, and the direction agrees with ERFA.
+- **Whole runs with known errors:** none, small, and several degrees; too high and too low, east and west; both hemispheres; three and five views. The measured error agrees with the one that was set within 1′. This limit is a first guess and is confirmed or corrected by the first measurements.
+- **The knobs turn the right way.** Whoever follows the instructions gets below 1′, from all four directions and in both hemispheres. A test with one sign reversed on purpose must fail.
+- A failed solve, hidden stars, **STOP** during a slew, and a simulator that disconnects end as they should.
+- With a real mount chosen, or a real camera, or without **Testing tools**, the assistant stays closed.
+
+**What it cannot show:** how a real mount, its driver, its cables and its knobs behave, and a tube that bends. The assistant therefore stays switched off for observers until somebody has tried it on a real mount, as decided in [Feature-116](#feature-116--stabilization-on-from-the-start-polar-alignment-switched-off-and-missing-credits).
+
+### Decisions of the maintainer on Feature-124
+
+| Question | Answer |
+| --- | --- |
+| Build it, and write it down first? | Yes (27 December 2026) |
+| May it run by day, without the check for darkness? | Yes, in the simulation only (proposed and agreed on 27 December 2026) |
+| One simulated camera or two? | One, as recommended (27 December 2026) |
+| When? | Now, on a branch of its own, so that 2026.12-04 can be published without it (27 December 2026) |
+| Is it part of a release, or only a tool for development? | Part of 2026.12-04: merged into `main` before the release, and all tests run again (27 December 2026, later the same day). It needs the testing tools. One constant, `kPolarSimulationEnabled`, can take it out |
+| Remove the old "EQMOD simulator" path of the run window? | Yes, and its tests move to the practice (28 December 2026, [Feature-125](#feature-125--polar-errors-up-to-15-in-two-steps)) |
+| When does SeleneWatch open the mount simulator? | Only after **Connect** (28 December 2026). Before, choosing the simulated camera was enough: the simulator's window appeared although no mount was connected. The line in the camera's panel says to press **Connect**, and the stars are seen only after it |
+
+## Feature-125 — Polar errors up to 15°, in two steps
+
+**Status: built (28 December 2026), part of 2026.12-04, see [what was built](#what-was-built-for-feature-125).** Asked for by the maintainer after [Feature-124](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant): the assistant refused a mount that is more than about 4° to 5° off, partly with a misleading message. In the same change the old "EQMOD simulator" path of the run window goes.
+
+### How Feature-125 fits
+
+**1. What the observer gets.** A mount that was only roughly put down, up to 15° off, is no longer refused. After two views the window says how to turn the whole tripod, for example *Turn the tripod 11.8° west · Raise the axis 3.1°*, and the numbers follow while the tripod is turned. That is the rough step. **Measure again** then starts the fine step with the knobs, as today.
+
+**2. Where it joins the picture.** In the assistant only: `polar_alignment` (the calculation), `PolarSequence` (the run) and the two windows. No new class, no new window and no new thread.
+
+| Part | Exists already | New |
+| --- | --- | --- |
+| Axis from the views | Three centres give the circle around the axis | Two solved views with their image angles give the axis as well: the turn from one to the other is a turn around it |
+| Check of the turn | Measured around the true pole, which is wrong for a crooked mount | Measured around the mount's own axis |
+| Rough step | — | The axis is fixed as seen from the camera, whatever the tripod does. One solve after two views therefore gives the axis again |
+| Solver | Searches within 3°, and blind if the observer ticks a box | Searches from the expected place outwards, by itself, and both boxes go |
+| Windows | Run window and adjustment window | The adjustment window has the two steps |
+| Practice | Error up to 10° | Error up to 15°, and knobs that turn by 1° as well |
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | The window shows the rough error in tenths of a degree and not in arcminutes: with 1′ of noise in the image angle, two views give the axis within 9′ in 95% of the cases, and 23′ in the worst one. |
+| **Safety** (not in the list) | The checks of each slew stay as they are: they use the position of the mount, which a crooked tripod does not change. Only checks that compare the sky with a perfect mount become wider. The assistant for real mounts stays switched off. |
+| Time | As before: exposures with UTC, 30 minutes for the whole run. |
+| Ending | The rough step ends like the adjustment: **Measure again**, **Back to plan**, a disconnected mount or another camera. |
+| Settings | None. The saved error of the simulated mount may be larger. |
+| Simpler | The run window loses its second path with invented solutions, the guider its second way to a mount, and the windows two tick boxes. |
+
+The rows on test flashes, modes and watches, the three checks, place, clips, colour, frame path, memory, more than one, group watch, output and privacy do not apply or stay as they are.
+
+**4. What could be left out.** The live numbers of the rough step: the window could say *turn by 12°* once, and the observer would measure again. They are kept because they come from the loop that exists, and because nobody can turn a tripod by 12° by eye.
+
+### Decisions to note
+
+- **The rough step needs only two views.** The third slew is saved. With a crooked mount its real view may lie behind a wall or too low: with 15° of error, one of the three views was below 15° in 21% of the calculated plans.
+- **5° is the border between the two steps.** The knobs of a base often reach only a few degrees. Up to 5° nothing changes for the observer.
+- **Above 15° the run ends,** and the message says by how much and in which direction. The method itself would still work, but the planned views would lie more and more often behind an obstruction or too low.
+- **The solver searches within 30°, not the whole sky.** Tried with ASTAP and drawn stars: with a good hint 30° is as fast as 3°, with a hint 20° off it needs about 1 s, and when there is nothing to find 2 s to 4 s. The whole sky needed up to 50 s, and once it found a field that was not there.
+
+### Where the old limits were
+
+| Limit | Before | Now |
+| --- | --- | --- |
+| Turn from view to view | Around the true pole, within 3° or a quarter of the turn. Refused 10% of the plans at 4°, 44% at 7°, 85% at 15° | The same tolerance around the mount's own axis |
+| First view against the plan | 8° | 45° at once, and 8° as soon as the axis is known |
+| Axis from the pole | 5° | 15° |
+| Solved view | At least 15° high and in open sky | At least 5° high. A field that was solved was visible |
+| Next view, predicted from the sky | Refused if too low, hidden or beyond the meridian | View 2: only a note, because the error is not known yet. Later views as before, around the measured axis |
+
+The percentages come from a calculation of 96 plans for each size of the error, at 28° and 50° north, with 1″ of noise in the centres and 1′ in the image angles.
+
+### What was built for Feature-125
+
+- **The rough step.** With more than 5° the run ends after view 2, and the adjustment window opens with **Step 1 · Rough: turn the tripod**. It shows the error and the turn in tenths of a degree, and each solved image renews them. Below 2° the step ends by itself, no more images are taken, and **Measure again** starts the fine step.
+- **The run window says it before the start:** up to 5° the knobs, up to 15° two steps. The assistant's explanation, the MANUAL and the tips say the same.
+- **Above 15°** the run ends, for example with *The mount's axis is about 18° from the pole. The assistant helps up to 15°. First turn the tripod 25.2° west and lower the axis 11.7°. Then start again at pole home.*
+- **More room in the run window.** The checklist of the start is hidden while the run goes on.
+- **The solver searches from the expected place outwards:** 30° in the run and the rough step, 8° in the fine step. The boxes **Search blind on retry** and **Search within 3°…** are gone.
+- **The simulated mount** can be set up to 15° off, and its knobs also turn by 1°.
+- **The old "EQMOD simulator" path is gone,** with the guider's second way to a mount. Its tests now run on the path that the observer uses. The checks of the slew commands with the ASCOM mount simulator stayed.
+
+**Measured with calculated views,** without camera and solver: three latitudes (50° and 28° north, 35° south), three and five views, thirteen errors up to 14.9°, six plans each. The assistant found each error within 0.05′, and at most 0.04′ was left.
+
+**Measured in the real windows,** with ASTAP and the simulator of the ASCOM Platform:
+
+| Set: too high, too far east | Place | Away from the pole | The rough step said | Left after the fine step |
+| --- | --- | --- | --- | --- |
+| −300′, 450′ | 50° north | 6.9° | 7.5° west, raise 5.0° | 0′, 0′ |
+| 520′, −850′ | 35° south | 13.9° | 14.2° east, lower 8.7° | 0′, 0′ |
+| 700′, 1500′ | 50° north | about 18° | Refused, with the message above | — |
+
+Both rough steps named the error that was set, to a tenth of a degree. The six alignments of [Feature-124](#what-was-built-for-steps-3-and-4), up to 3° off, still work with one step.
+
+### Decisions of the maintainer on Feature-125
+
+| Question | Answer |
+| --- | --- |
+| Remove the old "EQMOD simulator" path? | Yes, now, and its tests move to the new path (28 December 2026) |
+| Support larger errors? | Yes, up to 15°, in two steps for large errors. The documentation and the window say so (28 December 2026) |
+| When? | In 2026.12-04 (28 December 2026) |
+
+## Feature-126 — Faint finds like all other finds
+
+**Status: built (28 December 2026), part of 2026.12-04.** Asked for by the maintainer: the faint search was still treated differently from the other two checks. It saved at most 30 clips in a watch and none where an earlier find had been, it kept small recordings of its own, and a group did not hear of it.
+
+### How Feature-126 fits
+
+**1. What the observer gets.** A flash that only the faint search finds is worth as much as any other: it has a full clip, and the group is told, so that the other stations look for it while they still have the frames.
+
+**2. Where it joins the picture.** Nowhere new. A find takes the path of a live detection from the clip on: `EventCapture` → `EventWriter` → report, and `MainWindow` → `CollabDialog` → server. The code for the limit, for the places already seen and for the small recordings is gone.
+
+| | Before | Now |
+| --- | --- | --- |
+| Number of clips | At most 30 in a watch | No limit. The **Disk reserve** holds as for every clip |
+| A find where an earlier one was | Only a small recording | A clip. "Same place" is a remark in the list, counted on the Moon and not on the camera |
+| Length of the clip | Counted from the decision, 40 frames after the flash, so the time before the flash was shorter | **Pre-event history** and **Quiet tail**, counted from the flash |
+| Memory | The history only | 46 frames more, within the **RAM ceiling** |
+| End of Monitoring | A flash in the last 40 frames could be left without a clip | The search decides first, then the clip is saved |
+| Small recordings of 96 × 96 pixels | For finds without a clip | None. The picture of seven frames stays |
+| A clip that cannot be saved | A message, and Monitoring went on | As for every other clip |
+| Group | Never told | Told once for each flash |
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | The clip holds the camera's frames unchanged, as every clip. The report to the group has the measured time, place and score. `faint.txt` and `event.txt` also say on how many frames the flash was lit, and how long before the brightest frame it began. |
+| Test flashes | A find on a test flash gets a marked clip and is never sent. |
+| Time | The time that a group gets is that of the first lit frame, as for the live detection. In a played recording it is the PC's time, less the time that the search took. |
+| Three flash checks | One flash has one clip and one message. When the live detection caught it, the find leads to that clip and nothing is sent again. |
+| Place | "Same place" follows the drifting Moon. |
+| All clips | A find can begin a clip, join the open one, or be added in front of one that began later. |
+| Colour | Unchanged: the search needs a mono camera. |
+| Frame path | Unchanged: the source thread only takes frames from memory. The search has its own thread. |
+| Memory and disk | See the table. If the additional frames do not fit, a message says so when the watch starts, and the report and `session.txt` keep it. |
+| Ending | Monitoring and a group watch both wait for the search to see its last frames, 40 frames at most. A flash from before the end of a group watch is still sent. One from after it is not. When Monitoring or a recording ends with fewer than 27 frames after a find, it is saved with a remark and not sent (see [below](#finds-at-the-very-end)). |
+| More than one | Each find has its own moment, notice and report, also in one clip. |
+| Group watch | The messages are the same as before, so the server and older stations need no change. Their `peak_sigma` is the sender's own measure, which the protocol now says. |
+| Output | Report, MANUAL, FLASH_DETECTION, the group documents and two pictures are updated. |
+
+The rows on modes, window, settings and privacy bring nothing new.
+
+**4. What was left out to keep it simple.** The group is not told which search found a flash: it would need a new field in the protocol, and nobody would decide anything by it. The find keeps a number of its own in the window and in the report, beside the count of triggers.
+
+### Do the partners still have the frames?
+
+The search decides 40 frames after a flash, so its message leaves 1.3 to 1.6 s after it at 30 to 25 frames a second. In the group watch with three stations it was there within 3 s, which is checked. A station in the **Recover** role keeps the last **10 s** in memory, and has done so since Feature-95. The search for a partner's flash needs frames from 2.5 s before it, so about 5 s are enough.
+
+Only the memory can make this shorter. It is a quarter of the **RAM ceiling**, 512 MB at the start: calculated, that is 10 s of a 1280 × 960 camera with 8 bits at 30 frames a second, 7 s with 16 bits, and 2 s of a 1920 × 1080 camera with 16 bits at 60. When it is less than the check needs, the **Client** tab now says so.
+
+### Finds at the very end
+
+The complete test run showed that finds from the last frames of a recording can be wrong. In a real recording of a drifting Moon, two spots that were not the test flash were listed, with 8 to 10 frames after them. The search looks whether light stays or flickers in the frames after it, and needs at least 27 for that. When the frames ended earlier, it left this check out and said nothing about it.
+
+**Decision of the maintainer (28 December 2026):** such a find keeps its clip. `faint.txt`, `event.txt`, the report and the picture of the clip say how many frames there were after it, and the group does not hear of it. A partner's report still finds the flash, because that check has rules of its own.
+
+### What follows from it
+
+- **A flash can become "confirmed" that was "found when told" before.** Two small telescopes that both find it by their own faint search now both report it.
+- **Large cameras need a higher RAM ceiling.** With the 2 GiB of the start and 16 bits, about 33 frames of a 6-megapixel camera and 23 of a 9-megapixel one fit into the history (calculated). The search needs 46. Its finds then have no clip and are not sent, and the message at the start says it.
+- **A star beside the Moon that flickers for hours** can fill many clips, as it does with the live detection. A mask helps.
+- **Every clip is saved about 46 frames later,** also one of the live detection, because a faint find can still belong to it. At 25 frames a second that is 2 seconds, with exposures of one second about 46.
+
+### What was tested
+
+All on 28 December 2026, on the maintainer's PC:
+
+- **All 54 test suites pass.** New tests cover the memory for the last 46 frames, the full length of a clip, a find during and after another clip, several finds at one place, the end of Monitoring, the first lit frame, one message for each flash, test flashes that are not sent, the end of a group watch, and the two messages about too little memory.
+- **All five group watches pass,** 2,734 checks. In the one with three stations, two flashes are too faint for every live detection. One station alone found the first; the other two looked and answered "not seen". Two stations found the second and confirmed each other. The server had their messages 1.6 to 1.7 s after the flash.
+- **An error that this group watch found:** a find was timed by its brightest frame, so the group got a time up to some frames late and too small a number of frames. Now the first lit frame counts.
+
+**Not tested:** a whole night at the telescope. How many false finds a group would have to check is therefore not known. In 23 minutes of clips from two real nights the search found nothing with stabilization on, and two stars without it.
+
+## Feature-127 — Exposure and gain during a polar alignment
+
+**Status: built (28 December 2026), for 2026.12-04.** The maintainer practised an alignment, found the picture too dim, and could not change the camera's settings, because the assistant's windows lock the main window.
+
+### How Feature-127 fits
+
+**1. What the observer gets.** **Exposure** and **Gain** in the run window and in the knob window. The next image uses them.
+
+**2. Where it joins the picture.** Only in the two windows of the assistant. The fields change the values of **Camera settings** and send them the same way (`CameraSettingsEditor` → `MainWindow::onApplyLiveCamera` → the camera). There is no second set of values. New is one small widget for both windows, `PolarCameraBox`.
+
+| Moment | The two fields |
+| --- | --- |
+| Before the first slew, while a slew waits for approval, after a failed solve | Can be changed. The change is sent at once |
+| During a slew, an image and a solve of the run | Greyed out |
+| While the knobs are turned, when one image follows the other | Can always be changed. A change during a solve is kept and sent before the next image |
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | Each solve takes its exposure from what the camera read back. No image is taken before the camera has confirmed a change, so none is timed with the old exposure. |
+| Modes and watches | Preview only, as the assistant itself. |
+| Colour | The fields do not depend on it. |
+| Window | Nothing waits: the windows look again every tenth of a second whether the camera has answered. |
+| Ending | A change that is not confirmed within 10 seconds and four exposures no longer holds the run up. The run then goes on with the exposure that the camera reports. |
+| Settings | The values of **Camera settings**, saved where they were before. |
+| Simpler | See below. |
+
+The rows on test flashes, time, the three checks, place, clips, frame path, memory, more than one, group watch, output and privacy do not apply or stay as they are.
+
+**4. What could be left out.** Unlocking the whole main window was the other way. It was not taken: a click there can stop the Preview, disconnect the mount or start guiding, and each of these ends a run. **Find exposure automatically** already exists, but it changes only the exposure, and only for the solve.
+
+### What was built for Feature-127
+
+- **`PolarCameraBox`** with the two fields, in both windows, as in the table above.
+- **A change does not end the run.** The check before each step would have taken a change that the camera has not confirmed yet for a problem. Now the next image waits for the camera instead.
+- **Stabilization was looked at too,** because the maintainer suspected that it disturbs an alignment. It does not: the solver gets the camera's original picture, and stabilization sends nothing to the mount. It was not changed.
+- **The knob window was made clearer,** after the maintainer had used it. Status lines came and went, so the whole window jumped at every image, and the picture took only a fifth of the window's width. Now every line keeps its place, and the picture takes more than half of the width. The two lines have numbers, and a text beside the picture says what they mean, with the turns still needed. The technical lines moved to **Details**.
+- **Three small faults of the assistant were corrected:**
+  - The planning window told the observer to press **Check home again**, a button of the next window. Each window now names its own.
+  - A greyed-out main button had dark text on a dark ground, here and in the other windows. It can be read now.
+  - **Prepare the simulator** could fail without a word, for example when EQMOD does not accept another place. The reason now stands beside **Home position**. This was tested with a place that no simulator accepts, and not with EQMOD.
+- **Tests:** the fields alone, with a camera that answers late; the run window and the knob window with the same camera; and a whole practised alignment in which both values are changed twice.
+
+### Decisions of the maintainer on Feature-127
+
+| Question | Answer |
+| --- | --- |
+| Unlock the main window during an alignment, or offer the two values in its windows? | Offer the two values. The main window stays locked (28 December 2026) |
+
+## Feature-128 — Guiding starts where the Moon is
+
+**Status: built (28 December 2026), for 2026.12-04.** The maintainer asked for it: "when we click start guiding, it should reset the guiding lock and start from there".
+
+### How Feature-128 fits
+
+**1. What the observer gets.** **Start guiding** keeps the Moon where it is at that moment. Before, the target was the place of the first lock. A calibration alone moves the Moon by 25 pixels and lets it drift, so guiding began by moving it back.
+
+**2. Where it joins the picture.** One new function of the lock, `LockTracker::startHere`, called when guiding starts. The zero point moves to the present place, which is the median of the last three seconds. The template and the measured drift stay, so guiding need not wait for new measurements and needs no new calibration.
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | No picture changes. `guiding.txt` says at each start by how much the zero point moved (`zero_moved_px`), so earlier and later offsets can still be compared. |
+| Ending | After a cloud or a stall, guiding goes on by itself and keeps its target, as before. Only a new start sets a new one. |
+| Modes and watches | The same for every watch, and for an agent that starts guiding. |
+
+The other rows do not apply.
+
+**4. What could be left out.** A second button for "back to the old place" is not needed: move the telescope, then start.
+
+**Tests:** the lock alone, with a crater and with the automatic box over new templates; and guiding with the simulated mount. After the calibration one pulse in 20 seconds was enough, and the Moon stayed within 4 pixels in right ascension and 12 in declination.
+
+## Feature-129 — Go to the Moon
+
+**Status: agreed with the maintainer (28 December 2026), for 2026.12-04.** The request: "a button to go automatically to the moon, by solving at the current position and then slewing (should be a new tool accessible from the top) and it should also have a clear STOP button that we can click at any time and a warning".
+
+### How Feature-129 fits
+
+**1. What the observer gets.** A new tool **Go to the Moon** in the **Tools** bar. It takes a picture of the stars where the telescope looks now, finds out how far off the mount's own position is, and slews to the Moon after the observer's approval.
+
+**2. Where it joins the picture.** A window of its own, only during Preview. Nearly everything exists already:
+
+| Step | What happens | Existing code |
+| --- | --- | --- |
+| 1. Look | The stars are solved. The window shows by how much the mount is wrong | `solvePreview`, as in the polar alignment |
+| 2. Warn | Where the Moon is, how far the telescope will travel, and whether the mount will change its side of the pier. The observer ticks that the way is clear | `topocentricMoon`, `destinationSide` |
+| 3. Slew | One slew to the Moon, corrected by the error of step 1. A large red **STOP** stays in the window from beginning to end | The guide thread's `slewAsync` and its abort, which checks that the mount really stands still |
+| 4. Arrive | "The slew has finished", not "the Moon is centred". If the Moon is not in the picture, the same button solves again near the Moon and corrects the rest | Steps 1 to 3 once more |
+
+New are the window, the calculation of the target, and a slew to any place in the guide thread. Today's slews know only the steps of a polar alignment.
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| **Safety** (not in the list) | **The Sun must be below the horizon.** SeleneWatch does not know the way that a mount takes, so by day it could pass over the Sun. By day there are no stars to solve either. Also needed: the Moon at least 10° high, the mount unparked and tracking, its clock and place equal to ours, and guiding off. |
+| If something fails | **STOP**, a closed window, a lost connection, a reading that is too old and a slew that takes too long all send one abort. If SeleneWatch cannot see that the mount stands still, it says **Motion unknown — stop at the mount**. |
+| Evidence | It never runs while something is being recorded or watched. Nothing is synchronised in the mount: the correction is only used for this slew. |
+| Modes and watches | Preview only. The CLI, remote control and the observer's agent cannot reach it. |
+| Settings | None are new. |
+| Ending | An approval counts for one slew and one connection. After a stop nothing starts again by itself. |
+| Output | Nothing is written into a watch. The window's **Details** list the steps. |
+| Privacy | The place stays in the window. |
+
+The other rows do not apply.
+
+**4. What could be left out.** Finding the Moon's centre in the picture and centring it; alt-azimuth mounts; other targets. A search for the Moon by moving about is not planned at all.
+
+**How it can be tested without a telescope:** with the drawn stars and the ASCOM mount simulator. After the slew the stars are solved once more, and the middle of the picture must be where the Moon is.
+
+### What was built for Feature-129
+
+- **The window** [moon_slew_dialog](src/ui/moon_slew_dialog.cpp), the steps [MoonSlew](src/session/moon_slew.h), the target [moon_aim](src/sky/moon_aim.h), and `Guider::requestSlew` with [GotoWatch](src/mounts/slew_watch.h). The conditions of the polar alignment are shared now (`MountRun`).
+- **The error of the mount** is the smallest turn from its reading to the solved place. It works from pole home too. Far from the solved place the Moon can be missed by up to twice the error, so step 4 stays: solve again beside the Moon.
+- **Chosen while building:** a mount more than 10° off is refused; a slew may take five minutes; a reading below the horizon stops the slew; a driver that does not predict the side of the pier is allowed, and the warning says "Expect that it turns over"; after a stop that could not be confirmed, **STOP** sends the command again.
+- **Found by the practice:** **STOP** in the second before the mount starts showed a technical sentence. It now says that the telescope did not move.
+- **Measured** with drawn stars, ASTAP and the ASCOM simulator, from pole home, the axis 55′ too high and 70′ too far west: the first slew ended 35′ and 31′ from the middle of the Moon, and after the second one the solver found the middle of the picture within 6′.
+- **Not tried:** a real mount, and the EQMOD simulator.
+
+### Decisions of the maintainer on Feature-129
+
+28 December 2026: "Please build go to the moon all the way and I will disable the button for the release (like polar alignment)."
+
+- **It is built for real mounts too.** One switch in the code, `kMoonSlewEnabled`, opens it for them. It is off in the release, until somebody has tried it on a real mount.
+- **The switch is on until the real release.** The maintainer wants to try the button on a real mount or a simulator with the normal program, and "not a separate test release just for me". Packages made meanwhile have it on too. On the maintainer's word it goes off, with the note that it is still under test, and the packages are built again. ([How it is switched off](DEVELOPER.md#versioning))
+- **Practice is open to everybody,** as with the polar alignment: drawn stars and a mount simulator, with the testing tools on.
+- **The mount may change its side of the pier,** and the warning says so.
+
+The questions were:
+
+| Question | Proposal |
+| --- | --- |
+| For which mounts at first? Until now nobody has tried a slew of SeleneWatch on a real mount, and the polar alignment stays switched off for that reason. | The same rule: mount simulators for everybody, and a real mount in a test version for the maintainer. After a good night it is switched on for all. |
+| May the mount change its side of the pier? The polar alignment refuses this. | Yes, and the warning says so in large type. Without it, the Moon could often not be reached. |
+
+## Feature-130 — Large cameras without lost frames
+
+**Status: built (28 December 2026), for 2026.12-04.** The request: "with a 9 megapixel camera and above, we kind of hit the processing limit […] I was seeing SDK drops. I don't know if that was from the simulated camera or […] from the processing side".
+
+### What was measured for Feature-130
+
+The frames were lost because SeleneWatch needed too long for each of them. The simulated camera was not the cause: with frames drawn beforehand, as many were lost as with frames drawn meanwhile (57% and 58% with the ASI178MM). While a frame is worked on, the next ones wait in the camera's own memory, and what does not fit there is lost.
+
+Nearly all of the time went into the standard detection. It went over every pixel of a frame several times, on one processor core. The faint search was the next limit. It has a thread of its own, so it costs no camera frames, but when it is late it leaves frames out and counts them.
+
+| Camera, at its rate | Lost before | Time for a frame before | Lost now | Time now | Faint search now |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ASI120MM, 1.2 MP, 30 fps | 0% | 13 ms | 0% | 5 ms | 9 ms |
+| ASI178MM, 6.4 MP, 30 fps | 57% | 75 ms | 0% | 18 ms | 19 ms |
+| ASI533MM, 9 MP, 20 fps | 53% | 108 ms | 0% | 29 ms | 27 ms |
+| ASI2600MM, 26 MP, 3.5 fps | 0% | 303 ms | 0% | 67 ms | 78 ms |
+
+The time for a frame is the stabilization and the detection. Measured with `SeleneWatchProbe camera-load` (RAW8, 33 ms exposure where the camera allows it, stabilization on, **Ignore brighter than** 30%, 5 seconds each) on a laptop with 16 cores and 32 threads, on mains power. "Now" is while Monitoring with the faint search. The simulated cameras have the size and the rate of the real ones. **A real large camera was not tried.**
+
+- **The faint search leaves out no frame any more:** none of 261 with the ASI178MM and none of 159 with the ASI533MM. With only the detection made faster, it had left out 88 of 258 and 43 of 154.
+- **With only 8 of the 32 threads** there were no lost and no skipped frames either, with 1.2, 6.4 and 9 megapixels. The times were about the same. Older and slower processors were not tried.
+- **Reading recordings** of 1280 x 960 pixels: 184 frames a second instead of 104 with standard detection, 93 instead of 73 with all three checks.
+
+**The results are the same, bit for bit.** The old and the new version went over seven recordings, among them 16-bit frames and frames of 7 megapixels, with five groups of settings for the detection and three for the faint search: 56 runs. Compared were triggers, patches, their places and strengths, enhanced fits, the maps of the window, the learned background and noise, all maps of the faint search and its finds with their pictures. This was done with the number of bands that the computer chooses, and with three and eight.
+
+### How Feature-130 fits
+
+**1. What the observer gets.** Cameras of 6 to 9 megapixels can run at their full rate without lost frames. What is found stays exactly the same.
+
+**2. Where it joins the picture.** Inside `FlashDetector` and `FaintFlashSearch`. No window, setting or file changes.
+
+- **Simpler arithmetic.** The detection worked out a square root and a division for every pixel, to compare it with K. A comparison of squares tells the same for nearly all of them. The root remains for blocks of 64 pixels in which one could reach K or be the strongest so far. This alone saved about 30%.
+- **Several cores.** The picture is divided into bands of rows, and up to eight threads work on one band each. The results are put together from top to bottom, so they are the same as from one pass. One small helper, `core/row_bands.h`, does this for both searches. It uses the C++ standard library, so there is no new dependency.
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | Pixels, times and journals are not touched. Fewer frames are lost. |
+| Three flash checks | All three give the same results as before. |
+| Frame path | The source thread waits for the bands, as it waited for its own calculation before. It waits for nothing else, and it works on the bands itself. |
+| Memory | The lists of bright pixels of a band are charged to the **RAM ceiling**, like the list of the whole picture. |
+| Window | The detection uses at most half of the processor's threads and the faint search a quarter. The threads that help the faint search take its low priority, so it still gives way to the camera. |
+| Colour | All formats go the same way. The faint search still needs a mono camera. |
+
+The other rows do not apply.
+
+**4. What was left out.** Work on the graphics card: it would need a new dependency, and the cores are enough. The stabilization stays on one core: it takes 5 to 7 ms with 6 to 9 megapixels.
+
+### Tests for Feature-130
+
+- `core`: each row belongs to one band, a small picture is not divided, a problem in a band reaches the caller, and the helping threads take the caller's priority.
+- `detection` and `faint_flashes`, both `severalCoresFindTheSame`: one band against two, five and eight, value by value, for flashes, shadows, the sky and a picture with too many bright pixels. A mistake put in on purpose at the edge of a band made each of them fail.
+- All 54 suites pass.
+
+### Decisions of the maintainer on Feature-130
+
+28 December 2026: "Yes!! Please go ahead, we should definitively include it!" Both parts are built, and they belong to 2026.12-04.
+
+## Feature-131 — Get ready for a flash watch
+
+**Status: built (28 December 2026), for 2026.12-04.** The request: "a readiness check for LIF (flash) monitoring", because "it has become quite a process", with "an information icon with each step and to show a check or not on the various items. Most of them are optional and it should be made clear to the user".
+
+### How Feature-131 fits
+
+**1. What the observer gets.** A button **Get ready** at the top of the **Flashes** panel. It opens a small window beside the main window with the preparations of a flash watch in the right order. Each one shows whether it is done, what was measured, why it helps, and a button that starts it or opens the right place.
+
+**2. Where it joins the picture.** Only in the window. It reads what the program already knows and starts what other buttons start:
+
+| Step | Kind | Done when | Existing code |
+| --- | --- | --- | --- |
+| 1. Brightness of the earthlit side | Recommended | The median of the drawn area is 5–15% | **Measure → Area** |
+| 2. Stabilization | Recommended | It holds the Moon now | **Stabilize detection against drift/shake** |
+| 3. Guiding | Optional, needs a mount | It is guiding | **Guiding** |
+| 4. Seeing | Optional | The width of a point of light is known | **Measure → Seeing** |
+| 5. What is not watched | Recommended | The area of step 1 is left free | **Ignore brighter than**, its margin and the mask |
+| 6. Noise level, K and minimum patch | Recommended | It was measured with the present exposure and gain, and K is above it | **Measure noise level** |
+| 7. Lunar coordinates | Optional; needed to check partners' flashes | They are locked | **Determine Lunar Coordinates** |
+
+Two lights need no work: whether the PC clock is synchronised, and whether the camera loses frames.
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | It changes nothing by itself and claims only what was measured. Nothing is written into a watch. |
+| Test flashes, time | A recording and the simulated camera work too. A light that means nothing there (clock, lost frames) is grey. |
+| Modes and watches | Flashes only. The window stays open during Monitoring and goes on showing the state; what works only in Preview is greyed with the reason. |
+| Three flash checks | Step 5 uses what all three use. |
+| Colour | A step that needs a mono camera says so. |
+| Frame path, window | It reads values that are there already, twice a second. No new work on frames. |
+| Ending | It holds no measurement of its own. When the exposure or the gain has changed, the noise level says **measure again**. |
+| Group watch | Step 7 becomes **needed** while the station is in a group that checks partners' flashes. |
+| Settings | None are new. |
+| Decisions that stand | The program measures and the observer chooses K. **Start monitoring** is never blocked. |
+
+The other rows do not apply.
+
+**4. What could be left out.** The two lights; a saved memory of the steps from one night to the next, which is not planned.
+
+### What was built for Feature-131
+
+- **Eight steps instead of seven.** The place and the telescope came in front, on the maintainer's request. The step numbers in the table above are those of the plan.
+- **Where:** [flash_ready](src/ui/flash_ready.h) judges, [flash_ready_dialog](src/ui/flash_ready_dialog.cpp) shows, [mainwindow_ready](src/ui/mainwindow_ready.cpp) gathers the facts and starts the steps.
+- **Chosen while building:** the window never shows the coordinates of the place, because a picture of it may be sent to others. The step about what is not watched gets its mark only when the ground was measured and lies outside; **Show it** marks the area in the preview. A step that holds for a moment without the Moon keeps its mark, so that the list does not flicker.
+- **Not built:** the list does not judge the margin around the bright area, only the limit and the drawn shapes. **Show it** shows all of it.
+- **Tested** with every rule on given facts, and once through all steps in the real window with the simulated camera. No observer has used it at the telescope yet.
+
+### Decisions of the maintainer on Feature-131
+
+28 December 2026, while it was built: "we should always remind to have the coordinates of the observatory and the details of the telescope. So this should be the first step". The step stays in the list with its mark and asks "Still right tonight?".
+
+28 December 2026, on the proposal to leave it for the release after 2026.12-04: "Yes please do it before the completed run. I realize the release has grown a lot but I want it for this release."
+
+## Feature-132 — The coordinates stay with the watch
+
+**Status: built (28 December 2026), for 2026.12-04.** The maintainer's report: "even though for my watch session I had resolved lunar coordinates, these do not appear in the report … it does not know that this is already solved."
+
+### What was wrong
+
+- **Start monitoring** closes a camera and opens it again, so that the settings of the evidence are read back. The stabilization begins anew with the new stream, and the solve that belonged to the old one was dropped. The panel said **Lost earlier**, and nothing asked for a new one. With recordings the stream goes on, so there it worked.
+- With a real camera the later solve of each clip often hid this. Test sources have no later solve, so all 14 flashes of a watch with the simulated camera stayed without a place.
+- `Session::stop()` dropped the coordinates before the clip in hand was given to the writer. The last flash before **Stop** had no place.
+- The nightly report never gave a place. It only said that the worksheet has it.
+
+### How Feature-132 fits
+
+**1. What the observer gets.** Coordinates found in Preview count for the watch, without a second click, and the report says where each flash was.
+
+**2. Where it joins the picture.** The window notes that it had coordinates when the camera is opened again, and does what **Determine Lunar Coordinates** does as soon as the stabilization is locked. The report works out the place from the solve that is saved in the worksheet, so it also has it for older watches when their report is made again.
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | The coordinates are measured afresh in the new stream, never carried over by a guess. The report says how they were found and how far they can be off. |
+| Test flashes | They get a place like the others and stay marked as test data. |
+| Time | Without a known time the place is called an estimate, as in the worksheet. |
+| Modes and watches | Flashes only. With a recording nothing changes, because its stream is not opened again. |
+| Place | It belongs to the Moon, and to one stabilization. |
+| Frame path, window | The same work as before, in the solver's thread. |
+| Ending | Another watch or source, or the end of the stream, forgets the wish. A flash in the first seconds is solved later from its clip. |
+| Group watch | Until the coordinates are there again, a station works as without them: an early notice, and the place after the clip. |
+| Output | The card of an event, its details, and the note in the worksheet of a test source. |
+| Privacy | With SkySolver as the solver, one more picture goes to the website after each new start. The manual says so. |
+
+The other rows do not apply.
+
+**4. What could be left out.** Considered and not built: to carry the old solve over by measuring how far the Moon moved while the camera was closed. That saves about 12 seconds and adds a second way to reach the same result.
+
+### Tests for Feature-132
+
+`theCoordinatesReachTheReport` in `flash_ready` goes the whole way in the window with the simulated camera: coordinates in Preview, **Start monitoring**, one flash with a complete clip and one whose clip is open at **Stop**, then both worksheets, both `event.txt`, the report and its event pages. On the code before the change it failed right after **Start monitoring**.
+
+### Open
+
+After a cloud has broken the stabilization, the coordinates are still **Lost** until the observer clicks. They could be found again by themselves in the same way. The maintainer decides, because with SkySolver each time sends a picture.
