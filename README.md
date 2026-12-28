@@ -268,7 +268,7 @@ From your phone's browser you can check what SeleneWatch is doing (Monitoring, P
   <img src="docs/images/phone-status-live.png" alt="SeleneWatch read-only status page on a phone during a live Flashes watch, showing session state and scheduled end, event counts with the latest clip's crops, guiding lock, camera and disk health, and a live view" width="320">
 </p>
 
-*The read-only status page on a phone during a live Flashes watch (16 December 2026): live session state, scheduled end time, event counts with the latest saved clip's crops, guiding lock, camera and disk health, and the live view.*
+*The read-only status page on a phone during a live Flashes watch (16 December 2026): live session state, scheduled end time, event counts with the latest saved clip's crops, guiding lock, camera and disk health, and the live view (brightened here so the Moon can be seen).*
 
 ---
 
