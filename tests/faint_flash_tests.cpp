@@ -33,6 +33,7 @@ private slots:
     void aMaskedSpotIsLeftOut();
     void aFadingFlashIsOneFind();
     void theFirstLitFrameIsKnown();
+    void theReadingsNameTheirFrames();
     void aFindAtTheVeryEndSaysSo();
     void aFlashThatBeginsTooSharpStillHasItsFrames();
     void aSharpHitIsNotAFlash();
@@ -295,6 +296,41 @@ void FaintFlashTests::theFirstLitFrameIsKnown()
     QCOMPARE(single.size(), size_t{1});
     QCOMPARE(single.front().framesLit, 1);
     QCOMPARE(single.front().litBefore, std::chrono::nanoseconds{0});
+    QVERIFY(found.front().firstLitFrame == 1080 && found.front().lastLitFrame == 1083);
+    QVERIFY(single.front().firstLitFrame == 1080 && single.front().lastLitFrame == 1080);
+}
+
+// Feature-135: a live watch can skip frames, so counting back from the trigger would name wrong ones.
+void FaintFlashTests::theReadingsNameTheirFrames()
+{
+    for (const int bits : {8, 16})
+    {
+        FaintFlashSearch search;
+        std::vector<FaintFlash> found;
+        for (int i = 0; i < 160; ++i)
+            if (i != 81 && i != 85) // Two frames of the source that the search never saw.
+                for (FaintFlash& flash : search.add(picture(i, [](int at, int x, int y) {
+                         return at >= 80 && at <= 83 ? spot(x, y, 300, 100, 5.5, 5.5) : 0.0;
+                     }, bits))) found.push_back(std::move(flash));
+        found = possible(std::move(found));
+        QVERIFY2(found.size() == 1 && found.front().framesSummed == 3 && found.front().frameIndex == 1083, qPrintable(listed(found)));
+        const FaintFlash& flash = found.front();
+        QCOMPARE(flash.lightFrames.size(), flash.light.size());
+        QCOMPARE((std::vector<uint64_t>{flash.lightFrames.begin(), flash.lightFrames.begin() + 6}),
+            (std::vector<uint64_t>{1080, 1082, 1083, 1084, 1086, 1087}));
+        QCOMPARE(flash.searchWidthPixels, FaintSearchSettings{}.pointWidthPixels);
+        QVERIFY(flash.firstLitFrame == 1080 && flash.lastLitFrame == 1083);
+    }
+
+    // The frames of the score are named, or none of them.
+    FaintFind find{.id = 1, .frameIndex = 1083, .framesSummed = 3};
+    find.readings = {{1080, 4.0F}, {1082, 4.5F}, {1083, 5.0F}, {1084, 0.1F}};
+    QCOMPARE(framesOfScore(find), (std::vector<uint64_t>{1080, 1082, 1083}));
+    find.framesSummed = 1;
+    QCOMPARE(framesOfScore(find), std::vector<uint64_t>{1083});
+    find.framesSummed = 3;
+    find.readings.erase(find.readings.begin());
+    QVERIFY(framesOfScore(find).empty());
 }
 
 // Whether light stays or flickers shows only in the frames after it.
@@ -1049,6 +1085,9 @@ void FaintFlashTests::eachFindAsksForAClipOnceAndTheListSaysWhatBecameOfIt()
     QVERIFY(asked[0].timestamp == picture(80, {})->timestamp && asked[0].score > 6 && asked[0].widthPixels > 3);
     QVERIFY(std::abs(asked[0].x - 201) <= 3 && std::abs(asked[0].y - 143) <= 3);
     QCOMPARE(asked[0].framesLit, 1);
+    QCOMPARE(asked[0].readings.size(), size_t{6}); // Feature-135: from two frames before it to three after it.
+    QVERIFY(asked[0].readings.front().frameIndex == 1078 && asked[0].readings[2].sigma > 6 && std::abs(asked[0].readings[3].sigma) < 4);
+    QCOMPARE(framesOfScore(asked[0]), std::vector<uint64_t>{1080});
     QCOMPARE(watch.status().clips, 2);
     watch.finish("stopped");
     watch.waitIdle();

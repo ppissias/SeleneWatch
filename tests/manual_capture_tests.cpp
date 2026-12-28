@@ -415,6 +415,33 @@ private slots:
         QVERIFY(htmlText.contains("Aligned lunar surface · shared stretch"));
         QVERIFY(htmlText.contains("Compare with the background"));
         QCOMPARE(data["neighbours"].toObject()["support"].toString(), QString("unavailable"));
+        QVERIFY(htmlText.contains("id=\"evidence\" open>")); // Feature-135: nobody has to unfold it.
+        QVERIFY(!data.contains("faint_search"));
+        {
+            // The search's own readings are there although the neighbours cannot be compared.
+            QTemporaryDir faintDir;
+            EventClip faintClip = clip;
+            ClipTrigger& find = faintClip.triggers.front();
+            find.kind = TriggerKind::Faint;
+            find.faint = {.id = 16, .frameIndex = 1, .x = 11, .y = 11, .score = 8.0, .framesSummed = 3, .widthPixels = 2.3,
+                .readings = {{0, 4.7F}, {1, 5.2F}, {3, -0.1F}}, .searchWidthPixels = 3.32};
+            const auto search = [&] {
+                (void)writeFlashPhotometry(QDir(faintDir.path()), faintClip);
+                const QString json = read(faintDir.filePath("flash-1.html")).section("<script id=\"data\" type=\"application/json\">",1).section("</script>",0,0);
+                return QJsonDocument::fromJson(json.toUtf8()).object();
+            };
+            const auto first = search();
+            QCOMPARE(first["neighbours"].toObject()["support"].toString(), QString("unavailable"));
+            const auto measured = first["faint_search"].toObject();
+            QCOMPARE(measured["id"].toInt(), 16);
+            QCOMPARE(measured["search_width_px"].toDouble(), 3.32);
+            QVERIFY(measured["frames_used"].toArray().isEmpty()); // One of the three is not known.
+            QCOMPARE(measured["readings"].toArray().size(), 3);
+            QCOMPARE(measured["readings"].toArray()[1].toObject()["frame"].toString(), QString("1"));
+            QCOMPARE(measured["readings"].toArray()[1].toObject()["sigma"].toDouble(), 5.2);
+            find.faint.framesSummed = 1;
+            QCOMPARE(search()["faint_search"].toObject()["frames_used"].toArray(), QJsonArray{"1"});
+        }
         QVERIFY(htmlText.contains("Download light curve CSV"));
         QVERIFY(htmlText.contains("Solve lunar position (SkySolver)"));
         QVERIFY(htmlText.contains("skysolver.app/api/v1/solve/moon"));

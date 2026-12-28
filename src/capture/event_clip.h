@@ -32,7 +32,31 @@ struct FaintFind
     // Set when the watch or the recording ended this many frames after it, too
     // soon to judge the light. Such a find is saved, and no group hears of it.
     std::optional<int> endedAfter;
+
+    // Feature-135: what the search read on each frame around it, from two before the trigger's
+    // to three after it, in multiples of its own noise. A frame that it skipped is missing.
+    struct Reading
+    {
+        uint64_t frameIndex{0};
+        float sigma{0};
+    };
+    std::vector<Reading> readings;
+    double searchWidthPixels{0};                // The width of a point of light that it looked for.
+    uint64_t firstLitFrame{0}, lastLitFrame{0}; // About when it was lit. Zero when not known.
 };
+
+// The frames whose light made the score: the trigger's, or the last three up to it.
+// Empty when the readings do not name them all.
+[[nodiscard]] inline std::vector<uint64_t> framesOfScore(const FaintFind& find)
+{
+    std::vector<uint64_t> frames;
+    for (const FaintFind::Reading& reading : find.readings)
+        if (reading.frameIndex <= find.frameIndex) frames.push_back(reading.frameIndex);
+    const auto used = static_cast<size_t>(std::max(1, find.framesSummed));
+    if (frames.size() < used || frames.back() != find.frameIndex) return {};
+    frames.erase(frames.begin(), frames.end() - static_cast<std::ptrdiff_t>(used));
+    return frames;
+}
 
 // One candidate inside a clip.
 struct ClipTrigger

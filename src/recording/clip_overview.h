@@ -26,6 +26,10 @@
 // learning while it stays active so a slow light does not raise its own noise
 // and fade from the picture.
 //
+// A clip that only the faint search asked for is different (Feature-135): the
+// find is below K, and a run around it would join noise and the flickering
+// edge of the Moon. Its strip shows the find's own frames at its own place.
+//
 // The picture is a display image, never evidence. It has a main view (the
 // stretched peak frame, rises orange and falls blue over it, each trigger
 // marked), a strip of enlarged crops that follows the activity, and a
@@ -51,6 +55,13 @@ struct OverviewRequest
     // The detector's strongest patch peak pixel on peakFrameIndex, when known.
     // Anchors the peak frame's crop so a stray pixel elsewhere cannot pull it.
     std::optional<QPoint> peakPoint;
+    // A find of the faint search at peakPoint on peakFrameIndex, when the picture is about one.
+    struct FaintSpot
+    {
+        uint64_t firstLitFrame{0}, lastLitFrame{0};
+        double widthPixels{0};
+    };
+    std::optional<FaintSpot> faintSpot;
     // When set, only changes in the watched direction (falls when true, rises
     // when false) count toward the overview's activity and peak. Empty measures
     // both directions (for example, a manual Save now).
@@ -113,7 +124,7 @@ struct ClipOverview
     // That run's frames and duration, when there was one.
     std::optional<ActivityRun> run;
 
-    // The caption line describing the activity.
+    // The caption line describing the activity. Empty for a find of the faint search.
     QString activity;
 
     // Position indices into the input `frames` vector for the detected main event

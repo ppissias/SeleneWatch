@@ -163,6 +163,8 @@ SeleneWatch keeps a few seconds of frames in memory all the time. So a clip begi
 
 **What the neighbours show.** A flash of one frame may have left a little light on the frame before or after, too faint to see. SeleneWatch measures a small spot at that place on the neighbouring frames, and compares it with up to 150 quiet frames of the same clip. If a neighbour stands out by 2 σ, the event is under **Review neighbouring light**. A strong candidate with a neighbour at 4 σ is under **High confidence**.
 
+**What the faint search read.** For a find of the faint search, the same page also shows the readings of the search itself, and marks the frames that its score comes from. When it added up three frames, the two before the trigger are part of the score, so light on them is no second, independent sign.
+
 ![Seven frames around a test flash: quiet before, bright on three frames, quiet after](docs/images/manual-flash-evidence.png)
 
 *The **Flash evidence** of a marked test flash. The ring marks the same place on the Moon on every frame. The number below each picture says how far the spot stands out from the quiet frames.*

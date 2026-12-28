@@ -240,6 +240,12 @@ bool loadClip(const QDir& watchRoot, const QString& name, Loaded& loaded, QStrin
         trigger.kind = kind == "manual" ? TriggerKind::Manual : kind == "faint" ? TriggerKind::Faint : TriggerKind::Automatic;
         trigger.faint.score = f("faint_score").toDouble();
         trigger.faint.widthPixels = f("faint_width_px").toDouble();
+        trigger.faint.id = f("faint_id").toInt();
+        trigger.faint.framesSummed = std::max(1, f("faint_frames_summed").toInt());
+        trigger.faint.frameIndex = f("trigger_frame_index").toULongLong();
+        trigger.faint.searchWidthPixels = f("faint_search_width_px").toDouble();
+        for (const QString& reading : f("faint_readings").split(',', Qt::SkipEmptyParts))
+            trigger.faint.readings.push_back({reading.section(':', 0, 0).toULongLong(), reading.section(':', 1, 1).toFloat()});
         if (kind == "darkening") trigger.change = ChangeKind::Fall;
         else if (kind == "brightening") trigger.change = ChangeKind::LargeRise;
         else if (kind == "large_darkening") trigger.change = ChangeKind::LargeFall;

@@ -325,6 +325,16 @@ std::vector<size_t> runAround(const Activity& activity, size_t main, int minPixe
     return run;
 }
 
+// The frames of a find of the faint search, with the main frame, which is the find's.
+std::vector<size_t> framesOfFind(const Activity& activity, size_t main, const OverviewRequest::FaintSpot& find)
+{
+    std::vector<size_t> positions;
+    for (size_t p = 0; p < activity.frames.size(); ++p)
+        if (p == main || (activity.frames[p].index >= find.firstLitFrame && activity.frames[p].index <= find.lastLitFrame))
+            positions.push_back(p);
+    return positions;
+}
+
 // The colour for a pixel's change, and how strongly it covers the frame.
 // False when the pixel did not change by K.
 bool changeColour(float rise, float fall, double k, QColor& colour, double& opacity)
@@ -551,14 +561,16 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
     struct Cell { size_t position; QString role; };
     std::vector<Cell> cells;
     const bool anchored = request.peakFrameIndex && request.peakPoint && activity.frames[main].index == *request.peakFrameIndex;
-    const std::vector<size_t> run = runAround(activity, main, request.minPixels, anchored);
+    const bool faintSpot = anchored && request.faintSpot;
+    const std::vector<size_t> run = faintSpot ? framesOfFind(activity, main, *request.faintSpot)
+        : runAround(activity, main, request.minPixels, anchored);
 
     // Feature-75: the light the detector followed through the peak, by its
     // positions in the clip and the middle of its box on each.
     std::vector<size_t> followed;
     std::map<size_t, QPoint> followedCentres;
     double followedExtent = 0;
-    if (request.patches && request.peakFrameIndex && request.peakPoint)
+    if (request.patches && request.peakFrameIndex && request.peakPoint && !faintSpot)
     {
         std::map<uint64_t, size_t> positions;
         for (size_t p = 0; p < activity.frames.size(); ++p) positions[activity.frames[p].index] = p;
@@ -594,13 +606,14 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
             return best;
         };
         const auto centreAt = [&](size_t position) {
+            if (faintSpot) return *request.peakPoint;
             if (!followed.empty()) return followedCentres.at(position);
             const FrameActivity& at = activity.frames[position];
             return QPoint(static_cast<int>(std::lround(at.centreX)), static_cast<int>(std::lround(at.centreY)));
         };
 
-        double extent = followedExtent;
-        if (followed.empty())
+        double extent = faintSpot ? 2 * request.faintSpot->widthPixels + 16 : followedExtent;
+        if (followed.empty() && !faintSpot)
             for (size_t p : run) extent = std::max(extent, 4 * activity.frames[p].spread + 16);
         const QPoint centre = centreAt(mainInRun ? main : firstActive);
         for (const Mark& mark : marks)
@@ -614,7 +627,10 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
             result.stripCentres.push_back(centreAt(nearestInRun(cell.position)));
         }
     }
-    if (!run.empty())
+    if (faintSpot)
+        result.run = ActivityRun{static_cast<int>(run.size()),
+            seconds(activity.frames[run.back()].time - activity.frames[run.front()].time), 0};
+    else if (!run.empty())
     {
         const size_t firstActive = run.front(), lastActive = run.back();
         const FrameActivity& start = activity.frames[firstActive];
@@ -631,8 +647,6 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
         // the detector can stay below K here.
         if (strongest != 0)
             result.activity += QString(", strongest %1 %2 σ").arg(strongest >= 0 ? "rise" : "fall").arg(std::abs(strongest), 0, 'f', 1);
-        else if (!request.triggers.empty() && !hasLiveTrigger)
-            result.activity += QString(", the frame of the flash; every pixel is below K");
         else
             result.activity += QString(", the detector's frame; below K for this picture, which learns from the clip alone");
         // Motion needs three frames: two can be seeing on neighbouring edges.
@@ -676,7 +690,7 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
     const int stripTop = layout.crops.top();
     const int stripHeight = cells.empty() ? 0 : cellSide + 2 * labelLine + 2 * kGap;
     QStringList caption = request.caption;
-    caption << result.activity;
+    if (!result.activity.isEmpty()) caption << result.activity;
     caption << QString("%1: %2").arg(groupTitle(result.description.group), result.description.facts);
     const int captionTop = stripTop + stripHeight;
     const int pictureHeight = captionTop + static_cast<int>(caption.size()) * captionLine + kGap;

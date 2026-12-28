@@ -173,6 +173,10 @@ QString triggerFields(const ClipTrigger& trigger)
             .arg(f.heightAdu, 0, 'f', 1).arg(f.backgroundAdu, 0, 'f', 1).arg(f.widthPixels, 0, 'f', 1).arg(f.framesLit)
             .arg(std::chrono::duration_cast<std::chrono::milliseconds>(f.litBefore).count());
         if (f.endedAfter) text += QString(" faint_ended_after=%1").arg(*f.endedAfter);
+        if (f.searchWidthPixels > 0) text += QString(" faint_search_width_px=%1").arg(f.searchWidthPixels, 0, 'f', 2);
+        QStringList readings;
+        for (const FaintFind::Reading& reading : f.readings) readings << QString("%1:%2").arg(reading.frameIndex).arg(reading.sigma, 0, 'f', 1);
+        if (!readings.isEmpty()) text += " faint_readings=" + readings.join(',');
         text += QString(" peak=(%1,%2) box=(%3,%4,%5,%6)").arg(trigger.peakX).arg(trigger.peakY)
             .arg(trigger.boxX).arg(trigger.boxY).arg(trigger.boxWidth).arg(trigger.boxHeight);
         text += stabilizationFields(trigger) + sensorOffsetField(trigger);
@@ -247,16 +251,16 @@ QString captionTime(std::chrono::system_clock::time_point time)
     return utcDateTime(time).toString("yyyy-MM-dd HH:mm:ss.zzz") + " UTC";
 }
 
-// The overview's lines about the clip: when and how it was triggered, the
-// strongest trigger's measurement, the clip's extent, and its flags.
-QStringList overviewCaption(const EventClip& clip, bool duringCorrection)
+bool isLarge(const ClipTrigger& trigger)
 {
-    const ClipTrigger& first = clip.triggers.front();
-    const auto isLarge = [](const ClipTrigger& t) {
-        return t.kind == TriggerKind::Automatic && (t.change == ChangeKind::LargeRise || t.change == ChangeKind::LargeFall);
-    };
-    // The strongest of the live detection. Without one, the best find of the faint search.
-    const ClipTrigger* featured = &first;
+    return trigger.kind == TriggerKind::Automatic && (trigger.change == ChangeKind::LargeRise || trigger.change == ChangeKind::LargeFall);
+}
+
+// The trigger that a clip's text and pictures are about: the strongest of the live
+// detection. Without one, the find of the faint search with the highest score.
+const ClipTrigger& featuredTrigger(const EventClip& clip)
+{
+    const ClipTrigger* featured = &clip.triggers.front();
     for (const ClipTrigger& trigger : clip.triggers)
     {
         if (trigger.kind == TriggerKind::Manual) continue;
@@ -277,7 +281,30 @@ QStringList overviewCaption(const EventClip& clip, bool duringCorrection)
             || (trigger.peakSigma == featured->peakSigma && trigger.brightPixelCount > featured->brightPixelCount))
             featured = &trigger;
     }
+    return *featured;
+}
 
+// Which find it is, and on which frames its score rests.
+QString faintFactsLine(const ClipTrigger& trigger)
+{
+    const FaintFind& find = trigger.faint;
+    QStringList frames;
+    for (const uint64_t frame : framesOfScore(find)) frames << QString::number(frame);
+    QString from = find.framesSummed <= 1 ? QString("on one frame") : QString("in %1 frames together").arg(find.framesSummed);
+    if (find.framesSummed > 1) from += frames.isEmpty() ? QString(", up to frame %1").arg(trigger.triggerFrameIndex) : " (" + frames.join(", ") + ")";
+    return (find.id > 0 ? QString("F%1 · ").arg(find.id, 3, 10, QChar('0')) : QString())
+        + QString("score %1 %2 · at (%3, %4) · %5 px wide, %6 ADU above a background of %7").arg(find.score, 0, 'f', 1).arg(from)
+            .arg(trigger.peakX).arg(trigger.peakY).arg(find.widthPixels, 0, 'f', 1).arg(find.heightAdu, 0, 'f', 1).arg(find.backgroundAdu, 0, 'f', 1)
+        + (find.endedAfter ? QString(" · only %1 frames after it").arg(*find.endedAfter) : QString());
+}
+
+// The overview's lines about the clip: when and how it was triggered, the
+// strongest trigger's measurement, the clip's extent, and its flags.
+QStringList overviewCaption(const EventClip& clip, bool duringCorrection)
+{
+    const ClipTrigger* featured = &featuredTrigger(clip);
+    // A find of the faint search is named with its own time and frame, which the pictures show.
+    const ClipTrigger& first = featured->kind == TriggerKind::Faint ? *featured : clip.triggers.front();
     QStringList lines;
     const bool manual = featured->kind == TriggerKind::Manual;
     const bool large = isLarge(*featured), faint = featured->kind == TriggerKind::Faint;
@@ -299,18 +326,14 @@ QStringList overviewCaption(const EventClip& clip, bool duringCorrection)
     if (const auto others = static_cast<std::ptrdiff_t>(clip.triggers.size()) - finds; others > 1)
         heading += QString(" · %1 triggers").arg(others);
     if (finds > (faint ? 1 : 0)) heading += QString(" · %1 of the faint search").arg(finds);
-    if (first.continuesPreviousClip) heading += " · continues the previous clip";
+    if (clip.triggers.front().continuesPreviousClip) heading += " · continues the previous clip";
     lines << heading;
     const QString frameSuffix = clip.triggers.size() > 1 && featured->triggerFrameIndex != first.triggerFrameIndex
         ? QString(" (frame %1)").arg(featured->triggerFrameIndex) : QString();
     if (manual)
         lines << QString("Requested at %1 · K %2").arg(captionTime(featured->requestedAt)).arg(featured->settings.sigma, 0, 'g', 4);
     else if (faint)
-        lines << QString("Score %1 · %2 ADU above a background of %3 · %4 px wide at (%5, %6)%7%8")
-            .arg(featured->faint.score, 0, 'f', 1).arg(featured->faint.heightAdu, 0, 'f', 1)
-            .arg(featured->faint.backgroundAdu, 0, 'f', 1).arg(featured->faint.widthPixels, 0, 'f', 1)
-            .arg(featured->peakX).arg(featured->peakY).arg(frameSuffix,
-                featured->faint.endedAfter ? QString(" · only %1 frames after it").arg(*featured->faint.endedAfter) : QString());
+        lines << faintFactsLine(*featured);
     else if (large)
         lines << QString("%1% of the frame at K at once, median difference %2 ADU%3 · K %4")
             .arg(100 * featured->share, 0, 'f', 1).arg(featured->medianDifferenceAdu, 0, 'f', 1).arg(frameSuffix)
@@ -409,7 +432,7 @@ std::vector<QImage> preparePreviewGifFrames(const EventClip& clip, const ClipOve
     {
         const uint64_t targetIdx = clip.peak.ready
             ? clip.peak.frameIndex
-            : (!clip.triggers.empty() ? clip.triggers.front().triggerFrameIndex : frames[peakPos]->frameIndex);
+            : (!clip.triggers.empty() ? featuredTrigger(clip).triggerFrameIndex : frames[peakPos]->frameIndex);
         for (size_t i = 0; i < frames.size(); ++i)
         {
             if (frames[i]->frameIndex == targetIdx)
@@ -1537,16 +1560,20 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
     std::vector<QImage> previewGifFrames = preparePreviewGifFrames(
         clip, hasOverviewData ? &overviewData : nullptr, 512, previewGifNote);
 
-    const uint64_t onset = clip.triggers.front().onsetFrameIndex;
+    // A find of the faint search has its brightest frame as its trigger, and may be lit before it.
+    const ClipTrigger& featured = featuredTrigger(clip);
+    const bool aboutFaint = featured.kind == TriggerKind::Faint && !clip.peak.ready;
+    const uint64_t onset = !aboutFaint ? clip.triggers.front().onsetFrameIndex
+        : featured.faint.firstLitFrame ? featured.faint.firstLitFrame : featured.onsetFrameIndex;
     FramePtr baseline;
     for (const FramePtr& frame : clip.frames)
     {
         if (frame->frameIndex < onset) baseline = frame;
     }
-    const auto peakTrigger = std::max_element(clip.triggers.begin(), clip.triggers.end(),
+    const ClipTrigger& peakTrigger = aboutFaint ? featured : *std::max_element(clip.triggers.begin(), clip.triggers.end(),
         [](const ClipTrigger& a, const ClipTrigger& b) { return a.brightPixelCount < b.brightPixelCount; });
     const auto peakFrame = std::find_if(clip.frames.begin(), clip.frames.end(), [&](const FramePtr& frame) {
-        return frame->frameIndex == (clip.peak.ready ? clip.peak.frameIndex : peakTrigger->triggerFrameIndex);
+        return frame->frameIndex == (clip.peak.ready ? clip.peak.frameIndex : peakTrigger.triggerFrameIndex);
     });
     const FramePtr peak = peakFrame == clip.frames.end() ? clip.frames.front() : *peakFrame;
     // Metadata and native evidence are closed. Retain just the two frames
@@ -1678,7 +1705,7 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         out << "peak_preview_frame_index: " << peak->frameIndex << "\n";
         if (!peakPreviewNote.isEmpty()) out << "peak_preview: " << peakPreviewNote << "\n";
         out << "peak_preview_role: " << (clip.peak.ready ? "selected automatic passing patch"
-            : peakTrigger->kind == TriggerKind::Faint ? "frame of the flash that the faint search found"
+            : peakTrigger.kind == TriggerKind::Faint ? "frame of the flash that the faint search found"
             : "capture request frame; no measured passing peak") << "\n";
         if (clip.peak.ready)
         {
@@ -1767,6 +1794,7 @@ bool EventWriter::writeVideo(const EventClip& clip, const QDir& folder, std::chr
 OverviewRequest EventWriter::overviewRequest(const EventClip& clip) const
 {
     const ClipTrigger& first = clip.triggers.front();
+    const ClipTrigger& featured = featuredTrigger(clip);
     const auto liveIt = std::find_if(clip.triggers.begin(), clip.triggers.end(),
         [](const ClipTrigger& t) { return t.kind != TriggerKind::Faint; });
     const ClipTrigger& settingsTrigger = liveIt != clip.triggers.end() ? *liveIt : first;
@@ -1777,17 +1805,21 @@ OverviewRequest EventWriter::overviewRequest(const EventClip& clip) const
     request.minPixels = settingsTrigger.settings.minPixels;
     request.onsetFrameIndex = settingsTrigger.onsetFrameIndex;
     if (settingsTrigger.kind == TriggerKind::Automatic) request.darkening = settingsTrigger.settings.darkening;
+    // The faint search finds only light. Falls are the edge of the drifting Moon.
+    else if (first.kind == TriggerKind::Faint) request.darkening = false;
+    request.referenceTime = settingsTrigger.triggerTime;
     if (clip.peak.ready)
     {
         request.peakFrameIndex = clip.peak.frameIndex;
         request.peakPoint = QPoint(clip.peak.peakX, clip.peak.peakY);
     }
-    else if (first.kind == TriggerKind::Faint)
+    else if (featured.kind == TriggerKind::Faint)
     {
-        request.peakFrameIndex = first.triggerFrameIndex;
-        request.peakPoint = QPoint(first.peakX, first.peakY);
+        request.peakFrameIndex = featured.triggerFrameIndex;
+        request.peakPoint = QPoint(featured.peakX, featured.peakY);
+        request.faintSpot = OverviewRequest::FaintSpot{featured.faint.firstLitFrame, featured.faint.lastLitFrame, featured.faint.widthPixels};
+        request.referenceTime = featured.triggerTime;
     }
-    request.referenceTime = settingsTrigger.triggerTime;
     request.arcsecPerPixel = clip.site.arcsecPerPixel();
     request.trackRules = clip.captureSettings.target == Target::Moon ? TrackRules::Moon : TrackRules::Sky;
     bool duringCorrection = false;

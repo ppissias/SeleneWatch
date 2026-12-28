@@ -26,6 +26,8 @@ output{display:block;min-height:1.5em;margin:10px 0 4px;font-family:Consolas,"Ca
 .flashStrip figure{margin:0;text-align:center;font: .88rem/1.6 Consolas,monospace}
 .flashStrip canvas{border-radius:4px}
 .flashStrip .peak{color:#ffc579}
+.flashStrip .used canvas{outline:2px solid #ff9a4d;outline-offset:1px}
+.flashStrip small{display:block;color:#ffb27a;font-size:.8rem;line-height:1.4}
 .evidenceRow{margin:18px 0 20px}
 .evidenceTitle{font-size:1rem;margin:0 0 2px}
 .evidenceNote{margin:0 0 8px;color:var(--muted)}
@@ -63,8 +65,9 @@ code{font-family:Consolas,"Cascadia Mono",ui-monospace,monospace;font-size:.9em}
   @@OPEN_LINKS_HINT@@
 </section>
 
-<details class="mediaCard" id="evidence">
+<details class="mediaCard" id="evidence" open>
   <summary>Flash evidence</summary>
+  <p id="searchFacts" hidden></p>
   <p id="flashReading"></p>
   <div id="flashBody" hidden>
     <canvas id="flashPlot" width="1000" height="240" aria-label="Brightness either side of the trigger in noise units"></canvas>
@@ -151,6 +154,10 @@ function showNeighbours(n){
   const openEvidence=()=>{if(location.hash==='#evidence')section.open=true;};
   window.addEventListener('hashchange',openEvidence);
   openEvidence();
+  // What the faint search measured comes first, also when the neighbours cannot be compared.
+  const search=data.faint_search, used=new Set(search?search.frames_used:[]);
+  const searchLight=new Map((search?search.readings:[]).map(r=>[r.frame,(r.sigma>0?'+':'')+r.sigma.toFixed(1)+'σ']));
+  if(search)showSearch(search,!n.reason,searchLight);
   if(n.reason){byId('flashReading').textContent=n.reason;return;}
   byId('flashBody').hidden=false;
   const frames=n.sequence;
@@ -160,6 +167,8 @@ function showNeighbours(n){
   if(n.bump)notes.push('Light rises over the two preceding frames and falls over the next two.');
   if(n.fading)notes.push('All three following frames stay above baseline and fade in order.');
   if(n.support==='low')notes.push('Neither immediate neighbour reaches +2σ.');
+  const usedBefore=frames.filter((f,i)=>i<3&&used.has(f.frame)).length;
+  if(usedBefore)notes.push('The marked frames before the trigger are part of the score. Light on them is no second, independent sign.');
   byId('flashReading').textContent=notes.join(' ');
   const range=Math.max(1,7*n.noise);
   const residualMap=v=>Math.max(0,Math.min(1,(v+range)/(2*range)));
@@ -168,7 +177,7 @@ function showNeighbours(n){
   const surfaceHigh=Number.isFinite(n.surfaceHigh)?n.surfaceHigh:1;
   const surfaceSpan=Math.max(1e-6,surfaceHigh-surfaceLow);
   const surfaceMap=v=>Math.max(0,Math.min(1,(v-surfaceLow)/surfaceSpan));
-  function panel(row,label,values,map,caption){
+  function panel(row,label,values,map,caption,frame){
     const fig=document.createElement('figure'),canvas=document.createElement('canvas');
     canvas.width=canvas.height=170;
     const ctx=canvas.getContext('2d');
@@ -182,15 +191,22 @@ function showNeighbours(n){
       ctx.arc(85+n.cx*10,85+n.cy*10,n.width*5,0,Math.PI*2);ctx.stroke();
     }
     if(label==='Trigger')fig.className='peak';
-    fig.append(label,canvas,caption);byId(row).append(fig);
+    if(used.has(frame))fig.classList.add('used');
+    fig.append(label,canvas,caption);
+    if(search&&frame){
+      const small=document.createElement('small');
+      small.append('search '+(searchLight.get(frame)||'—'),document.createElement('br'),used.has(frame)?'in the score':' ');
+      fig.append(small);
+    }
+    byId(row).append(fig);
   }
   function draw(){
     byId('flashStrip').replaceChildren();byId('surfaceStrip').replaceChildren();byId('flashExtras').replaceChildren();
-    frames.forEach((f,i)=>panel('flashStrip',offsets[i],f.tile,residualMap,sigma(f.sigma)));
+    frames.forEach((f,i)=>panel('flashStrip',offsets[i],f.tile,residualMap,sigma(f.sigma),f.frame));
     if(hasSurface)
-      n.surface.forEach((t,i)=>panel('surfaceStrip',offsets[i],t,surfaceMap,sigma(frames[i].sigma)));
+      n.surface.forEach((t,i)=>panel('surfaceStrip',offsets[i],t,surfaceMap,sigma(frames[i].sigma),frames[i].frame));
     if(n.aligned){
-      panel('flashExtras','Mean before',n.before,residualMap,'−3 to −1');
+      panel('flashExtras','Mean before',n.before,residualMap,'−3 to −1'+(usedBefore?', '+usedBefore+' of them in the score':''));
       panel('flashExtras','Mean after',n.after,residualMap,'+1 to +3');
     }
     n.examples.forEach((f,i)=>panel('flashExtras',i?'Highest control':'Typical control',f.tile,residualMap,
@@ -203,6 +219,13 @@ function showNeighbours(n){
   ctx.font='23px sans-serif';ctx.textAlign='center';
   ctx.fillStyle='#a7c0d0';ctx.fillText('0σ',30,111);
   ctx.fillRect(60,102,910,1);
+  // The frames of the search's score, behind the points.
+  const inScore=frames.map((f,i)=>used.has(f.frame)?i:-1).filter(i=>i>=0);
+  if(inScore.length){
+    const from=100+135*inScore[0]-45,to=100+135*inScore[inScore.length-1]+45;
+    ctx.fillStyle='rgba(255,154,77,.16)';ctx.fillRect(from,2,to-from,202);
+    ctx.fillStyle='#ffb27a';ctx.font='16px sans-serif';ctx.fillText('in the score',(from+to)/2,201);ctx.font='23px sans-serif';
+  }
   frames.forEach((f,i)=>{
     const x=100+135*i,y=102-80*f.sigma/scale;
     ctx.fillStyle=i===3?'#ffc579':'#79e5dd';ctx.fillText(offsets[i],x,223);
@@ -221,17 +244,30 @@ function showNeighbours(n){
     const where=n.aligned?'aligned to the trigger frame':'at fixed sensor positions (alignment unavailable)';
     byId('surfaceNote').textContent='The same 17 × 17 pixels of the raw frames, '+where+', before removing the background. '
       +'All seven tiles share the same '+surfaceLow.toFixed(1)+'–'+surfaceHigh.toFixed(1)+' ADU display range taken from the '
-      +'six quiet neighbour frames, so the same lunar surface features look alike in the quiet frames; the flash can clip to white.';
+      +'six surrounding frames, so the same lunar surface features look alike where there is no flash; the flash can clip to white.';
   }else{
     byId('surfaceNote').textContent='Aligned surface tiles were not stored in this Flash Analysis.';
   }
   byId('flashScale').textContent='Both top rows cover the same 17 × 17 pixels. The first row and the background comparison below '
     +'use one shared ±'+range.toFixed(1)+' ADU scale with the '
     +(n.aligned?'aligned':'fixed-position')+' control background removed; the surface row uses one shared '
-    +'display range from the quiet frames. The plot and both averages exclude the trigger.';
+    +'display range from the six surrounding frames. The plot and both averages exclude the trigger.';
   byId('flashControls').textContent='A '+n.width+' px wide point fit gives 1σ = '+n.noise.toFixed(2)+
     ' camera counts. At the same sensor position, '+n.exceed+' of '+n.controls+
     ' background frames equalled or exceeded the brighter immediate neighbour. These counts describe the local noise only.';
+}
+function showSearch(s,pictures,light){
+  const score='score '+data.faint_score.toFixed(1), id=s.id?' F'+String(s.id).padStart(3,'0'):'';
+  const from=s.frames_summed<2?'on frame '+data.trigger_frame+' alone'
+    :'from '+s.frames_summed+' frames together'+(s.frames_used.length?': '+s.frames_used.join(', '):', up to frame '+data.trigger_frame);
+  const lines=['Faint search'+id+': '+score+' '+from+'.'];
+  if(s.search_width_px)lines.push('It looked for a point of light '+s.search_width_px.toFixed(1)+' px wide. This spot is about '+s.width_px.toFixed(1)+' px wide.');
+  if(light.size&&pictures)lines.push('Under each picture, the first number is a spot 3 px wide, and “search” is what the faint search read on that frame.');
+  else if(light.size)lines.push('What it read on each frame: '+[...light].map(([frame,value])=>frame+' '+value).join(' · ')+'.');
+  if(light.size)lines.push((pictures?'Each number counts in multiples of its own noise':'The readings count in multiples of the search’s noise')
+    +(s.frames_summed>1?', and so does the score. It is not the sum of the readings.':'.'));
+  byId('searchFacts').textContent=lines.join(' ');
+  byId('searchFacts').hidden=false;
 }
 showNeighbours(data.neighbours);
 const solveImages=(()=>{try{return JSON.parse(byId("solve_images").textContent);}catch{return {};}})();
@@ -441,7 +477,7 @@ function renderStats(rec){
     metric(rec.peak_excess_adu!=null?fmt(rec.peak_excess_adu,0)+" ADU":"—","Peak excess",
         "Peak brightness inside the aperture above the pre-onset baseline.");
     metric(rec.measured_frame_count?rec.measured_frame_count+(rec.measured_frame_count===1?" frame":" frames"):"—","3σ photometric range",
-        "Consecutive frames at or above 3σ starting at the trigger, without bridging frame gaps.");
+        "Consecutive frames at or above 3σ around the trigger, before and after it, without bridging frame gaps.");
     metric("("+data.x+", "+data.y+")","Trigger pixel","Native sensor pixel coordinates.");
     metric(data.pixel_format+" · "+data.significant_bits+"-bit","Native format","Pixel format and bit depth.");
 }

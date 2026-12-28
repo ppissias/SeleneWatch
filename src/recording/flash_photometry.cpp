@@ -241,6 +241,17 @@ QByteArray namedCraters()
         if (f.kind == LunarFeatureKind::Crater) craters.append(QJsonArray{QString::fromUtf8(f.name), f.lonDeg, f.latDeg});
     return QJsonDocument(craters).toJson(QJsonDocument::Compact).replace("<", "\\u003c");
 }
+
+// Feature-135: what the faint search itself measured, for the top of Flash evidence.
+QJsonObject faintSearchJson(const FaintFind& find)
+{
+    QJsonArray used, readings;
+    for (const uint64_t frame : framesOfScore(find)) used.append(QString::number(frame));
+    for (const FaintFind::Reading& reading : find.readings)
+        readings.append(QJsonObject{{"frame", QString::number(reading.frameIndex)}, {"sigma", std::round(10.0 * reading.sigma) / 10.0}});
+    return {{"id", find.id}, {"frames_summed", find.framesSummed}, {"frames_used", used}, {"readings", readings},
+        {"search_width_px", find.searchWidthPixels}, {"width_px", find.widthPixels}};
+}
 } // namespace
 
 QString writeFlashPhotometry(const QDir& folder, const EventClip& clip,
@@ -498,7 +509,10 @@ try
                          {"edge", t.peakX < outer || t.peakY < outer || t.peakX + outer >= first.width ||
                                       t.peakY + outer >= first.height}};
         if (t.kind == TriggerKind::Faint)
+        {
             data["faint_score"] = t.faint.score;
+            data["faint_search"] = faintSearchJson(t.faint);
+        }
         if (clip.site.latitudeDeg)
             data["site_latitude_deg"] = *clip.site.latitudeDeg;
         if (clip.site.longitudeDeg)

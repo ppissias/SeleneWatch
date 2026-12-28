@@ -123,6 +123,8 @@ class OverviewTest : public QObject
 private slots:
     void aFlashIsMarkedAndShownInPlace();
     void aFaintFlashKeepsItsPlaceBesideOtherActivity();
+    void aFaintFindBesideTheDriftingMoonStaysInThePictures();
+    void aClipOfFaintFindsIsAboutTheStrongest();
     void aMovingPointLeavesItsWholePath();
     void aDarkSilhouetteShowsAsAFall();
     void darkeningOverviewIgnoresBrightRiseAndHonorsPeakPoint();
@@ -209,13 +211,111 @@ void OverviewTest::aFaintFlashKeepsItsPlaceBesideOtherActivity()
 
     // Feature-104: the same place, found by the faint search instead.
     request.triggers.front().change = TriggerPoint::Change::Faint;
+    request.faintSpot = OverviewRequest::FaintSpot{40, 40, 3};
     const ClipOverview found = makeClipOverview(frames, request);
     QCOMPARE(found.mainFrameIndex, uint64_t{40});
     for (const QPoint& centre : found.stripCentres) QCOMPARE(centre, QPoint(21, 21));
     QCOMPARE(found.description.group, ClipGroup::Faint);
-    QVERIFY2(found.activity.contains("the frame of the flash") && !found.activity.contains("detector"), qPrintable(found.activity));
+    QVERIFY2(found.activity.isEmpty(), qPrintable(found.activity)); // K belongs to the live detection.
     const double scale = static_cast<double>(found.image.width()) / frames.front()->width;
     QVERIFY(markNear(found.image, QPoint(static_cast<int>(21.5 * scale), static_cast<int>(21.5 * scale)), 30));
+}
+
+// Feature-135: the bright edge of the drifting Moon changes on every frame, and a faint find is
+// below K. The strip once joined noise and that edge into one run, up to 315 px from the find.
+void OverviewTest::aFaintFindBesideTheDriftingMoonStaysInThePictures()
+{
+    std::mt19937 random(23);
+    std::vector<FramePtr> frames;
+    for (uint64_t i = 0; i < 60; ++i)
+        frames.push_back(frame(i, [i](int x, int y) {
+            const double edge = 60 + 0.4 * static_cast<double>(i); // The lit side lies to the right of it, and moves right.
+            const bool flash = i >= 39 && i <= 41 && x >= 20 && x < 23 && y >= 50 && y < 53;
+            return 200.0 + 1500 * std::clamp(x - edge, 0.0, 1.0) * std::clamp(edge + 25 - x, 0.0, 1.0) + (flash ? 6 : 0);
+        }, 3, random));
+    OverviewRequest request;
+    request.sigma = 4.5;
+    request.onsetFrameIndex = 41;
+    request.peakFrameIndex = 41;
+    request.peakPoint = QPoint(21, 51);
+    request.referenceTime = timeOf(41);
+    request.triggers = {TriggerPoint{.change = TriggerPoint::Change::Faint, .time = timeOf(41), .frameIndex = 41, .peak = QPoint(21, 51), .box = QRect(20, 50, 3, 3), .faintId = 7}};
+    const auto coloured = [](const ClipOverview& overview, bool fall) {
+        int count = 0;
+        for (int y = 0; y < overviewLayout(kWidth, kHeight).view.height(); ++y)
+            for (int x = 0; x < overview.image.width(); ++x)
+            {
+                const QRgb p = overview.image.pixel(x, y);
+                count += fall ? qBlue(p) > qRed(p) + 60 : qRed(p) > qBlue(p) + 60;
+            }
+        return count;
+    };
+    const ClipOverview before = makeClipOverview(frames, request);
+    QVERIFY(coloured(before, true) > 1000);
+
+    request.darkening = false;
+    request.faintSpot = OverviewRequest::FaintSpot{39, 41, 3.3};
+    const ClipOverview overview = makeClipOverview(frames, request);
+    QCOMPARE(coloured(overview, true), 0);
+    QVERIFY(coloured(overview, false) > 1000); // The edge that gets brighter stays, as in every overview.
+    QCOMPARE(overview.stripFrames, (std::vector<uint64_t>{38, 39, 41, 42}));
+    for (const QPoint& centre : overview.stripCentres) QCOMPARE(centre, QPoint(21, 51));
+    QVERIFY(overview.run && overview.run->frames == 3 && overview.run->movedPixels == 0);
+    QCOMPARE(overview.speed, 0.0);
+    QVERIFY(overview.firstActivePosition == 39 && overview.mainPosition == 41 && overview.lastActivePosition == 41);
+}
+
+// Feature-135: one find decides the text and every picture of a clip that only the faint search
+// asked for. An automatic flash in the clip comes first, wherever it stands.
+void OverviewTest::aClipOfFaintFindsIsAboutTheStrongest()
+{
+    const auto find = [](int id, uint64_t at, int x, int y, double score) {
+        ClipTrigger trigger;
+        trigger.kind = TriggerKind::Faint;
+        trigger.faint = {.id = id, .frameIndex = at, .timestamp = timeOf(at), .x = x, .y = y, .score = score, .framesSummed = 3, .widthPixels = 3.3,
+            .framesLit = 3, .readings = {{at - 2, 4.4F}, {at - 1, 4.7F}, {at, 5.2F}, {at + 1, -0.1F}}, .searchWidthPixels = 3.32,
+            .firstLitFrame = at - 2, .lastLitFrame = at};
+        trigger.onsetFrameIndex = trigger.triggerFrameIndex = at;
+        trigger.triggerTime = timeOf(at);
+        trigger.intervalTime = timeOf(at).time_since_epoch();
+        trigger.peakX = x; trigger.peakY = y;
+        trigger.boxX = x - 1; trigger.boxY = y - 1; trigger.boxWidth = trigger.boxHeight = 3;
+        return trigger;
+    };
+    const auto written = [](std::vector<ClipTrigger> triggers, bool peak = false) {
+        QTemporaryDir dir;
+        QObject context;
+        std::vector<ClipWriteResult> results;
+        EventClip clip = writerClip();
+        const ClipTrigger automatic = clip.triggers.front();
+        clip.triggers = std::move(triggers);
+        if (peak)
+        {
+            clip.triggers.push_back(automatic);
+            clip.peak.ready = true;
+            clip.peak.frameIndex = 20;
+            clip.peak.peakX = 31; clip.peak.peakY = 21;
+        }
+        {
+            EventWriter writer(&context, dir.path(), 128 * 1024 * 1024, [&](const auto& r) { results.push_back(r); });
+            writer.submit(std::move(clip));
+            [&] { QTRY_COMPARE_WITH_TIMEOUT(results.size(), size_t{1}, 10000); }();
+        }
+        return results.empty() ? QString() : contents(results[0].folder + "/event.txt");
+    };
+    for (const auto& finds : {std::vector{find(1, 10, 95, 65, 7.1), find(2, 27, 40, 80, 8.4)}, std::vector{find(2, 10, 40, 80, 8.4), find(1, 27, 95, 65, 7.1)}})
+    {
+        const uint64_t strongest = finds[0].faint.id == 2 ? 10 : 27;
+        const QString text = written(finds);
+        QVERIFY2(text.contains(QString("overview: 00_overview.png main_frame_index=%1 ").arg(strongest)), qPrintable(text));
+        QVERIFY2(text.contains(" run_frames=3 ") && text.contains(" run_moved_px=0.0;"), qPrintable(text));
+        QVERIFY(text.contains(QString("peak_preview_frame_index: %1\n").arg(strongest)));
+        QVERIFY(text.contains(QString("baseline_frame_index: %1\n").arg(strongest - 3))); // Before its first lit frame.
+        QVERIFY(text.contains(QString(" faint_search_width_px=3.32 faint_readings=%1:4.4,%2:4.7,%3:5.2,%4:-0.1 ")
+            .arg(strongest - 2).arg(strongest - 1).arg(strongest).arg(strongest + 1)));
+    }
+    const QString mixed = written({find(1, 10, 95, 65, 9.9)}, true);
+    QVERIFY2(mixed.contains("main_frame_index=20 ") && mixed.contains("peak_preview_frame_index: 20\n"), qPrintable(mixed));
 }
 
 void OverviewTest::aMovingPointLeavesItsWholePath()

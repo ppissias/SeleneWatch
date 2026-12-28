@@ -38,8 +38,11 @@ struct FaintFlash
     // the brightest one, each in multiples of its noise.
     double widthPixels{0};
     std::vector<float> light;
-    // About how many frames it was lit, and how long before the brightest one it began.
+    std::vector<uint64_t> lightFrames; // The source frame of each of them: a live watch can skip frames.
+    double searchWidthPixels{0};       // The width of a point of light that the search looked for.
+    // About how many frames it was lit, from which to which, and how long before the brightest one it began.
     int framesLit{1};
+    uint64_t firstLitFrame{0}, lastLitFrame{0};
     std::chrono::nanoseconds litBefore{};
     // Set when the frames ended this soon after the brightest one: too soon to
     // see whether the light stays or flickers.

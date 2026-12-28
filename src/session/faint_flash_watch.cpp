@@ -70,6 +70,17 @@ QImage strip(const FaintFlash& flash)
 // A find's number, as its files have it.
 QString idText(int id) { return QString("%1").arg(id, 3, 10, QChar('0')); }
 
+// From two frames before the brightest one to three after it: the frames that Flash evidence shows.
+std::vector<FaintFind::Reading> readingsAround(const FaintFlash& flash)
+{
+    const auto& frames = flash.lightFrames;
+    const auto brightest = std::find(frames.begin(), frames.end(), flash.frameIndex);
+    std::vector<FaintFind::Reading> readings;
+    for (auto at = brightest - std::min<std::ptrdiff_t>(2, brightest - frames.begin()); at != frames.end() && at <= brightest + 3; ++at)
+        readings.push_back({*at, flash.light[static_cast<size_t>(at - frames.begin())]});
+    return readings;
+}
+
 } // namespace
 
 FaintFlashWatch::FaintFlashWatch() : thread_([this](std::stop_token stop) { run(stop); }) {}
@@ -334,7 +345,8 @@ void FaintFlashWatch::write(const std::vector<FaintFlash>& decided)
         std::lock_guard lock(mutex_);
         ++status_.possible;
         clipRequests_.push_back({id, flash.frameIndex, flash.timestamp, flash.x, flash.y, flash.score, flash.framesSummed,
-            flash.heightAdu, flash.backgroundAdu, flash.widthPixels, flash.framesLit, flash.litBefore, flash.endedAfter});
+            flash.heightAdu, flash.backgroundAdu, flash.widthPixels, flash.framesLit, flash.litBefore, flash.endedAfter,
+            readingsAround(flash), flash.searchWidthPixels, flash.firstLitFrame, flash.lastLitFrame});
     }
 }
 

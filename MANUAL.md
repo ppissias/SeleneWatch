@@ -998,7 +998,7 @@ Every flash trigger gets a page of its own with everything that was measured. Yo
 *The page of a marked test flash. The numbers at the top: how far it stands out from the noise, its extra light in camera units, and on how many frames it is clearly there. The light curve is flat, jumps for three frames, and is flat again.*
 
 1. **Trigger frame.** The green ring marks the flash. The brightness is measured inside a circle around it, and the ground just outside is subtracted. The circle stays at the same camera pixels.
-2. **Flash evidence** shows three frames before and three after. See [Flash evidence](#flashes-in-the-nightly-report).
+2. **Flash evidence** shows three frames before and three after, and for a find of the faint search what the search measured. See [Flash evidence](#flash-evidence).
 3. **Light curve.** One point for each saved frame. Move over the plot to read a value. The dashed line is 3 times the noise. Orange points reached the camera's largest value: there the flash was brighter than the camera can show. A mono camera has one curve, a colour camera one each for red, green and blue.
 4. **Lunar position.** The added-up frames with the names of craters, and the place of the flash. Check that the names fit. The page finds the place with the maps in the program. **Solve lunar position (SkySolver)** or **Re-solve online (SkySolver)** sends that one picture to skysolver.app, and only when you click it. You can first drag a box to leave out a dark or bright edge.
 5. **Measured summary.** Times, noise, camera settings, how the time was obtained, and warnings such as a missing frame or a test signal.
@@ -1653,7 +1653,7 @@ For each flash trigger, SeleneWatch measures the frames of the clip at that plac
 
 #### Flash evidence
 
-A flash of one frame may have left a little light on the frames beside it, too faint to see. **Flash evidence** on the flash page looks for it.
+A flash of one frame may have left a little light on the frames beside it, too faint to see. **Flash evidence** on the flash page looks for it. The section is open from the start. Click its title to fold it.
 
 ![Seven frames around a test flash, with their readings](docs/images/manual-flash-evidence.png)
 
@@ -1662,9 +1662,16 @@ A flash of one frame may have left a little light on the frames beside it, too f
 - **The number below each picture** is the brightness of a spot 3 pixels wide at that place, in units of the local noise (σ). Below 0 means a little darker than usual.
 - **The plot** leaves out the trigger, so that faint changes stay visible.
 - **Aligned background removed:** the normal look of the place is subtracted. What is left is noise, and the flash. All seven pictures use the same brightness scale.
-- **Aligned lunar surface:** the same places before anything is subtracted. Features of the Moon look alike on the quiet frames.
+- **Aligned lunar surface:** the same places before anything is subtracted. Features of the Moon look alike where there is no flash.
 - **Compare with the background:** the average of the three frames before and of the three after, and a typical and the strongest quiet frame of the clip. If your flash's neighbours look no better than the strongest quiet frame, they prove nothing.
 - **Mark the expected position** switches the ring on and off.
+
+**For a find of the faint search,** the section begins with what the search itself measured: the number of the find, its score, and whether the score comes from one frame or from three frames together, with their numbers. It also says how wide a point of light the search looked for, and about how wide this spot is.
+
+- **search** below a picture is what the faint search read on that frame, in units of its own noise. It looks for a spot of another width, so the number differs from the one above it. A dash means that there is no reading of this frame.
+- **in the score** and an orange border mark the frames that the score comes from. A band marks them in the plot.
+- **With three frames,** the two before the trigger are part of the score. Light on them is then no second, independent sign. The page and the report say so.
+- **When the frames beside the flash cannot be compared,** for example because the clip ends too soon, the page gives the reason, and the readings of the search are still there.
 
 **Neighbouring light below 2 σ** means that both frames beside the trigger are below 2 σ. **limited flash evidence** means that the clip does not have enough suitable mono frames, or could not be aligned. Without alignment, the readings stay at the same camera pixel and there are no averages. A small rise and fall can also happen by chance.
 
@@ -1754,8 +1761,8 @@ Light from the Moon passes through moving air and the telescope, so a point of l
 | File | What it is |
 | --- | --- |
 | `event.ser` | The frames as the camera delivered them, untouched, each with its time. This is the evidence. Missing only when you chose [evidence without videos](#evidence-without-videos) for a recording. |
-| `event.txt` | Everything known about the clip: the camera and its settings, the site and instrument, the clock check, each trigger and its measurements (for a flash, what the frames show at its place and the mark that follows), the patches the detector passed on each frame and which of them it followed from one frame to the next (`patch:` lines), the mask, guiding, each frame's time and any gap, whether it holds a test signal, `collab_origin:` when promoted from a collaborative recovery check, and its group. |
-| `00_overview.png` | The overview picture: what changed and where, the frames around it, and what was measured. The row of crops follows the light the detector followed from the strongest trigger. For viewing only. |
+| `event.txt` | Everything known about the clip: the camera and its settings, the site and instrument, the clock check, each trigger and its measurements (for a flash, what the frames show at its place and the mark that follows; for a faint find, also what the search read on each frame), the patches the detector passed on each frame and which of them it followed from one frame to the next (`patch:` lines), the mask, guiding, each frame's time and any gap, whether it holds a test signal, `collab_origin:` when promoted from a collaborative recovery check, and its group. |
+| `00_overview.png` | The overview picture: what changed and where, the frames around it, and what was measured. The row of crops follows the light the detector followed from the strongest trigger. In a clip of faint finds only, the text and the crops are about the find with the highest score. For viewing only. |
 | `01_baseline.png`, `02_event_peak.png`, `03_diff_annotated.png` | The frame before, the strongest frame, and the difference. For viewing only. |
 | `04_event_preview.gif` | A short animation from just before to just after, at most 10 frames. For viewing only. |
 | `comparison-<frame>.png` | Full-frame context and matching crops before, during and after an automatic trigger. The signed difference compares the trigger with the preceding source frame. Red marks darkening and blue marks brightening. The report shows the first six as thumbnails on the card (the rest under **More frame comparisons**) and links each trigger to its own picture. |

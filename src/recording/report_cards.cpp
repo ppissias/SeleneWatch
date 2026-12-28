@@ -587,7 +587,12 @@ QJsonObject sheetDigest(const Assets& assets, const Clip& clip, const QString& s
     if (const QString st = header.value("stabilization").toString(); !st.isEmpty() && st != "off")
         flags << "detector stabilization: " + st;
     digest["flags"] = QJsonArray::fromStringList(flags);
-    digest["reading"] = neighbourReading(header.value("neighbours").toObject());
+    QString reading = neighbourReading(header.value("neighbours").toObject());
+    // Feature-135: the search adds up the trigger frame and the two before it.
+    if (const auto used = header.value("faint_search").toObject().value("frames_used").toArray(); used.size() > 1 && !reading.isEmpty())
+        reading += QString("; the %1 frames before the trigger are part of the faint search's score, so light on them is no second sign")
+            .arg(used.size() - 1);
+    digest["reading"] = reading;
     const QJsonObject solve = scriptJson(html, "solve_images");
     digest["lunar"] = lunarPositionNote(header, solve);
     if (const auto place = flashPlace(header, solve)) digest["place"] = lunarPlaceText(*place);
@@ -1224,12 +1229,12 @@ QString analysisPanel(const Assets& assets, const Clip& clip, qsizetype trigger)
         + stat(peakExcess.isEmpty() ? peakExcess : peakExcess + " ADU", "Peak excess",
             QStringLiteral("Peak brightness inside the aperture above the pre-onset baseline."))
         + stat(rangeFrames ? plural(rangeFrames, "frame", "frames") : QString(), "3σ photometric range",
-            QStringLiteral("Consecutive frames at or above 3σ starting at the trigger, without bridging frame gaps."))
+            QStringLiteral("Consecutive frames at or above 3σ around the trigger, before and after it, without bridging frame gaps."))
         + stat(d.value("integrated_excess_adu").isDouble() ? fixed(d.value("integrated_excess_adu"), 0) + " ADU" : QString(),
             "Integrated 3σ excess",
             QStringLiteral("Sum of excess brightness across the consecutive 3σ range."));
     const QString explain = "<div class='k' style='margin:-4px 0 8px;font-size:.8rem'>Annulus = surrounding background ring. "
-        "3σ photometric range = consecutive frames ≥ 3σ starting at the trigger (no gap bridging).</div>";
+        "3σ photometric range = consecutive frames ≥ 3σ around the trigger (no gap bridging).</div>";
     const auto fact = [](const QString& key, const QString& value, const QString& cls = {}) {
         return "<div class='fact'><span class='k'>" + h(key) + "</span><span class='v" + (cls.isEmpty() ? QString() : " " + cls)
             + "'>" + h(value) + "</span></div>";

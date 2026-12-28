@@ -861,15 +861,23 @@ void FaintFlashSearch::see(const FramePtr& frame, int column, int row, double sc
     flash.backgroundAdu = shape.background;
     flash.widthPixels = shape.width;
     const size_t place = static_cast<size_t>(row) * static_cast<size_t>(width_) + static_cast<size_t>(column);
+    flash.searchWidthPixels = settings_.pointWidthPixels;
     flash.light.clear();
-    for (const Map& map : matched_) flash.light.push_back(map[place] * scale_[place]);
+    flash.lightFrames.clear();
+    for (size_t i = 0; i < matched_.size(); ++i)
+    {
+        flash.light.push_back(matched_[i][place] * scale_[place]);
+        flash.lightFrames.push_back(recent_[recent_.size() - matched_.size() + i]->frameIndex);
+    }
     spot.peakLight = flash.light.size() - 1;
     // The brightest frame need not be the first one.
     int before = std::max(lit, summed - 1), inARow = 0;
     while (static_cast<size_t>(inARow) < spot.peakLight && flash.light[spot.peakLight - 1 - static_cast<size_t>(inARow)] >= kStillLit) ++inARow;
     before = std::min(std::max(before, inARow), static_cast<int>(recent_.size()) - 1);
     spot.framesBefore = before;
-    flash.litBefore = frame->intervalTime() - recent_[recent_.size() - 1 - static_cast<size_t>(before)]->intervalTime();
+    const Frame& firstLit = *recent_[recent_.size() - 1 - static_cast<size_t>(before)];
+    flash.firstLitFrame = firstLit.frameIndex;
+    flash.litBefore = frame->intervalTime() - firstLit.intervalTime();
     // Also for a spot that looked too sharp before: recent_ still has its frames.
     if (flash.crops.empty() && flash.verdict != FaintVerdict::TooSharp)
     {
@@ -1147,6 +1155,7 @@ std::vector<FaintFlash> FaintFlashSearch::add(const FramePtr& frame, double scen
             const bool onMap = spot.column >= 0 && spot.row >= 0 && spot.column < width_ && spot.row < height_;
             const size_t place = onMap ? static_cast<size_t>(spot.row) * static_cast<size_t>(width_) + static_cast<size_t>(spot.column) : 0;
             spot.flash.light.push_back(onMap ? matched_.back()[place] * scale_[place] : 0.0F);
+            spot.flash.lightFrames.push_back(frame->frameIndex);
         }
         collect(frame);
         if (now_ == 0) return decided; // collect() has started again.
@@ -1181,6 +1190,7 @@ std::vector<FaintFlash> FaintFlashSearch::decide(bool all)
         case FaintVerdict::Possible:
             ++counts_.possible;
             flash.framesLit = spot.framesBefore + 1 + stillLit(spot);
+            flash.lastLitFrame = flash.lightFrames[spot.peakLight + static_cast<size_t>(stillLit(spot))];
             if (const int after = static_cast<int>(now_ - spot.peak); now_ - spot.first < kDecisionFrames && after < kLeastAfter)
                 flash.endedAfter = after;
             flash.samePlace = static_cast<int>(std::count_if(places_.begin(), places_.end(), [&](const auto& earlier) {
