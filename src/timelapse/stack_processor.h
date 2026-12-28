@@ -102,7 +102,7 @@ struct AlignmentPoints
 };
 
 // Outcome of aligning or re-aligning a stack onto the session reference stack:
-// warped FITS image, measured shift/rotation, valid overlap, and RANSAC inliers.
+// warped FITS image, measured shift/rotation, valid overlap, and points used.
 struct SessionAlignResult
 {
     FitsImage aligned;
@@ -113,11 +113,12 @@ struct SessionAlignResult
     bool usedFallback{false};
     int inliers{0};
     int totalPoints{0};
+    int pointsNeeded{0}; // StackAlignment::pointsNeeded, tile alignment only
     // Feature-96: every point with what became of it, in the order of alignmentPoints().
     AlignmentPoints points;
-    // Too few usable points: the stack is unchanged, with the alignment it was
-    // saved with. Tile alignment and hand-placed points never fall back to the
-    // whole image, which could follow a shadow the observer left out.
+    // Fewer points than needed: the stack is unchanged, with the alignment it was
+    // saved with. Tile alignment never falls back to the whole image, which could
+    // follow a shadow the observer left out.
     bool keptSavedAlignment{false};
 };
 
@@ -148,11 +149,6 @@ struct SessionAlignResult
 // - Off: returns stack unchanged.
 // - FeatureBox: aligns using featureBox (rigid shift + rotation via ECC when
 //   allowRotation is true, or sub-pixel shift-only inside featureBox when false).
-// - AutoMultiPoint: tracks alignment points of the reference by sub-pixel patch
-//   shifts, rejects moving-shadow or cloud outliers via deterministic 2D rigid
-//   RANSAC, and fits a global rigid transform (shift + rotation when
-//   allowRotation is true, shift-only when false). With fewer than 4 automatic
-//   points it aligns the whole image by ECC with the exclusion zones masked out.
 // - Tiles (Feature-96): fits shift, rotation and slight stretch to many points,
 //   then bends every part of the stack onto the reference by the movement left
 //   at the points around it. The stack is interpolated once.
@@ -161,8 +157,7 @@ struct SessionAlignResult
     const StackAlignment& alignment);
 
 // The alignment points of the reference stack for these choices: placed by hand,
-// or chosen automatically. Whole image takes the strongest contrast of each grid
-// cell; tiles take an even grid over the lit ground.
+// or an even grid over the lit ground.
 [[nodiscard]] AlignmentPoints alignmentPoints(const FitsImage& reference, const StackAlignment& alignment);
 
 // Returns the largest inscribed rectangle excluding any border-connected zero-filled

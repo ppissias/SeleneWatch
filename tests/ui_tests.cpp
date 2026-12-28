@@ -69,7 +69,6 @@
 #include <QtWidgets/QGroupBox>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QListWidget>
-#include <QtWidgets/QFileDialog>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QMenuBar>
@@ -153,7 +152,6 @@ void useSynthetic(MainWindow& window)
 #include "ui/widgets/stack_quality_plot.h"
 #include "ui/clip_viewer_dialog.h"
 #include "ui/widgets/clip_timeline.h"
-#include "timelapse/processing_record.h"
 #include "timelapse/timelapse_session.h"
 #include "timelapse/timelapse_settings.h"
 #include "ui/timelapse_panel.h"
@@ -277,7 +275,7 @@ private slots:
     void resharpenAutoReferenceAtApply();
     void resharpenCancelWhileChoosingReference();
     void resharpenQualityGraphAlignmentPointsAndHistogram();
-    void resharpenTilePointsZonesAndSavedChoices();
+    void resharpenAlignmentPointsAndZones();
     void clipViewerPlaysStretchesCropsAndExportsGif();
 };
 
@@ -4424,7 +4422,7 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
         auto* dlgSer = dlg.findChild<QCheckBox*>("resharpenWriteSer");
         zoomFit->click();
 
-        // Verify post-capture stack re-alignment controls: Feature box + Auto multi-point
+        // Verify post-capture stack re-alignment controls: Feature box + multi-point
         // live After preview, rebuildVideoOnly auto-disable, and Save re-aligned FITS stacks.
         auto* realignMode = dlg.findChild<QComboBox*>("resharpenRealignMode");
         auto* drawBoxBtn = dlg.findChild<QToolButton*>("resharpenDrawFeatureBox");
@@ -4461,8 +4459,8 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
         QCoreApplication::processEvents();
         QVERIFY2(realignStat->text().contains("Aligned to"), qPrintable(realignStat->text()));
 
-        // Switch to Auto multi-point, enable Save re-aligned FITS stacks, and run Apply to all.
-        realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)));
+        // Switch to multi-point, enable Save re-aligned FITS stacks, and run Apply to all.
+        realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::Tiles)));
         QCoreApplication::processEvents();
         QVERIFY(setRefBtn->isVisibleTo(&dlg));
         saveAligned->setChecked(true);
@@ -4991,7 +4989,7 @@ void UiTest::burstTilesAreForTheMoonAndCanRunWithTheTransitWatch()
         transits->click();
         const TimelapseSettings both = panel.settings();
         QVERIFY(both.alignTiles && both.watchTransits && both.valid());
-        const QString warning = "Transit watching pauses during burst capture and stacking. Aligning tiles can take longer and "
+        const QString warning = "Transit watching pauses during burst capture and stacking. Multi-point alignment can take longer and "
             "leave less time to watch for transits.";
         const auto labels = panel.findChildren<QLabel*>();
         QVERIFY(std::any_of(labels.begin(), labels.end(), [&](const QLabel* label) { return !label->isHidden() && label->text().contains(warning); }));
@@ -5058,13 +5056,13 @@ void UiTest::stacksAreRebuiltFromRawSerInTheWindow()
     };
     answer("Cancel");
     QCOMPARE(QDir(tmp.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size(), 1);
-    answer("Align tiles in each burst");
+    answer("Multi-point alignment in each burst");
     const QString expected = QFileInfo(session.sessionDir()).fileName() + "_rebuilt_tiles";
     QTRY_VERIFY_WITH_TIMEOUT(folder->text().endsWith(expected), 20000);
     QCOMPARE(dlg.findChild<QComboBox*>("resharpenStackCombo")->count(), 1);
     QVERIFY(!rebuild->isEnabled() && rebuild->toolTip().contains("no raw recordings"));
     const QString status = dlg.findChild<QLabel*>("resharpenStatus")->text();
-    QVERIFY2(status.contains("1 stack rebuilt, 1 of them with tiles"), qPrintable(status));
+    QVERIFY2(status.contains("1 stack rebuilt, 1 of them with multi-point alignment"), qPrintable(status));
     QCOMPARE(QDir(session.sessionDir() + "/raw").entryList({"*.ser"}).size(), 1);
 }
 
@@ -5870,8 +5868,9 @@ void UiTest::stabilizeDetectionCheckboxIsForMoonOnlyAndShowsStatus()
     window.findChild<QPushButton*>("startButton")->click();
     QTRY_VERIFY_WITH_TIMEOUT(preview->autoStabilizeBox().has_value()
         && preview->autoStabilizeBox()->isValid(), 5000);
+    QVERIFY(preview->stabilizationLegend());
     winBox->setChecked(false);
-    QVERIFY(!preview->autoStabilizeBox().has_value());
+    QVERIFY(!preview->autoStabilizeBox().has_value() && !preview->stabilizationLegend());
     window.findChild<QPushButton*>("stopButton")->click();
     QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("startButton")->isEnabled(), 5000);
 }
@@ -6930,6 +6929,7 @@ void UiTest::excludedMaskAvailabilityNoiseLegendAndLockControls()
     showLock->setChecked(false);
     QVERIFY(!preview->showGuidingLock());
     QCOMPARE(preview->stabilizedBorderShift(), QPointF(0.0, 0.0));
+    QVERIFY(!preview->stabilizationLegend());
     showLock->setChecked(true);
     QVERIFY(preview->showGuidingLock());
 
@@ -7049,11 +7049,11 @@ void UiTest::resharpenWaveletsAsinhAndDualRegionControls()
 
     // Auto-detected Planet workflow from FITS OBJECT="planet": Planet button checked,
     // PlanetTarget brightness levelling selected, dual-region section expanded, Moon-only
-    // AutoMultiPoint hidden, USM visible, Wavelets/region controls hidden until enabled.
+    // multi-point alignment hidden, USM visible, Wavelets/region controls hidden until enabled.
     QVERIFY(wfPlanet->isChecked() && !wfMoon->isChecked() && !wfFixed->isChecked());
     QVERIFY(wfHint->text().contains("Auto-detected: Planet"));
     QCOMPARE(brightCombo->currentData().toInt(), static_cast<int>(BrightnessLevellingMode::PlanetTarget));
-    QCOMPARE(realignMode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)), -1);
+    QCOMPARE(realignMode->findData(static_cast<int>(StackRealignMode::Tiles)), -1);
     QVERIFY(regionMode->isVisibleTo(&dlg));
     QVERIFY(usmBox->isVisible() && !wavBox->isVisible() && !regionBox->isVisible() && !sharpRegOnly->isVisible());
 
@@ -7117,11 +7117,11 @@ void UiTest::resharpenWaveletsAsinhAndDualRegionControls()
     QVERIFY(!drawRegion->isChecked());
     QVERIFY(manualStatus->text().startsWith("Ellipse:"));
 
-    // Switching to Moon updates the feature-box legend to "Lunar feature box" and enables AutoMultiPoint.
+    // Switching to Moon updates the feature-box legend to "Lunar feature box" and offers multi-point alignment.
     wfMoon->click();
     QApplication::processEvents();
     QCOMPARE(beforeView->anchorBoxLabel(), QString("Lunar feature box"));
-    QVERIFY(realignMode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)) >= 0);
+    QVERIFY(realignMode->findData(static_cast<int>(StackRealignMode::Tiles)) >= 0);
     QCOMPARE(brightCombo->currentData().toInt(), static_cast<int>(BrightnessLevellingMode::Global));
 
     // Switch back to Planet, turn Re-align off, and re-generate end-to-end.
@@ -7231,7 +7231,7 @@ void UiTest::resharpenAutoReferenceAtApply()
     auto* apply = dlg.findChild<QPushButton*>("resharpenApply");
     auto* status = dlg.findChild<QLabel*>("resharpenStatus");
     QVERIFY(mode && save && apply && status);
-    mode->setCurrentIndex(mode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)));
+    mode->setCurrentIndex(mode->findData(static_cast<int>(StackRealignMode::Tiles)));
     save->setChecked(true);
     if (manual)
     {
@@ -7276,7 +7276,7 @@ void UiTest::resharpenCancelWhileChoosingReference()
     auto* apply = dlg.findChild<QPushButton*>("resharpenApply");
     auto* cancel = dlg.findChild<QPushButton*>("resharpenCancel");
     QVERIFY(mode && apply && cancel);
-    mode->setCurrentIndex(mode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)));
+    mode->setCurrentIndex(mode->findData(static_cast<int>(StackRealignMode::Tiles)));
     apply->click();
     QVERIFY(dlg.isReferenceProbeRunning());
     QVERIFY(!apply->isEnabled() && cancel->isEnabled());
@@ -7287,8 +7287,8 @@ void UiTest::resharpenCancelWhileChoosingReference()
 }
 
 // Feature-96: points added and removed by clicking on the reference, several
-// zones, undo, the question before a new reference, and choices loaded again.
-void UiTest::resharpenTilePointsZonesAndSavedChoices()
+// zones, undo, and the question before a new reference.
+void UiTest::resharpenAlignmentPointsAndZones()
 {
     QTemporaryDir tmp;
     const QString sessionDir = tmp.filePath("session");
@@ -7425,28 +7425,6 @@ void UiTest::resharpenTilePointsZonesAndSavedChoices()
     setReference->click();
     QVERIFY(!automatic->isEnabled());
 
-    // An earlier result of these stacks gives its points, zones and sizes back.
-    ProcessingRecord record;
-    record.alignment.mode = StackRealignMode::Tiles;
-    record.alignment.rectangleSize = 32;
-    record.alignment.exclusionZones = {QRect(20, 20, 50, 40)};
-    record.alignment.placedPoints = std::vector<QPoint>{{120, 60}, {250, 70}, {150, 180}};
-    record.referenceFile = "0002_stack.fits";
-    const QString earlier = sessionDir + "/realigned_earlier";
-    QString error;
-    QVERIFY(QDir().mkpath(earlier));
-    QVERIFY2(saveProcessingRecord(earlier, record, error), qPrintable(error));
-    QTimer::singleShot(300, &dlg, [&] {
-        auto* files = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
-        if (!files) return;
-        files->setDirectory(earlier);
-        QMetaObject::invokeMethod(files, "accept");
-    });
-    tool("resharpenLoadChoices")->click();
-    QCOMPARE(stackCombo->currentIndex(), 1);
-    QCOMPARE(before->controlPoints().size(), size_t(3));
-    QCOMPARE(before->controlPoints().front().width(), 32);
-    QCOMPARE(before->exclusionZones(), record.alignment.exclusionZones);
 }
 
 // Feature-87 quality graph and absolute threshold; Feature-91 alignment point
@@ -7552,7 +7530,7 @@ void UiTest::resharpenQualityGraphAlignmentPointsAndHistogram()
     QVERIFY(realignMode && autoSpacing && autoSize && drawExclusion && clearExclusion && beforeView && afterView);
     QVERIFY(!autoSpacing->isVisibleTo(&dlg) && !autoSize->isVisibleTo(&dlg));
     QVERIFY(!dlg.findChild<QCheckBox*>("resharpenShowPoints")->isVisibleTo(&dlg));
-    realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)));
+    realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::Tiles)));
     QCoreApplication::processEvents();
     QVERIFY(autoSpacing->isVisible() && autoSpacing->isEnabled());
     QVERIFY(autoSize->isVisible() && autoSize->isEnabled());
@@ -7630,7 +7608,7 @@ void UiTest::resharpenQualityGraphAlignmentPointsAndHistogram()
     QVERIFY(!drawExclusion->isVisible() && !drawExclusion->isEnabled());
     QVERIFY(!autoSpacing->isVisible() && !autoSize->isVisible());
     QVERIFY(beforeView->controlPoints().empty() && afterView->controlPoints().empty());
-    realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)));
+    realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::Tiles)));
     QCoreApplication::processEvents();
     clearExclusion->click();
     QCoreApplication::processEvents();
@@ -7901,7 +7879,7 @@ void UiTest::resharpenDialogSharesFitsBoundsRamAndProbesOffGuiThread()
     QCoreApplication::processEvents();
     const int beforeRealignCount = dlg.retainedFitsImageCount();
     QVERIFY(beforeRealignCount >= 2);
-    const int autoRealignIdx = realignMode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint));
+    const int autoRealignIdx = realignMode->findData(static_cast<int>(StackRealignMode::Tiles));
     QVERIFY(autoRealignIdx >= 0);
     realignMode->setCurrentIndex(autoRealignIdx);
     QCoreApplication::processEvents();

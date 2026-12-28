@@ -58,6 +58,7 @@ void PreviewWidget::clear()
     exportCropBox_.reset();
     guidingLockLabel_ = QStringLiteral("Guiding lock");
     stabilizedBorderShift_ = {0.0, 0.0};
+    stabilizationLegend_ = false;
     pressPosition_.reset();
     dragging_ = false;
     leftPanning_ = false;
@@ -235,6 +236,13 @@ void PreviewWidget::setStabilizedBorderShift(QPointF frameShift)
 {
     if (stabilizedBorderShift_ == frameShift) return;
     stabilizedBorderShift_ = frameShift;
+    update();
+}
+
+void PreviewWidget::setStabilizationLegend(bool shown)
+{
+    if (stabilizationLegend_ == shown) return;
+    stabilizationLegend_ = shown;
     update();
 }
 
@@ -881,8 +889,8 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
         }
         painter.restore();
     }
-    // Compact bottom-left overlay legend shown only when at least one lock/region
-    // indicator is currently drawn on the preview.
+    // Compact bottom-left overlay legend, shown while the detection is stabilized
+    // or a lock or region indicator is drawn on the preview.
     if (visibleImage.width() >= 220 && visibleImage.height() >= 120)
     {
         enum class SwatchKind { DashedBox, SolidBox, DashDotBox, ShadedStrip };
@@ -894,10 +902,10 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
         if (showGuidingLock_ && foundBox_)
             legend.push_back({foundValid_ ? QColor("#66ff88") : QColor("#ffaa33"), SwatchKind::SolidBox,
                 foundValid_ ? QString("Tracked position") : QString("Track lost")});
-        if (autoStabilizeBox_ && autoStabilizeBox_->isValid() && !lockBox_)
+        if ((stabilizationLegend_ || (autoStabilizeBox_ && autoStabilizeBox_->isValid())) && !lockBox_)
             legend.push_back({QColor("#f0c04a"), SwatchKind::DashedBox,
                 autoStabilizeLabel_.isEmpty() ? QString("Auto stabilize lock") : autoStabilizeLabel_});
-        if (hasStabilizedBorders)
+        if (stabilizationLegend_ || hasStabilizedBorders)
             legend.push_back({QColor(218, 160, 48), SwatchKind::ShadedStrip, QString("Stabilized edge (excluded)")});
         if (anchorBox_ && anchorBox_->isValid())
             legend.push_back({QColor("#ff99dd"), SwatchKind::DashDotBox,

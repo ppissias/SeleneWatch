@@ -340,7 +340,7 @@ QString AcknowledgementsDialog::scientificReferencesHtml() const
         "  <li><b>Kabsch (1976)</b> &mdash; <i>A Solution for the Best Rotation to Relate Two Sets of Vectors</i>, "
         "      <a href='https://doi.org/10.1107/S0567739476001873'>Acta Cryst. A 32(5), 922&ndash;923</a>.<br>"
         "      <span class='muted'>The best shift and rotation between two sets of points, in its form for a plane, when "
-        "      stacks are aligned (<code>stack_processor</code>, <code>tile_alignment</code>).</span></li>"
+        "      stacks are aligned (<code>tile_alignment</code>).</span></li>"
         "  <li><b>Kalal, Mikolajczyk &amp; Matas (2010)</b> &mdash; <i>Forward-Backward Error: Automatic Detection of "
         "  Tracking Failures</i>, "
         "      <a href='https://doi.org/10.1109/ICPR.2010.675'>ICPR 2010, 2756&ndash;2759</a>.<br>"

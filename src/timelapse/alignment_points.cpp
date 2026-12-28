@@ -22,7 +22,7 @@ std::optional<QRect> rectFromJson(const QJsonValue& value)
 
 struct ModeName { StackRealignMode mode; const char* name; };
 constexpr ModeName kModes[] = {{StackRealignMode::Off, "off"}, {StackRealignMode::FeatureBox, "feature_box"},
-    {StackRealignMode::AutoMultiPoint, "whole_image"}, {StackRealignMode::Tiles, "tiles"}};
+    {StackRealignMode::Tiles, "tiles"}};
 
 } // namespace
 

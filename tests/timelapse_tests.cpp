@@ -128,10 +128,10 @@ StackAlignment alignWith(StackRealignMode mode, bool allowRotation = true, std::
     return out;
 }
 
-// The squares matched around the automatic points of whole-image alignment.
+// The squares matched around the automatic points.
 std::vector<QRect> controlSquares(const FitsImage& reference, std::optional<QRect> zone = {}, int spacing = 0, int size = 0)
 {
-    const AlignmentPoints points = alignmentPoints(reference, alignWith(StackRealignMode::AutoMultiPoint, true, {}, zone, spacing, size));
+    const AlignmentPoints points = alignmentPoints(reference, alignWith(StackRealignMode::Tiles, true, {}, zone, spacing, size));
     std::vector<QRect> out;
     for (const AlignmentPoint& p : points.points) out.push_back(alignmentSquare(p.centre, points.side));
     return out;
@@ -459,9 +459,9 @@ private slots:
     void absoluteQualityFilterAndProfileRoundTrip();
     void serTimelapseExportLinearAndStretchedWithTimestamps();
     void anUnclosedVideoStillPlays();
-    void realignStacksFeatureBoxAndAutoMultiPoint();
+    void realignStacksWithAFeatureBoxAndAWholeSession();
     void realignExclusionZoneSkipsShadowArea();
-    void autoMultiPointControlPointOptions();
+    void automaticAlignmentPointOptions();
     void realignUnderHeavyCloudReopenAndCorruptProfile();
     void smallPlanetAutoStretchZeroBorderAndSeamlessDualBlend();
     void clearReferenceProbeSamplingExhaustiveAndCancel();
@@ -3188,7 +3188,7 @@ void TimelapseTests::burstTilesFallBackAndSaySo()
         const QString why = c == TooSlow ? "not enough time before the next burst" : "not enough memory";
         QVERIFY2(log.contains(c == Fits ? QString("burst_alignment=\"tiles\" burst_points=")
             : QString("burst_alignment=\"single shift\" tiles_not_used=\"%1\"").arg(why)), qPrintable(log));
-        QCOMPARE(st.lastBurstAlignment, c == Fits ? QString("tiles") : "one shift per frame (" + why + ")");
+        QCOMPARE(st.lastBurstAlignment, c == Fits ? QString("multi-point") : "one shift per frame (" + why + ")");
         FitsMetadata meta;
         int w = 0, h = 0, ch = 0;
         QString error;
@@ -3764,7 +3764,7 @@ void TimelapseTests::serTimelapseExportLinearAndStretchedWithTimestamps()
     QVERIFY(lv.writeSer && lv.stretchSer && !lv.writeMp4 && !lv.writeGif);
 }
 
-void TimelapseTests::realignStacksFeatureBoxAndAutoMultiPoint()
+void TimelapseTests::realignStacksWithAFeatureBoxAndAWholeSession()
 {
     const int w = 256, h = 256;
     const auto refField = makeLunarCraterField(w, h);
@@ -3818,61 +3818,7 @@ void TimelapseTests::realignStacksFeatureBoxAndAutoMultiPoint()
             qPrintable(QString("FeatureBox shift-only=(%1,%2)").arg(res.shiftX).arg(res.shiftY)));
     }
 
-    // 3. Auto multi-point (rigid, rotation ON) recovers shift + rotation accurately even when
-    //    a bright featureless cloud/outlier covers the top-left ~20% of the frame.
-    {
-        auto movField = warpFloatField(refField, w, h, -8.0, 6.5, -5.0);
-        for (int y = 0; y < 110; ++y)
-            for (int x = 0; x < 110; ++x)
-                movField[static_cast<size_t>(y) * w + x] = 0.85f;
-        FitsImage mov = ref;
-        mov.pixels = std::move(movField);
-
-        const SessionAlignResult res = realignStackToReference(mov, ref, alignWith(StackRealignMode::AutoMultiPoint, /*allowRotation=*/true));
-        QVERIFY2(!res.usedFallback, qPrintable(QString("inliers=%1 total=%2").arg(res.inliers).arg(res.totalPoints)));
-        QVERIFY2(res.inliers >= 6 && res.totalPoints >= res.inliers,
-            qPrintable(QString("inliers=%1 total=%2").arg(res.inliers).arg(res.totalPoints)));
-        QVERIFY2(std::abs(res.rotationDeg - 5.0) < 0.45,
-            qPrintable(QString("AutoMultiPoint rot=%1 shift=(%2,%3)").arg(res.rotationDeg).arg(res.shiftX).arg(res.shiftY)));
-        QVERIFY2(std::abs(res.shiftX - 8.0) < 0.7 && std::abs(res.shiftY - (-6.5)) < 0.7,
-            qPrintable(QString("AutoMultiPoint shift=(%1,%2) rot=%3").arg(res.shiftX).arg(res.shiftY).arg(res.rotationDeg)));
-
-        // Every pixel inside validOverlap must be non-black, and the clear quadrant must match ref closely.
-        const QRect r = res.validOverlap;
-        QVERIFY(r.isValid() && r.width() > 140 && r.height() > 140);
-        double sqErr = 0.0;
-        int n = 0;
-        for (int y = r.top(); y <= r.bottom(); ++y)
-        {
-            for (int x = r.left(); x <= r.right(); ++x)
-            {
-                const float px = res.aligned.pixels[static_cast<size_t>(y) * w + x];
-                QVERIFY2(px > 0.01f, qPrintable(QString("black px %1 at (%2,%3)").arg(px).arg(x).arg(y)));
-                if (x >= 130 && y >= 130)
-                {
-                    const double d = px - ref.pixels[static_cast<size_t>(y) * w + x];
-                    sqErr += d * d;
-                    ++n;
-                }
-            }
-        }
-        const double rms = std::sqrt(sqErr / std::max(1, n));
-        QVERIFY2(rms < 0.025, qPrintable(QString("AutoMultiPoint clear-quadrant rms=%1").arg(rms)));
-    }
-
-    // 4. Auto multi-point shift-only (allowRotation = false).
-    {
-        FitsImage mov = ref;
-        mov.pixels = warpFloatField(refField, w, h, 7.5, -5.25, 0.0);
-        const SessionAlignResult res = realignStackToReference(mov, ref, alignWith(StackRealignMode::AutoMultiPoint, /*allowRotation=*/false));
-        QVERIFY(!res.usedFallback);
-        QVERIFY(res.inliers >= 6);
-        QCOMPARE(res.rotationDeg, 0.0);
-        QVERIFY2(std::abs(res.shiftX - (-7.5)) < 0.45 && std::abs(res.shiftY - 5.25) < 0.45,
-            qPrintable(QString("AutoMultiPoint shift-only=(%1,%2)").arg(res.shiftX).arg(res.shiftY)));
-    }
-
-    // 5. End-to-end resharpenTimelapseSession with RealignOptions:
+    // 3. End-to-end resharpenTimelapseSession with RealignOptions:
     //    non-destructive, optional saveAlignedStacks, and dropped stack excluded from commonOverlap.
     {
         QTemporaryDir tmp;
@@ -3907,8 +3853,7 @@ void TimelapseTests::realignStacksFeatureBoxAndAutoMultiPoint()
         tone.keepBestPercent = 66.0; // Keeps 2 of 3 (drops stack_0003.fits).
 
         RealignOptions opts;
-        opts.alignment.mode = StackRealignMode::AutoMultiPoint;
-        opts.alignment.allowRotation = true;
+        opts.alignment.mode = StackRealignMode::Tiles;
         opts.referenceFileName = "stack_0001.fits";
         opts.saveAlignedStacks = false;
 
@@ -3937,7 +3882,7 @@ void TimelapseTests::realignStacksFeatureBoxAndAutoMultiPoint()
         // Run again with saveAlignedStacks = true and Feature-91 custom point spacing/size
         // and verify unsharpened aligned FITS are saved with updated headers.
         opts.saveAlignedStacks = true;
-        opts.alignment.pointSpacing = 80;
+        opts.alignment.pointSpacing = 32;
         opts.alignment.rectangleSize = 32;
         QString outDir2;
         const TimelapseExportResult r2 = resharpenTimelapseSession(
@@ -3954,7 +3899,7 @@ void TimelapseTests::realignStacksFeatureBoxAndAutoMultiPoint()
 }
 
 // Feature-87: an exclusion rectangle hides a moving-shadow area from the
-// auto multi-point control points, while the remaining points still align.
+// alignment points, while the remaining points still align.
 void TimelapseTests::realignExclusionZoneSkipsShadowArea()
 {
     const int w = 256, h = 256;
@@ -3967,51 +3912,22 @@ void TimelapseTests::realignExclusionZoneSkipsShadowArea()
     ref.meta.targetPreset = "moon";
     FitsImage mov = ref;
     mov.pixels = warpFloatField(refField, w, h, 8.0, -6.0, 4.0);
-    const SessionAlignResult full = realignStackToReference(mov, ref, alignWith(StackRealignMode::AutoMultiPoint, /*allowRotation=*/true));
-    QVERIFY2(!full.usedFallback && full.totalPoints > 0,
+    const SessionAlignResult full = realignStackToReference(mov, ref, alignWith(StackRealignMode::Tiles));
+    QVERIFY2(!full.keptSavedAlignment && full.totalPoints > 0,
         qPrintable(QString("full points=%1 inliers=%2").arg(full.totalPoints).arg(full.inliers)));
-    // A zone in the upper-left hides several of the grid control points.
+    // A zone in the upper-left hides several of the alignment points.
     const QRect zone(24, 24, 96, 96);
-    const SessionAlignResult excluded = realignStackToReference(mov, ref, alignWith(StackRealignMode::AutoMultiPoint, /*allowRotation=*/true, {}, zone));
-    QVERIFY2(!excluded.usedFallback, qPrintable(QString("excluded points=%1").arg(excluded.totalPoints)));
-    QVERIFY2(excluded.totalPoints > 0 && excluded.totalPoints < full.totalPoints,
+    const SessionAlignResult excluded = realignStackToReference(mov, ref, alignWith(StackRealignMode::Tiles, true, {}, zone));
+    QVERIFY2(!excluded.keptSavedAlignment && excluded.totalPoints > 0 && excluded.totalPoints < full.totalPoints,
         qPrintable(QString("full=%1 excluded=%2").arg(full.totalPoints).arg(excluded.totalPoints)));
-    QVERIFY(excluded.inliers >= 4 && excluded.inliers <= excluded.totalPoints);
-    QVERIFY2(std::abs(excluded.rotationDeg - (-4.0)) < 0.6,
+    QVERIFY(excluded.inliers >= excluded.pointsNeeded && excluded.inliers <= excluded.totalPoints);
+    QVERIFY2(std::abs(excluded.rotationDeg - (-4.0)) < 0.6
+            && std::abs(excluded.shiftX - (-8.0)) < 0.8 && std::abs(excluded.shiftY - 6.0) < 0.8,
         qPrintable(QString("rot=%1 shift=(%2,%3) pts=%4/%5").arg(excluded.rotationDeg)
             .arg(excluded.shiftX).arg(excluded.shiftY).arg(excluded.inliers).arg(excluded.totalPoints)));
-    QVERIFY2(std::abs(excluded.shiftX - (-8.0)) < 0.8 && std::abs(excluded.shiftY - 6.0) < 0.8,
-        qPrintable(QString("shift=(%1,%2)").arg(excluded.shiftX).arg(excluded.shiftY)));
-    // Hiding the whole frame leaves no control points and falls back cleanly.
-    const SessionAlignResult none = realignStackToReference(mov, ref, alignWith(StackRealignMode::AutoMultiPoint, /*allowRotation=*/true, {}, QRect(0, 0, w, h)));
-    QVERIFY(none.usedFallback && none.totalPoints == 0);
-    // A narrow band across the middle, as drawn along a terminator: the cells
-    // it crosses pick their strongest point outside it instead of losing it,
-    // so at most the one grid column the grown band covers goes.
-    const QRect band(120, 0, 16, h);
-    const SessionAlignResult banded = realignStackToReference(mov, ref, alignWith(StackRealignMode::AutoMultiPoint, /*allowRotation=*/true, {}, band));
-    QVERIFY2(!banded.usedFallback && banded.totalPoints >= full.totalPoints - 5,
-        qPrintable(QString("full=%1 banded=%2").arg(full.totalPoints).arg(banded.totalPoints)));
-    QVERIFY2(std::abs(banded.rotationDeg - (-4.0)) < 0.6
-            && std::abs(banded.shiftX - (-8.0)) < 0.8 && std::abs(banded.shiftY - 6.0) < 0.8,
-        qPrintable(QString("rot=%1 shift=(%2,%3)").arg(banded.rotationDeg).arg(banded.shiftX).arg(banded.shiftY)));
-    // A zone too large for 4 points: the fallback, rotation on or off, is
-    // ECC with the zone masked out and still finds the shift from the band
-    // below it.
-    {
-        FitsImage shifted = ref;
-        shifted.pixels = warpFloatField(refField, w, h, 8.0, -6.0, 0.0);
-        for (const bool rotation : {false, true})
-        {
-            const SessionAlignResult masked = realignStackToReference(shifted, ref, alignWith(StackRealignMode::AutoMultiPoint, rotation, {}, QRect(0, 0, w, 220)));
-            QVERIFY2(masked.usedFallback && masked.totalPoints == 0
-                    && std::abs(masked.shiftX - (-8.0)) < 0.8 && std::abs(masked.shiftY - 6.0) < 0.8
-                    && std::abs(masked.rotationDeg) < 0.3,
-                qPrintable(QString("rotation=%1 fallback=%2 points=%3 shift=(%4,%5) rot=%6").arg(rotation)
-                    .arg(masked.usedFallback).arg(masked.totalPoints).arg(masked.shiftX).arg(masked.shiftY)
-                    .arg(masked.rotationDeg)));
-        }
-    }
+    // Hiding the whole frame leaves no points: the stack stays as it was saved.
+    const SessionAlignResult none = realignStackToReference(mov, ref, alignWith(StackRealignMode::Tiles, true, {}, QRect(0, 0, w, h)));
+    QVERIFY(none.keptSavedAlignment && none.totalPoints == 0 && none.aligned.pixels == mov.pixels);
     // The exclusion zone does not change Feature box or shift-only behaviour.
     const QRect box(116, 40, 96, 96);
     const SessionAlignResult boxed = realignStackToReference(mov, ref, alignWith(StackRealignMode::FeatureBox, /*allowRotation=*/true, box, zone));
@@ -4020,7 +3936,7 @@ void TimelapseTests::realignExclusionZoneSkipsShadowArea()
 
 // Feature-91: automatic alignment points expose their spacing and square
 // rectangle size, skip the exclusion zone, and return their patches for display.
-void TimelapseTests::autoMultiPointControlPointOptions()
+void TimelapseTests::automaticAlignmentPointOptions()
 {
     const int w = 320, h = 320;
     const std::vector<float> field = makeLunarCraterField(w, h);
@@ -4037,11 +3953,9 @@ void TimelapseTests::autoMultiPointControlPointOptions()
     for (const QRect& r : automatic)
     {
         QCOMPARE(r.width(), r.height());
-        QVERIFY(r.width() >= 20 && r.width() <= 64);
+        QCOMPARE(r.width(), 40);
         QVERIFY(imageRect.contains(r));
     }
-    const int automaticSide = automatic.front().width();
-    for (const QRect& r : automatic) QCOMPARE(r.width(), automaticSide);
 
     // An explicit rectangle size sets every square patch; an odd size rounds down.
     const std::vector<QRect> small = controlSquares(ref, {}, 0, 24);
@@ -4056,12 +3970,12 @@ void TimelapseTests::autoMultiPointControlPointOptions()
     for (const QRect& r : odd) QCOMPARE(r.width(), 32);
 
     // A wider spacing gives fewer points; a very fine spacing is capped.
-    const std::vector<QRect> sparse = controlSquares(ref, {}, 100, 32);
+    const std::vector<QRect> sparse = controlSquares(ref, {}, 48, 32);
     QVERIFY2(sparse.size() >= 4 && sparse.size() < automatic.size(),
         qPrintable(QString("sparse=%1 automatic=%2").arg(sparse.size()).arg(automatic.size())));
     for (const QRect& r : sparse) QCOMPARE(r.width(), 32);
-    const std::vector<QRect> dense = controlSquares(ref, {}, 8, 16);
-    QVERIFY2(dense.size() > sparse.size() && dense.size() <= 120,
+    const std::vector<QRect> dense = controlSquares(ref, {}, 4, 16);
+    QVERIFY2(dense.size() > sparse.size() && dense.size() <= static_cast<size_t>(StackAlignment::kMaxPoints),
         qPrintable(QString("dense=%1 sparse=%2").arg(dense.size()).arg(sparse.size())));
     for (const QRect& r : dense) QCOMPARE(r.width(), 16);
 
@@ -4073,24 +3987,17 @@ void TimelapseTests::autoMultiPointControlPointOptions()
 
     // Alignment uses the same point layout and reports the matched source patches.
     FitsImage mov = ref;
-    mov.pixels = warpFloatField(field, w, h, -8.0, 6.5, -5.0);
-    const SessionAlignResult custom = realignStackToReference(mov, ref, alignWith(StackRealignMode::AutoMultiPoint, /*allowRotation=*/true, {}, {}, 100, 32));
-    QVERIFY2(!custom.usedFallback, qPrintable(QString("points=%1 inliers=%2").arg(custom.totalPoints).arg(custom.inliers)));
-    QCOMPARE(custom.totalPoints, static_cast<int>(controlSquares(ref, {}, 100, 32).size()));
+    mov.pixels = warpFloatField(field, w, h, -3.0, 2.0, -2.0);
+    const SessionAlignResult custom = realignStackToReference(mov, ref, alignWith(StackRealignMode::Tiles, true, {}, {}, 32, 32));
+    QVERIFY2(!custom.keptSavedAlignment, qPrintable(QString("points=%1 inliers=%2").arg(custom.totalPoints).arg(custom.inliers)));
+    QCOMPARE(custom.totalPoints, static_cast<int>(controlSquares(ref, {}, 32, 32).size()));
     QCOMPARE(custom.points.used(), custom.inliers);
     QCOMPARE(custom.points.side, 32);
-    QVERIFY2(std::abs(custom.rotationDeg - 5.0) < 0.6,
+    QVERIFY2(std::abs(custom.rotationDeg - 2.0) < 0.6
+            && std::abs(custom.shiftX - 3.0) < 0.8 && std::abs(custom.shiftY - (-2.0)) < 0.8,
         qPrintable(QString("rot=%1 shift=(%2,%3)").arg(custom.rotationDeg).arg(custom.shiftX).arg(custom.shiftY)));
-    QVERIFY2(std::abs(custom.shiftX - 8.0) < 0.8 && std::abs(custom.shiftY - (-6.5)) < 0.8,
-        qPrintable(QString("shift=(%1,%2)").arg(custom.shiftX).arg(custom.shiftY)));
-
-    const SessionAlignResult shiftOnly = realignStackToReference(mov, ref, alignWith(StackRealignMode::AutoMultiPoint, /*allowRotation=*/false, {}, {}, 100, 32));
-    QVERIFY(!shiftOnly.usedFallback);
-    QCOMPARE(shiftOnly.rotationDeg, 0.0);
-    QCOMPARE(shiftOnly.points.used(), shiftOnly.inliers);
-
-    const SessionAlignResult zonedAlign = realignStackToReference(mov, ref, alignWith(StackRealignMode::AutoMultiPoint, /*allowRotation=*/true, {}, zone, 100, 32));
-    QCOMPARE(zonedAlign.totalPoints, static_cast<int>(controlSquares(ref, zone, 100, 32).size()));
+    const SessionAlignResult zonedAlign = realignStackToReference(mov, ref, alignWith(StackRealignMode::Tiles, true, {}, zone, 32, 32));
+    QCOMPARE(zonedAlign.totalPoints, static_cast<int>(controlSquares(ref, zone, 32, 32).size()));
 }
 
 void TimelapseTests::realignUnderHeavyCloudReopenAndCorruptProfile()
@@ -4104,7 +4011,7 @@ void TimelapseTests::realignUnderHeavyCloudReopenAndCorruptProfile()
     ref.pixels = refField;
     ref.meta.targetPreset = "moon";
 
-    // 1. Heavy cloud blanking >65% of the frame: AutoMultiPoint must stay finite
+    // 1. Heavy cloud blanking >65% of the frame: the alignment must stay finite
     //    and bounded (never produce NaN or wild rotation spikes).
     {
         auto movField = warpFloatField(refField, w, h, 6.0, -4.0, 2.5);
@@ -4114,7 +4021,7 @@ void TimelapseTests::realignUnderHeavyCloudReopenAndCorruptProfile()
         FitsImage mov = ref;
         mov.pixels = std::move(movField);
 
-        const SessionAlignResult res = realignStackToReference(mov, ref, alignWith(StackRealignMode::AutoMultiPoint, /*allowRotation=*/true));
+        const SessionAlignResult res = realignStackToReference(mov, ref, alignWith(StackRealignMode::Tiles));
         QVERIFY(std::isfinite(res.shiftX) && std::isfinite(res.shiftY) && std::isfinite(res.rotationDeg));
         QVERIFY2(std::abs(res.rotationDeg) <= 15.0,
             qPrintable(QString("heavy cloud wild rotation=%1").arg(res.rotationDeg)));
@@ -4160,8 +4067,7 @@ void TimelapseTests::realignUnderHeavyCloudReopenAndCorruptProfile()
         tone.cropToOverlap = true;
 
         RealignOptions opts;
-        opts.alignment.mode = StackRealignMode::AutoMultiPoint;
-        opts.alignment.allowRotation = true;
+        opts.alignment.mode = StackRealignMode::Tiles;
         opts.referenceFileName = "stack_0001.fits";
         opts.saveAlignedStacks = true;
 

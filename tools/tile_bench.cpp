@@ -116,7 +116,7 @@ int runStacks(const QStringList& args)
     say(QString("stacks %1 reference %2").arg(stacks.size()).arg(ref + 1));
 
     const auto R = WholeImageFit::ShiftRotation, A = WholeImageFit::ShiftRotationStretch;
-    std::vector<Method> methods{{"saved", false}, {"whole image", false}};
+    std::vector<Method> methods{{"saved", false}};
     for (const auto& [spacing, side, reach, fit] : std::vector<std::tuple<int, int, std::vector<float>, WholeImageFit>>{
              {32, 40, {1.0f}, A}, {32, 40, {1.5f}, A}, {32, 40, {3.0f, 1.0f}, R}, {32, 40, {3.0f, 1.0f}, A},
              {32, 40, {3.0f, 1.5f, 0.75f}, A}, {32, 40, {4.0f, 2.0f, 1.0f}, A}, {24, 40, {3.0f, 1.0f}, A}, {32, 56, {3.0f, 1.0f}, A},
@@ -133,8 +133,6 @@ int runStacks(const QStringList& args)
     const QRect crop(542, 307, 150, 150);
     for (const Method& m : chosen)
     {
-        std::vector<cv::Mat> once(stacks.size()); // the whole image is aligned without regard to the held-back places
-
         QElapsedTimer clock;
         clock.start();
         double sum2 = 0, crop2 = 0, cropShared2 = 0, drift2 = 0, used = 0;
@@ -158,14 +156,7 @@ int runStacks(const QStringList& args)
             for (size_t i = 0; i < stacks.size(); ++i)
             {
                 cv::Mat aligned = stacks[i];
-                if (m.name == "whole image" && i != ref)
-                {
-                    if (once[i].empty())
-                        once[i] = fitsToMat(realignStackToReference(matToFits(stacks[i]), matToFits(stacks[ref]),
-                            {.mode = StackRealignMode::AutoMultiPoint}).aligned);
-                    aligned = once[i];
-                }
-                else if (m.tiles && i != ref)
+                if (m.tiles && i != ref)
                 {
                     const cv::Matx23d whole = refineWholeImageMap(grid.points, fitter.match(stacks[i], kNoChange), kNoChange, m.fit);
                     const auto matches = fitter.match(stacks[i], whole);

@@ -147,12 +147,12 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
         "one night. Turning it on asks for confirmation, and it is off again each time SeleneWatch starts.");
     form->addRow(saveRawSer_);
 
-    alignTiles_ = new QCheckBox("Align tiles in each burst", body);
+    alignTiles_ = new QCheckBox("Multi-point alignment in each burst", body);
     alignTiles_->setObjectName("timelapseAlignTiles");
     alignTiles_->setToolTip("Sharper Moon stacks: the air bends every part of a frame differently, so each part is put in place by "
         "itself before the frames are averaged. Stacking takes longer. When there is not enough time before the next "
         "burst, that burst uses one shift for the whole frame, and the log says so.\n\n"
-        "Transit watching pauses during burst capture and stacking. Aligning tiles can take longer and leave less time to "
+        "Transit watching pauses during burst capture and stacking. Multi-point alignment can take longer and leave less time to "
         "watch for transits.");
     form->addRow(alignTiles_);
 
@@ -397,7 +397,7 @@ void TimelapsePanel::updateTransitControls()
     const bool moon = selectedPreset() == TimelapsePreset::Moon;
     alignTiles_->setVisible(moon);
     transitHelp_->setText(stackingText + " " + watchText + (moon && alignTiles_->isChecked()
-        ? " Transit watching pauses during burst capture and stacking. Aligning tiles can take longer and leave less time to watch for transits."
+        ? " Transit watching pauses during burst capture and stacking. Multi-point alignment can take longer and leave less time to watch for transits."
         : " Watching pauses during bursts and stacking."));
     configureTransits_->setVisible(selected);
     configureTransits_->setEnabled(transitEditable_);

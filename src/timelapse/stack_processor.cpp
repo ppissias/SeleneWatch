@@ -671,55 +671,6 @@ void warpAndMeasureOverlap(const cv::Mat& srcMat, const cv::Mat& srcLum,
     finishAlignment(warped, validMask, fwdM, meta, out);
 }
 
-double wrapAngleRad(double a)
-{
-    constexpr double kPi = 3.14159265358979323846;
-    while (a > kPi) a -= 2.0 * kPi;
-    while (a < -kPi) a += 2.0 * kPi;
-    return a;
-}
-
-struct Rigid2D
-{
-    double theta{0.0};
-    double tx{0.0};
-    double ty{0.0};
-};
-
-// Closed-form exact 2D Procrustes / Kabsch rigid fit (scale strictly 1.0) mapping p_i -> q_i.
-Rigid2D fitRigid2D(const std::vector<cv::Point2d>& srcPts,
-    const std::vector<cv::Point2d>& refPts,
-    const std::vector<size_t>& indices)
-{
-    Rigid2D r;
-    if (indices.empty()) return r;
-    cv::Point2d mp(0.0, 0.0), mq(0.0, 0.0);
-    for (size_t idx : indices)
-    {
-        mp += srcPts[idx];
-        mq += refPts[idx];
-    }
-    const double invN = 1.0 / static_cast<double>(indices.size());
-    mp *= invN;
-    mq *= invN;
-
-    double C = 0.0;
-    double S = 0.0;
-    for (size_t idx : indices)
-    {
-        const cv::Point2d dp = srcPts[idx] - mp;
-        const cv::Point2d dq = refPts[idx] - mq;
-        C += dp.x * dq.x + dp.y * dq.y;
-        S += dp.x * dq.y - dp.y * dq.x;
-    }
-    r.theta = std::atan2(S, C);
-    const double c = std::cos(r.theta);
-    const double s = std::sin(r.theta);
-    r.tx = mq.x - (c * mp.x - s * mp.y);
-    r.ty = mq.y - (s * mp.x + c * mp.y);
-    return r;
-}
-
 // Zero-mean normalized cross-correlation (Pearson r in [-1, 1]) between refLum
 // and warpedLum over pixels where both evalMask > 0 and warpedValid > 0.
 double computeMaskedNcc(const cv::Mat& refLum, const cv::Mat& warpedLum,
@@ -801,8 +752,7 @@ WarpScore scoreWarpNcc(const cv::Mat& refLum, const cv::Mat& srcLum, const cv::M
 SessionAlignResult alignMoonEcc(const cv::Mat& srcMat, const cv::Mat& refMat,
     const cv::Mat& srcLum, const cv::Mat& refLum,
     const FitsMetadata& meta, bool allowRotation,
-    const std::optional<QRect>& anchorBox,
-    const std::vector<QRect>& exclusionZones = {})
+    const std::optional<QRect>& anchorBox)
 {
     Q_UNUSED(refMat);
     const int w = srcMat.cols;
@@ -845,21 +795,12 @@ SessionAlignResult alignMoonEcc(const cv::Mat& srcMat, const cv::Mat& refMat,
             if (anchorResp > 0.04) initialShifts.push_back(anchorShift);
         }
     }
-    // Feature-87: the exclusion zones, in reference pixels, take no part in
-    // ECC or in the scores (both masks are in reference coordinates). The
-    // whole-image phase seed above still sees them.
-    const bool hasZone = !exclusionZones.empty();
-    for (const QRect& drawn : exclusionZones)
-    {
-        const QRect zone = clampRect(drawn, w, h);
-        if (!zone.isEmpty()) mask(cv::Rect(zone.x(), zone.y(), zone.width(), zone.height())).setTo(0);
-    }
     initialShifts.push_back(coarse);
     if (std::hypot(coarse.x, coarse.y) > 1.0)
         initialShifts.emplace_back(0.0, 0.0);
 
     // Score translation-only seeds on high-pass crater detail so ECC must match or beat the best shift-only baseline.
-    const cv::Mat evalMask = hasAnchor || hasZone ? mask : cv::Mat();
+    const cv::Mat evalMask = hasAnchor ? mask : cv::Mat();
     cv::Point2d bestBaseShift = coarse;
     WarpScore bestBaseScore = scoreWarpNcc(refFeat, srcFeat, srcValid,
         cv::Mat(cv::Matx23d(1.0, 0.0, coarse.x, 0.0, 1.0, coarse.y)), /*inverseMap=*/false, evalMask);
@@ -1117,148 +1058,25 @@ QRect fitsValidOverlapRect(const FitsImage& image)
 
 namespace {
 
-// Feature-91: the control-point grid AutoMultiPoint selects on the reference.
-struct AutoPointSelection
-{
-    int tplSize{0};
-    std::vector<cv::Point> centers;
-};
-
-// Selects one high-gradient reference point per grid cell. spacing 0 keeps the
-// original adaptive grid; rectangleSize 0 keeps the automatic square patch.
-// maxPoints 0 keeps the limit of 120 cells that a chosen spacing always had.
-AutoPointSelection selectAutoPoints(const cv::Mat& refLum, const cv::Mat& validArea, const std::vector<QRect>& exclusionZones,
-    int spacing, int rectangleSize, int maxPoints)
-{
-    AutoPointSelection out;
-    const int w = refLum.cols;
-    const int h = refLum.rows;
-    if (w <= 0 || h <= 0) return out;
-    const int minDim = std::min(w, h);
-    if (rectangleSize > 0)
-    {
-        const int requested = std::max(8, rectangleSize) & ~1;
-        const int maxSide = std::max(8, (minDim - 16) & ~1);
-        out.tplSize = std::min(requested, maxSide);
-    }
-    else
-    {
-        out.tplSize = std::clamp(minDim / 6, 32, 64) & ~1;
-        if (out.tplSize > minDim - 16) out.tplSize = std::max(20, (minDim - 16) & ~1);
-    }
-    const int tplSize = out.tplSize;
-    if (tplSize <= 0 || w < tplSize + 12 || h < tplSize + 12) return out;
-    const int halfT = tplSize / 2;
-    const bool hasZone = !exclusionZones.empty();
-
-    // Select well-spaced high-contrast control points across illuminated surface of reference.
-    cv::Mat refValid;
-    cv::bitwise_and(validArea, targetForegroundMask(refLum), refValid);
-    // Where a point may sit: a valid pixel whose patch stays clear of the
-    // exclusion zone. Each cell then picks its strongest point outside the
-    // zone instead of losing its point when the strongest one is inside.
-    cv::Mat centerValid = refValid;
-    if (hasZone)
-    {
-        centerValid = refValid.clone();
-        for (const QRect& zone : exclusionZones)
-        {
-            const cv::Rect grown = cv::Rect(zone.x() - halfT, zone.y() - halfT, zone.width() + tplSize, zone.height() + tplSize)
-                & cv::Rect(0, 0, w, h);
-            if (!grown.empty()) centerValid(grown).setTo(0);
-        }
-    }
-
-    cv::Mat gx, gy, gradMag, smoothGrad;
-    cv::Sobel(refLum, gx, CV_32F, 1, 0, 3);
-    cv::Sobel(refLum, gy, CV_32F, 0, 1, 3);
-    cv::magnitude(gx, gy, gradMag);
-    const int boxK = std::max(5, (tplSize / 2) | 1);
-    cv::boxFilter(gradMag, smoothGrad, CV_32F, cv::Size(boxK, boxK));
-
-    const int usableX0 = halfT;
-    const int usableY0 = halfT;
-    const int usableW = w - 2 * halfT;
-    const int usableH = h - 2 * halfT;
-    int gridCols = minDim >= 512 ? 6 : (minDim >= 200 ? 5 : 4);
-    int gridRows = minDim >= 512 ? 5 : (minDim >= 200 ? 5 : 4);
-    if (spacing <= 0 && maxPoints > 0)
-        spacing = std::max(1, static_cast<int>(std::sqrt(static_cast<double>(usableW) * usableH / maxPoints)));
-    if (spacing > 0)
-    {
-        gridCols = std::clamp(static_cast<int>(std::lround(static_cast<double>(usableW) / spacing)), 1, maxPoints > 0 ? usableW : 64);
-        gridRows = std::clamp(static_cast<int>(std::lround(static_cast<double>(usableH) / spacing)), 1, maxPoints > 0 ? usableH : 64);
-        const int maxCells = maxPoints > 0 ? std::min(maxPoints, StackAlignment::kMaxPoints) : 120;
-        while (gridCols * gridRows > maxCells)
-        {
-            if (gridCols >= gridRows && gridCols > 1) --gridCols;
-            else if (gridRows > 1) --gridRows;
-            else break;
-        }
-    }
-
-    out.centers.reserve(static_cast<size_t>(gridCols * gridRows));
-    for (int gyi = 0; gyi < gridRows; ++gyi)
-    {
-        const int cy0 = usableY0 + (gyi * usableH) / gridRows;
-        const int cy1 = usableY0 + ((gyi + 1) * usableH) / gridRows;
-        if (cy1 <= cy0) continue;
-        for (int gxi = 0; gxi < gridCols; ++gxi)
-        {
-            const int cx0 = usableX0 + (gxi * usableW) / gridCols;
-            const int cx1 = usableX0 + ((gxi + 1) * usableW) / gridCols;
-            if (cx1 <= cx0) continue;
-
-            const cv::Rect cell(cx0, cy0, cx1 - cx0, cy1 - cy0);
-            double maxVal = 0.0;
-            cv::Point maxLoc;
-            cv::minMaxLoc(smoothGrad(cell), nullptr, &maxVal, nullptr, &maxLoc, centerValid(cell));
-            if (maxVal <= 1e-4) continue;
-            const cv::Point center(cx0 + maxLoc.x, cy0 + maxLoc.y);
-            const cv::Rect patchR(center.x - halfT, center.y - halfT, tplSize, tplSize);
-            const QRect square(patchR.x, patchR.y, patchR.width, patchR.height);
-            if (std::any_of(exclusionZones.begin(), exclusionZones.end(), [&](const QRect& z) { return z.intersects(square); }))
-                continue;
-            if (cv::countNonZero(refValid(patchR)) < static_cast<int>(tplSize * tplSize * 0.70))
-                continue;
-            cv::Scalar patchStd;
-            cv::meanStdDev(refLum(patchR), cv::noArray(), patchStd);
-            if (patchStd[0] < 0.005) continue;
-            out.centers.push_back(center);
-        }
-    }
-    return out;
-}
-
 // The points these choices give on the reference. Placed points keep their exact
 // position; those whose square cannot be used are marked and take no part.
 AlignmentPoints pointsOnReference(const cv::Mat& refLum, const FitsMetadata& refMeta, const StackAlignment& alignment)
 {
     AlignmentPoints out;
-    const bool tiles = alignment.mode == StackRealignMode::Tiles;
     const cv::Mat valid = stackValidMask(refLum, refMeta);
-    if (!tiles)
+    TileGridRequest request;
+    request.side = std::max(8, alignment.rectangleSize > 0 ? alignment.rectangleSize : kTileSide) & ~1;
+    // With only a number, start dense and let the number widen the grid.
+    request.spacing = alignment.pointSpacing > 0 ? alignment.pointSpacing : alignment.maxPoints > 0 ? 8 : kTileSpacing;
+    request.maxPoints = alignment.maxPoints;
+    request.zones = alignment.exclusionZones;
+    out.side = request.side;
+    if (!alignment.placedPoints)
     {
-        const AutoPointSelection selection = selectAutoPoints(refLum, valid, alignment.exclusionZones,
-            alignment.pointSpacing, alignment.rectangleSize, alignment.maxPoints);
-        out.side = selection.tplSize;
-        if (!alignment.placedPoints)
-            for (const cv::Point& c : selection.centers) out.points.push_back({QPoint(c.x, c.y), AlignmentPointState::Used, {}, {}, {}});
+        for (const cv::Point2f& p : tileGrid(refLum, valid, request).points)
+            out.points.push_back({QPoint(cvRound(p.x), cvRound(p.y)), AlignmentPointState::Used, {}, {}, {}});
     }
     else
-    {
-        TileGridRequest request;
-        request.side = std::max(8, alignment.rectangleSize > 0 ? alignment.rectangleSize : kTileSide) & ~1;
-        // With only a number, start dense and let the number widen the grid.
-        request.spacing = alignment.pointSpacing > 0 ? alignment.pointSpacing : alignment.maxPoints > 0 ? 8 : kTileSpacing;
-        request.maxPoints = alignment.maxPoints;
-        request.zones = alignment.exclusionZones;
-        out.side = request.side;
-        if (!alignment.placedPoints)
-            for (const cv::Point2f& p : tileGrid(refLum, valid, request).points)
-                out.points.push_back({QPoint(cvRound(p.x), cvRound(p.y)), AlignmentPointState::Used, {}, {}, {}});
-    }
-    if (alignment.placedPoints)
     {
         const QRect frame(0, 0, refLum.cols, refLum.rows);
         for (const QPoint& p : *alignment.placedPoints)
@@ -1326,7 +1144,8 @@ SessionAlignResult alignTiles(const cv::Mat& srcMat, const cv::Mat& srcLum, cons
             cvRound(whole(1, 0) * looked.x + whole(1, 1) * looked.y + whole(1, 2)));
     }
     out.inliers = usedOf(matches);
-    if (out.inliers < StackAlignment::kFewestPoints)
+    out.pointsNeeded = StackAlignment::pointsNeeded(static_cast<int>(places.size()));
+    if (out.inliers < out.pointsNeeded)
     {
         out.keptSavedAlignment = true;
         return out;
@@ -1385,7 +1204,6 @@ SessionAlignResult realignStackToReference(const FitsImage& stack,
     const StackAlignment& alignment)
 {
     const StackRealignMode mode = alignment.mode;
-    const bool allowRotation = alignment.allowRotation;
     SessionAlignResult out;
     out.aligned = stack;
     out.validOverlap = QRect(0, 0, stack.width, stack.height);
@@ -1397,278 +1215,15 @@ SessionAlignResult realignStackToReference(const FitsImage& stack,
         return out;
     }
 
-    const int w = stack.width;
-    const int h = stack.height;
     const cv::Mat srcMat = fitsToMat(stack);
     const cv::Mat refMat = fitsToMat(reference);
     const cv::Mat srcLum = matLuminance(srcMat);
     const cv::Mat refLum = matLuminance(refMat);
 
-    // 1. Feature box mode: shared pyramid ECC (Euclidean when allowRotation, Translation otherwise).
+    // Shared pyramid ECC (Euclidean when allowRotation, Translation otherwise).
     if (mode == StackRealignMode::FeatureBox)
-        return alignMoonEcc(srcMat, refMat, srcLum, refLum, stack.meta, allowRotation, alignment.featureBox);
-    if (mode == StackRealignMode::Tiles)
-        return alignTiles(srcMat, srcLum, refLum, stack.meta, reference.meta, std::move(out), alignment);
-
-    // 2. Auto multi-point (rigid) mode.
-    cv::Mat fullHann;
-    cv::createHanningWindow(fullHann, refLum.size(), CV_32F);
-    double coarseResp = 0.0;
-    const cv::Point2d coarse = estimateShiftPhase(refLum, srcLum, fullHann, &coarseResp);
-
-    const int minDim = std::min(w, h);
-    out.points = pointsOnReference(refLum, reference.meta, alignment);
-    const int tplSize = out.points.side;
-    const int halfT = tplSize > 0 ? tplSize / 2 : 0;
-    const int searchRadius = std::clamp(minDim / 10, 16, 48);
-
-    const bool hasZone = !alignment.exclusionZones.empty();
-    // Too few control points: whole-image ECC, or the whole-image phase shift
-    // when rotation is off. With an exclusion zone the shift also goes through
-    // ECC, whose mask leaves the zone out; the phase shift cannot. ECC starts
-    // from the whole-image phase shift, so a zone covering most of the frame
-    // with differently moving content can still mislead it.
-    // Points placed by hand never fall back: the observer left something out on
-    // purpose, and the whole image would bring it in again.
-    const auto fallbackMultiPoint = [&]() -> SessionAlignResult {
-        if (alignment.placedPoints)
-        {
-            out.keptSavedAlignment = true;
-            out.inliers = 0;
-            return out;
-        }
-        if (allowRotation || hasZone)
-        {
-            SessionAlignResult fb = alignMoonEcc(srcMat, refMat, srcLum, refLum, stack.meta, allowRotation, {}, alignment.exclusionZones);
-            fb.usedFallback = true;
-            fb.inliers = 0;
-            fb.totalPoints = out.totalPoints;
-            fb.points = out.points;
-            return fb;
-        }
-        out.usedFallback = true;
-        out.inliers = 0;
-        const cv::Mat M(cv::Matx23d(1.0, 0.0, coarse.x, 0.0, 1.0, coarse.y));
-        warpAndMeasureOverlap(srcMat, srcLum, M, /*inverseMap=*/false, stack.meta, out);
-        out.rotationDeg = 0.0;
-        out.aligned.meta.rotationDeg = 0.0;
-        return out;
-    };
-
-    if (tplSize <= 0 || w < tplSize + 12 || h < tplSize + 12)
-        return fallbackMultiPoint();
-
-    std::vector<cv::Point> refCenters;
-    std::vector<size_t> pointOf; // refCenters' places in out.points
-    for (size_t i = 0; i < out.points.points.size(); ++i)
-        if (out.points.points[i].state == AlignmentPointState::Used)
-        {
-            refCenters.emplace_back(out.points.points[i].centre.x(), out.points.points[i].centre.y());
-            pointOf.push_back(i);
-        }
-    out.totalPoints = static_cast<int>(out.points.points.size());
-    for (const size_t i : pointOf)
-    {
-        out.points.points[i].state = AlignmentPointState::NoMatch; // until matched
-        out.points.points[i].inStack = out.points.points[i].centre - QPointF(coarse.x, coarse.y).toPoint();
-    }
-    const size_t fewest = alignment.placedPoints ? static_cast<size_t>(StackAlignment::kFewestPoints) : 4;
-    if (refCenters.size() < fewest)
-        return fallbackMultiPoint();
-
-    // Track each reference patch in srcLum via zero-mean normalized cross-correlation
-    // (TM_CCOEFF_NORMED) + 2D parabolic sub-pixel peak refinement.
-    const int cix = static_cast<int>(std::lround(coarse.x));
-    const int ciy = static_cast<int>(std::lround(coarse.y));
-
-    std::vector<cv::Point2d> srcPts;
-    std::vector<cv::Point2d> refPts;
-    srcPts.reserve(refCenters.size());
-    refPts.reserve(refCenters.size());
-
-    std::vector<std::optional<cv::Point2d>> found(refCenters.size());
-    const auto matchPoint = [&](size_t i) {
-        const cv::Point rc = refCenters[i];
-        const cv::Rect refR(rc.x - halfT, rc.y - halfT, tplSize, tplSize);
-        const int sx0 = rc.x - cix;
-        const int sy0 = rc.y - ciy;
-        const int x0 = std::max(0, sx0 - halfT - searchRadius);
-        const int y0 = std::max(0, sy0 - halfT - searchRadius);
-        const int x1 = std::min(w, sx0 + halfT + searchRadius);
-        const int y1 = std::min(h, sy0 + halfT + searchRadius);
-        if (x1 - x0 < tplSize + 4 || y1 - y0 < tplSize + 4)
-            return;
-
-        const cv::Rect searchR(x0, y0, x1 - x0, y1 - y0);
-        cv::Mat corr;
-        cv::matchTemplate(srcLum(searchR), refLum(refR), corr, cv::TM_CCOEFF_NORMED);
-        double maxCorr = 0.0;
-        cv::Point maxLoc;
-        cv::minMaxLoc(corr, nullptr, &maxCorr, nullptr, &maxLoc);
-        if (maxCorr < 0.55) return;
-        // Reject boundary peaks where the true match may lie outside the search window.
-        if (maxLoc.x <= 0 || maxLoc.y <= 0 || maxLoc.x >= corr.cols - 1 || maxLoc.y >= corr.rows - 1)
-            return;
-
-        const double cC = corr.at<float>(maxLoc.y, maxLoc.x);
-        const double cL = corr.at<float>(maxLoc.y, maxLoc.x - 1);
-        const double cR = corr.at<float>(maxLoc.y, maxLoc.x + 1);
-        const double cU = corr.at<float>(maxLoc.y - 1, maxLoc.x);
-        const double cD = corr.at<float>(maxLoc.y + 1, maxLoc.x);
-        const double denX = cL - 2.0 * cC + cR;
-        const double denY = cU - 2.0 * cC + cD;
-        const double subX = (std::abs(denX) > 1e-6) ? std::clamp(0.5 * (cL - cR) / denX, -0.5, 0.5) : 0.0;
-        const double subY = (std::abs(denY) > 1e-6) ? std::clamp(0.5 * (cU - cD) / denY, -0.5, 0.5) : 0.0;
-
-        found[i] = cv::Point2d(x0 + maxLoc.x + subX + halfT, y0 + maxLoc.y + subY + halfT);
-    };
-    cv::parallel_for_(cv::Range(0, static_cast<int>(refCenters.size())), [&](const cv::Range& range) {
-        for (int i = range.start; i < range.end; ++i) matchPoint(static_cast<size_t>(i));
-    });
-    std::vector<size_t> matchedPoint;
-    for (size_t i = 0; i < refCenters.size(); ++i)
-    {
-        if (!found[i]) continue;
-        srcPts.push_back(*found[i]);
-        refPts.emplace_back(refCenters[i]);
-        matchedPoint.push_back(pointOf[i]);
-        out.points.points[pointOf[i]].inStack = QPoint(cvRound(found[i]->x), cvRound(found[i]->y));
-        out.points.points[pointOf[i]].state = AlignmentPointState::AgainstNeighbours; // until it agrees with the fit
-    }
-
-    const size_t nMatches = srcPts.size();
-    const auto markUsed = [&](const std::vector<size_t>& inliers) {
-        for (size_t idx : inliers) out.points.points[matchedPoint[idx]].state = AlignmentPointState::Used;
-    };
-    if (!allowRotation)
-    {
-        if (nMatches < 2) return fallbackMultiPoint();
-        constexpr double kShiftTol = 1.75;
-        std::vector<size_t> bestInliers;
-        double bestErr = std::numeric_limits<double>::max();
-        for (size_t i = 0; i < nMatches; ++i)
-        {
-            const cv::Point2d di = refPts[i] - srcPts[i];
-            std::vector<size_t> inl;
-            double errSum = 0.0;
-            for (size_t k = 0; k < nMatches; ++k)
-            {
-                const cv::Point2d dk = refPts[k] - srcPts[k];
-                const double e = std::hypot(dk.x - di.x, dk.y - di.y);
-                if (e <= kShiftTol) { inl.push_back(k); errSum += e * e; }
-            }
-            if (inl.size() > bestInliers.size() || (inl.size() == bestInliers.size() && errSum < bestErr))
-            {
-                bestInliers = std::move(inl);
-                bestErr = errSum;
-            }
-        }
-        if (bestInliers.size() < 2) return fallbackMultiPoint();
-
-        cv::Point2d meanShift(0.0, 0.0);
-        for (size_t idx : bestInliers) meanShift += (refPts[idx] - srcPts[idx]);
-        meanShift *= (1.0 / static_cast<double>(bestInliers.size()));
-
-        out.inliers = static_cast<int>(bestInliers.size());
-        markUsed(bestInliers);
-        const cv::Mat M(cv::Matx23d(1.0, 0.0, meanShift.x, 0.0, 1.0, meanShift.y));
-        warpAndMeasureOverlap(srcMat, srcLum, M, /*inverseMap=*/false, stack.meta, out);
-        out.rotationDeg = 0.0;
-        out.aligned.meta.rotationDeg = 0.0;
-        return out;
-    }
-
-    // Rigid 2D (rotation + translation) deterministic pair consensus + Kabsch refit.
-    if (nMatches < fewest) return fallbackMultiPoint();
-    constexpr double kPi = 3.14159265358979323846;
-    constexpr double kMaxRotRad = 25.0 * kPi / 180.0;
-    constexpr double kInlierTol = 1.75;
-    const double minBaseline = std::max(24.0, minDim * 0.12);
-
-    // Every pair is tried up to 200 matches. Beyond that an even sample of the
-    // pairs is, always the same one, since each pair is checked against all matches.
-    constexpr size_t kMostPairs = 20000;
-    const size_t pairStep = nMatches * (nMatches - 1) / 2 / kMostPairs + 1;
-    size_t pairNumber = 0;
-    std::vector<size_t> bestInliers;
-    double bestErr = std::numeric_limits<double>::max();
-    for (size_t i = 0; i < nMatches; ++i)
-    {
-        for (size_t j = i + 1; j < nMatches; ++j)
-        {
-            if (pairNumber++ % pairStep != 0) continue;
-            const cv::Point2d vp = srcPts[j] - srcPts[i];
-            const cv::Point2d vq = refPts[j] - refPts[i];
-            const double lp = std::hypot(vp.x, vp.y);
-            const double lq = std::hypot(vq.x, vq.y);
-            if (lp < minBaseline || std::abs(lq - lp) > 2.5) continue;
-
-            const double theta = wrapAngleRad(std::atan2(vq.y, vq.x) - std::atan2(vp.y, vp.x));
-            if (std::abs(theta) > kMaxRotRad) continue;
-
-            const double c = std::cos(theta);
-            const double s = std::sin(theta);
-            const cv::Point2d mp = 0.5 * (srcPts[i] + srcPts[j]);
-            const cv::Point2d mq = 0.5 * (refPts[i] + refPts[j]);
-            const double tx = mq.x - (c * mp.x - s * mp.y);
-            const double ty = mq.y - (s * mp.x + c * mp.y);
-
-            std::vector<size_t> inl;
-            double errSum = 0.0;
-            for (size_t k = 0; k < nMatches; ++k)
-            {
-                const double px = c * srcPts[k].x - s * srcPts[k].y + tx;
-                const double py = s * srcPts[k].x + c * srcPts[k].y + ty;
-                const double e = std::hypot(px - refPts[k].x, py - refPts[k].y);
-                if (e <= kInlierTol) { inl.push_back(k); errSum += e * e; }
-            }
-            if (inl.size() > bestInliers.size() || (inl.size() == bestInliers.size() && errSum < bestErr))
-            {
-                bestInliers = std::move(inl);
-                bestErr = errSum;
-            }
-        }
-    }
-
-    if (bestInliers.size() < fewest)
-        return fallbackMultiPoint();
-
-    // Exact closed-form Kabsch fit + one tightened inlier refinement pass.
-    Rigid2D fit = fitRigid2D(srcPts, refPts, bestInliers);
-    {
-        const double c = std::cos(fit.theta);
-        const double s = std::sin(fit.theta);
-        std::vector<size_t> refined;
-        for (size_t k = 0; k < nMatches; ++k)
-        {
-            const double px = c * srcPts[k].x - s * srcPts[k].y + fit.tx;
-            const double py = s * srcPts[k].x + c * srcPts[k].y + fit.ty;
-            if (std::hypot(px - refPts[k].x, py - refPts[k].y) <= 1.5)
-                refined.push_back(k);
-        }
-        if (refined.size() >= fewest)
-        {
-            bestInliers = std::move(refined);
-            fit = fitRigid2D(srcPts, refPts, bestInliers);
-        }
-    }
-
-    const double angleDeg = fit.theta * 180.0 / kPi;
-    const double c = std::cos(fit.theta);
-    const double s = std::sin(fit.theta);
-    const double centerDx = (c * (w * 0.5) - s * (h * 0.5) + fit.tx) - w * 0.5;
-    const double centerDy = (s * (w * 0.5) + c * (h * 0.5) + fit.ty) - h * 0.5;
-    if (!std::isfinite(angleDeg) || std::abs(angleDeg) > 25.0
-        || std::abs(centerDx) >= w * 0.5 || std::abs(centerDy) >= h * 0.5)
-    {
-        return fallbackMultiPoint();
-    }
-
-    out.inliers = static_cast<int>(bestInliers.size());
-    markUsed(bestInliers);
-    const cv::Mat fwdM(cv::Matx23d(c, -s, fit.tx, s, c, fit.ty));
-    warpAndMeasureOverlap(srcMat, srcLum, fwdM, /*inverseMap=*/false, stack.meta, out);
-    return out;
+        return alignMoonEcc(srcMat, refMat, srcLum, refLum, stack.meta, alignment.allowRotation, alignment.featureBox);
+    return alignTiles(srcMat, srcLum, refLum, stack.meta, reference.meta, std::move(out), alignment);
 }
 
 AlignmentPoints alignmentPoints(const FitsImage& reference, const StackAlignment& alignment)

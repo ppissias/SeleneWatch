@@ -92,6 +92,15 @@ StackAlignment tiles()
     return out;
 }
 
+// One shift and turn for the whole picture.
+StackAlignment boxOverAll(const FitsImage& reference)
+{
+    StackAlignment out;
+    out.mode = StackRealignMode::FeatureBox;
+    out.featureBox = QRect(30, 30, reference.width - 60, reference.height - 60);
+    return out;
+}
+
 // The picture as a camera frame of the burst, ready to stack.
 RawBurstFrame burstFrame(const FitsImage& image, int index)
 {
@@ -161,6 +170,7 @@ private slots:
     void spacingAndNumberFollowOneRule();
     void placedPointsAreUsedExactlyAndSayWhyNot();
     void tooFewPlacedPointsKeepTheSavedAlignment();
+    void aStackThatFindsFewOfItsPointsIsKeptAsSaved();
     void editorAddsRemovesAndTakesBack();
     void choicesSurviveSavingAndLoading();
     void shakeIsMeasuredWithoutSlowDrift();
@@ -197,15 +207,13 @@ void AlignmentTests::tilesFollowABentPicture()
         }
     cv::remap(fitsToMat(stack), best, map, {}, cv::INTER_LANCZOS4);
     const FitsImage ideal = matToFits(best);
-    StackAlignment wholeImage = tiles();
-    wholeImage.mode = StackRealignMode::AutoMultiPoint;
-    const SessionAlignResult rigid = realignStackToReference(stack, reference, wholeImage);
+    const SessionAlignResult rigid = realignStackToReference(stack, reference, boxOverAll(reference));
     const SessionAlignResult bent = realignStackToReference(stack, reference, tiles());
     QVERIFY(!bent.keptSavedAlignment && bent.inliers > bent.totalPoints * 9 / 10);
     const auto inside = [&](cv::Point2f p) { return bent.validOverlap.adjusted(24, 24, -24, -24).contains(QPoint(cvRound(p.x), cvRound(p.y))); };
     const double left = movementLeft(bent.aligned, ideal, inside);
     const double leftRigid = movementLeft(rigid.aligned, reference, inside);
-    qInfo("movement left: whole image %.3f px, tiles %.3f px", leftRigid, left);
+    qInfo("movement left: one shift and turn %.3f px, tiles %.3f px", leftRigid, left);
     QVERIFY2(left <= 0.1, qPrintable(QString::number(left)));
     QVERIFY(leftRigid > 0.4);
     // The black border the bending left is outside the valid area. Single dark
@@ -362,18 +370,69 @@ void AlignmentTests::tooFewPlacedPointsKeepTheSavedAlignment()
     const FitsImage reference = picture(300, 280, unbent);
     FitsImage stack = picture(300, 280, [](double x, double y) { return QPointF(x + 6, y); }, {}, 7);
     stack.meta.shiftX = 12.5;
-    for (const StackRealignMode mode : {StackRealignMode::Tiles, StackRealignMode::AutoMultiPoint})
-    {
-        StackAlignment a;
-        a.mode = mode;
-        a.placedPoints = std::vector<QPoint>{{100, 100}, {200, 180}};
-        const SessionAlignResult result = realignStackToReference(stack, reference, a);
-        QVERIFY(result.keptSavedAlignment);
-        QVERIFY(result.aligned.pixels == stack.pixels);
-        QCOMPARE(result.aligned.meta.shiftX, 12.5);
-        a.placedPoints = std::vector<QPoint>{}; // Clear all is not Automatic.
-        QVERIFY(realignStackToReference(stack, reference, a).keptSavedAlignment);
-    }
+    StackAlignment a = tiles();
+    a.placedPoints = std::vector<QPoint>{{100, 100}, {200, 180}};
+    const SessionAlignResult result = realignStackToReference(stack, reference, a);
+    QVERIFY(result.keptSavedAlignment);
+    QVERIFY(result.aligned.pixels == stack.pixels);
+    QCOMPARE(result.aligned.meta.shiftX, 12.5);
+    a.placedPoints = std::vector<QPoint>{}; // Clear all is not Automatic.
+    QVERIFY(realignStackToReference(stack, reference, a).keptSavedAlignment);
+}
+
+// Feature-138: with fewer than a quarter of its points a stack is not bent. It
+// keeps the alignment it was saved with, stays in the video and is named.
+void AlignmentTests::aStackThatFindsFewOfItsPointsIsKeptAsSaved()
+{
+    const std::array<std::pair<int, int>, 5> needed{{{0, 3}, {9, 3}, {12, 3}, {13, 4}, {946, 237}}};
+    for (const auto& [usable, fewest] : needed) QCOMPARE(StackAlignment::pointsNeeded(usable), fewest);
+
+    const FitsImage reference = picture(420, 320, unbent);
+    // The stack lies 3 px beside the reference, and thick cloud leaves only its right side.
+    const auto cloudedTo = [](int edge, unsigned seed) {
+        FitsImage stack = picture(420, 320, [](double x, double y) { return QPointF(x + 3, y); },
+            [edge](double x, double) { return x < edge ? 0.0 : 1.0; }, seed);
+        for (int y = 0; y < stack.height; ++y)
+            for (int x = 0; x < edge; ++x) stack.pixels[static_cast<size_t>(y) * stack.width + x] += 0.3f;
+        stack.meta.qualityScore = 5;
+        return stack;
+    };
+    const FitsImage most = cloudedTo(340, 8), half = cloudedTo(200, 9);
+    const SessionAlignResult few = realignStackToReference(most, reference, tiles());
+    const QString counts = QString("%1 of %2, needed %3").arg(few.inliers).arg(few.totalPoints).arg(few.pointsNeeded);
+    QVERIFY2(few.keptSavedAlignment && few.inliers >= StackAlignment::kFewestPoints && few.inliers < few.pointsNeeded, qPrintable(counts));
+    QVERIFY(few.aligned.pixels == most.pixels);
+    const SessionAlignResult enough = realignStackToReference(half, reference, tiles());
+    QVERIFY2(!enough.keptSavedAlignment && std::abs(enough.shiftX - 3) < 0.1,
+        qPrintable(QString("%1 of %2, shift %3").arg(enough.inliers).arg(enough.totalPoints).arg(enough.shiftX)));
+
+    // So does a stack turned too far for its squares to be found again.
+    const FitsImage turned = picture(420, 320, [](double x, double y) {
+        const double a = 25 * 3.14159265 / 180, u = x - 210, v = y - 160;
+        return QPointF(210 + std::cos(a) * u - std::sin(a) * v, 160 + std::sin(a) * u + std::cos(a) * v);
+    }, {}, 10);
+    const SessionAlignResult lost = realignStackToReference(turned, reference, tiles());
+    QVERIFY2(lost.keptSavedAlignment && lost.aligned.pixels == turned.pixels, qPrintable(QString("%1 of %2").arg(lost.inliers).arg(lost.totalPoints)));
+
+    QTemporaryDir tmp;
+    QVERIFY(QDir().mkpath(tmp.filePath("stacks")));
+    QString error;
+    const std::array<const FitsImage*, 3> stacks{&reference, &most, &half};
+    for (size_t i = 0; i < stacks.size(); ++i)
+        QVERIFY2(writeFitsFloat(tmp.filePath(QString("stacks/000%1_stack.fits").arg(i + 1)), *stacks[i], error), qPrintable(error));
+    VideoToneSettings tone;
+    tone.writeMp4 = tone.writeGif = false;
+    tone.writeSer = true;
+    RealignOptions options;
+    options.alignment = tiles();
+    options.referenceFileName = "0001_stack.fits";
+    QString out;
+    const std::map<QString, bool> keepAll{{"0001_stack.fits", true}, {"0002_stack.fits", true}, {"0003_stack.fits", true}};
+    const auto result = resharpenTimelapseSession(tmp.path(), {}, {}, tone, false, out, {}, nullptr, keepAll, options);
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QCOMPARE(result.stacksUsed, 3);
+    QCOMPARE(result.notAligned, QStringList{"0002_stack.fits"});
+    QCOMPARE(loadProcessingRecord(out)->notAligned(), 1);
 }
 
 void AlignmentTests::editorAddsRemovesAndTakesBack()
@@ -597,9 +656,7 @@ void AlignmentTests::tilesInABurstStraightenEveryFrame()
     // Contrast against the true picture: 1 when no detail was lost. A stack lies
     // where its sharpest frame lay, so it is first shifted onto the true picture.
     const auto detail = [&](const FitsImage& stacked) {
-        StackAlignment whole;
-        whole.mode = StackRealignMode::AutoMultiPoint;
-        const FitsImage stack = realignStackToReference(stacked, truth, whole).aligned;
+        const FitsImage stack = realignStackToReference(stacked, truth, boxOverAll(truth)).aligned;
         const cv::Rect inner(40, 40, 340, 280);
         const auto fine = [&](const FitsImage& image) {
             cv::Mat smooth;

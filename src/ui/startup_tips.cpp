@@ -432,9 +432,9 @@ const std::vector<StartupTip>& allStartupTips()
             kSectionTimelapseImprove
         },
         {
-            "A steadier Moon with Tile alignment",
+            "A steadier Moon with multi-point alignment",
             "The air moves each part of the Moon differently, so one shift for the whole picture leaves its parts "
-            "shaking. In <b>Process time-lapse</b>, set <b>Re-align</b> to <b>Tile alignment (Moon)</b>: it matches many small "
+            "shaking. In <b>Process time-lapse</b>, set <b>Re-align</b> to <b>Multi-point (tile alignment)</b>: it matches many small "
             "squares of ground and puts each part in place by itself. <b>Edit points</b> adds or removes points, and "
             "<b>Draw exclusion zone</b> leaves out moving shadows. Untick <b>Show alignment points</b> to judge the result. "
             "Your saved stacks are not changed.",
@@ -442,7 +442,7 @@ const std::vector<StartupTip>& allStartupTips()
         },
         {
             "Sharper stacks while you capture",
-            "For a Moon time-lapse, tick <b>Align tiles in each burst</b> before you start. Each part of a frame is "
+            "For a Moon time-lapse, tick <b>Multi-point alignment in each burst</b> before you start. Each part of a frame is "
             "put in place before the frames are averaged, which keeps more fine detail. Stacking takes longer. If "
             "there is not enough time before the next burst, that burst is stacked with one shift for the whole "
             "frame, and no frame is lost.",

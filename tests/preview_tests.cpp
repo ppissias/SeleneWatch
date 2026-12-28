@@ -472,6 +472,27 @@ void PreviewWidgetTest::atlasInspectModeClicksNeverPlaceCrosshairAndCanHideGuidi
     preview.render(&withoutBorders);
     QVERIFY(!hasNonBlackIn(withoutBorders, QRect(2, 2, 12, 12)));
 
+    // Feature-139: while the detection is stabilized the legend stays as it is,
+    // with the shift on either side of the half pixel from which an edge is
+    // shaded, and with the automatic box lost for a moment.
+    const auto legendWith = [&](QPointF shift, std::optional<QRectF> box) {
+        preview.setStabilizedBorderShift(shift);
+        preview.setAutoStabilizeBox(box, "Auto stabilize");
+        QImage drawn(preview.size(), QImage::Format_RGB32);
+        preview.render(&drawn);
+        return drawn.copy(5, 380, 230, 97); // the lower left corner, without the shaded edge
+    };
+    const QRectF box(200, 200, 60, 60);
+    const QImage none = legendWith({0.0, 0.0}, std::nullopt);
+    QVERIFY(legendWith({0.4, 0.0}, box) != legendWith({0.6, 0.0}, box)); // one entry more
+    preview.setStabilizationLegend(true);
+    const QImage steady = legendWith({0.4, 0.0}, box);
+    QVERIFY(steady != none);
+    QCOMPARE(legendWith({0.6, 0.0}, box), steady);
+    QCOMPARE(legendWith({0.0, 0.0}, std::nullopt), steady);
+    preview.setStabilizationLegend(false);
+    QCOMPARE(legendWith({0.0, 0.0}, std::nullopt), none);
+
     // Custom guiding lock label updates cleanly.
     preview.setGuidingLockLabel("Guiding + Stabilize lock");
     QCOMPARE(preview.guidingLockLabel(), QString("Guiding + Stabilize lock"));

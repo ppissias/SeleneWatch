@@ -6,6 +6,7 @@
 #include <QtCore/QSize>
 #include <QtCore/QString>
 
+#include <algorithm>
 #include <optional>
 #include <vector>
 
@@ -16,9 +17,8 @@
 enum class StackRealignMode
 {
     Off,
-    FeatureBox,     // one shift and rotation from a drawn box
-    AutoMultiPoint, // one shift and rotation from many points
-    Tiles           // the same, then every part of the picture by itself
+    FeatureBox, // one shift and rotation of the whole picture, from a drawn box
+    Tiles       // Multi-point (tile alignment): every part of the picture by itself
 };
 
 // One value that travels unchanged from the window to the preview, the export
@@ -27,10 +27,15 @@ enum class StackRealignMode
 struct StackAlignment
 {
     static constexpr int kMaxPoints = 2000;
-    static constexpr int kFewestPoints = 3; // below it a stack keeps its saved alignment
+    static constexpr int kFewestPoints = 3;
+
+    // How many of the reference's usable points a stack must find again. With
+    // fewer it keeps its saved alignment: when most points find nothing, as in a
+    // strongly turned or clouded stack, the few that do are often wrong (Feature-138).
+    [[nodiscard]] static constexpr int pointsNeeded(int usable) { return std::max(kFewestPoints, (usable + 3) / 4); }
 
     StackRealignMode mode{StackRealignMode::Off};
-    bool allowRotation{true}; // tile alignment always follows rotation
+    bool allowRotation{true}; // for the feature box; tile alignment always follows rotation
     std::optional<QRect> featureBox;
     // No point's square may touch one of these, a point placed by hand included.
     std::vector<QRect> exclusionZones;
@@ -45,7 +50,7 @@ struct StackAlignment
     std::optional<std::vector<QPoint>> placedPoints;
 
     [[nodiscard]] bool operator==(const StackAlignment&) const = default;
-    [[nodiscard]] bool usesPoints() const { return mode == StackRealignMode::AutoMultiPoint || mode == StackRealignMode::Tiles; }
+    [[nodiscard]] bool usesPoints() const { return mode == StackRealignMode::Tiles; }
 
     [[nodiscard]] QJsonObject toJson() const;
     [[nodiscard]] static StackAlignment fromJson(const QJsonObject& object);

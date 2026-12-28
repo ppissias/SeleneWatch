@@ -55,7 +55,7 @@ struct TimelapseStatus
     double lastShiftX{0};
     double lastShiftY{0};
     double lastRotationDeg{0};
-    // Feature-96, with "Align tiles in each burst": "tiles", or why not.
+    // Feature-96, with "Multi-point alignment in each burst": "multi-point", or why not.
     QString lastBurstAlignment;
     QImage latestThumbnail;
 

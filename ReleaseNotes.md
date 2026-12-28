@@ -18,7 +18,7 @@ This release is mostly about **lunar impact flashes**: finding fainter ones, kno
 - **Watch lunar flashes together (experimental).** Observers at different places tell each other about a flash within seconds, and each station can look for it in its own frames. So far this has only been validated in simulations, not in a real field test with many observers.
 - **Your AI agent can set up the watch (experimental).** It looks through the camera, sets exposure, guiding and detection, and tries them. You start the watch yourself. So far this has only been tried with a simulated camera.
 - **Practise indoors.** A simulated camera shows the Moon as your own telescope would. It can also show the stars, so that you can practise a whole polar alignment at your desk.
-- **Steadier, sharper lunar time-lapses.** **Tile alignment** puts each part of the Moon in place by itself. On a two-hour session less than half of the shake was left.
+- **Steadier, sharper lunar time-lapses.** **Multi-point (tile alignment)** puts each part of the Moon in place by itself. On a two-hour session less than half of the shake was left.
 
 For real mounts, the **polar alignment assistant** and the new **Go to the Moon** are still under test and stay switched off.
 
@@ -80,8 +80,8 @@ So far this has only been validated in simulations, not in a real field test wit
 
 ### Time-lapses of the Moon
 
-- **Tile alignment (Moon)** in **Process time-lapse** matches many small squares of ground and bends each part of a stack onto the reference. The air moves each part of the Moon differently, and one shift for the whole picture leaves its parts shaking. On a two-hour session the shake fell from 0.45 to 0.17 pixels. You can add and remove alignment points by hand and draw several exclusion zones. [Improving it afterwards](MANUAL.md#improving-it-afterwards)
-- **Align tiles in each burst** does the same inside each burst while you capture, for sharper stacks. In three recordings it kept 30 to 37% more fine detail. Stacking takes longer. Off until you turn it on.
+- **Multi-point (tile alignment)** in **Process time-lapse** matches many small squares of ground and bends each part of a stack onto the reference. The air moves each part of the Moon differently, and one shift for the whole picture leaves its parts shaking. On a two-hour session the shake fell from 0.45 to 0.17 pixels. You can add and remove alignment points by hand and draw several exclusion zones. It replaces **Auto multi-point**, which gave the whole picture one shift and turn; **Feature box** still does that. A stack that finds fewer than a quarter of its points, for example behind a cloud, keeps the alignment of the capture, and the result names it. [Improving it afterwards](MANUAL.md#improving-it-afterwards)
+- **Multi-point alignment in each burst** does the same inside each burst while you capture, for sharper stacks. In three recordings it kept 30 to 37% more fine detail. Stacking takes longer. Off until you turn it on.
 - **Rebuild stacks from raw SER…** makes the stacks again from a session with saved raw bursts.
 - **Show alignment points** in **Process time-lapse** takes the points and the exclusion zones off the previews, so that you can judge the sharpening. The alignment uses them all the same.
 - **A report for each Moon time-lapse:** how high and how far the Moon was, how its size changed, calculated and measured in the pictures, and the first and last picture to compare.
@@ -111,6 +111,7 @@ So far this has only been validated in simulations, not in a real field test wit
 
 - **Lock coverage in the nightly report.** The report said that guiding had held the Moon 0% of the time, even when it had held it all night, and it never counted a lost lock. Both numbers are now right.
 - **Burnt-out ground in RAW16.** Cameras with 12 bits burn out slightly below the highest value of a 16-bit file. **Measure** showed 0% burnt out there, and a lock box could be set on ground without any detail.
+- **The legend of the preview flickered** while stabilization was on. It now always lists the automatic box and the excluded edge.
 - **Switching to a Sky watch in Preview.** With stabilization on, the Moon watch's settings stayed at work while the window showed those of the Sky watch.
 - **What is being saved.** The badge at the top right now names the event clips and the recording of every frame separately, and says so when a recording has failed.
 

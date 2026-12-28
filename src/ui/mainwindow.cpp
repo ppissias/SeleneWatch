@@ -2274,6 +2274,7 @@ void MainWindow::renderTimelapseViewport()
     ui_->previewWidget->setLockBoxes({}, {}, false);
     ui_->previewWidget->setAutoStabilizeBox(std::nullopt);
     ui_->previewWidget->setStabilizedBorderShift(QPointF(0.0, 0.0));
+    ui_->previewWidget->setStabilizationLegend(false);
     ui_->previewWidget->setAnchorBox(std::nullopt);
 
     if (!timelapseStackStrip_ || timelapseStackStrip_->stackCount() == 0)
@@ -4624,19 +4625,15 @@ void MainWindow::updateStabilizeReadout(const DetectionSummary& summary)
             && summary.stabilizationSource == StabilizationSource::GuidingBox;
         ui_->previewWidget->setGuidingLockLabel(stabUsesGuidingBox
             ? QStringLiteral("Guiding + Stabilize lock") : QStringLiteral("Guiding lock"));
-        if (showAutoBox)
-        {
-            const QString label = summary.stabilizationMethod == StabilizationMethod::DiskCentroid
-                ? "Auto stabilize (disk)" : "Auto stabilize";
-            ui_->previewWidget->setAutoStabilizeBox(
-                QRectF(summary.stabilizationLockX, summary.stabilizationLockY,
-                    summary.stabilizationLockWidth, summary.stabilizationLockHeight),
-                label);
-        }
-        else
-        {
-            ui_->previewWidget->setAutoStabilizeBox(std::nullopt);
-        }
+        const std::optional<QRectF> autoBox = showAutoBox
+            ? std::optional<QRectF>(QRectF(summary.stabilizationLockX, summary.stabilizationLockY,
+                summary.stabilizationLockWidth, summary.stabilizationLockHeight))
+            : std::nullopt;
+        ui_->previewWidget->setAutoStabilizeBox(autoBox,
+            summary.stabilizationMethod == StabilizationMethod::DiskCentroid ? "Auto stabilize (disk)" : "Auto stabilize");
+        // Also while the lock is lost for a moment, behind a cloud for example.
+        ui_->previewWidget->setStabilizationLegend(!atlas && tlViewMode_ == TimelapseViewMode::Live
+            && enabled && showLocks && summary.stabilizationState != StabilizationState::Off);
         ui_->previewWidget->setStabilizedBorderShift(showStabilizeOverlay
             ? QPointF(summary.stabilizationDx, summary.stabilizationDy) : QPointF(0.0, 0.0));
     }

@@ -98,10 +98,6 @@ private:
     // and keeps the automatic choice from replacing it afterwards.
     void showReferenceForEditing();
     void afterPointEdit();
-    void loadAlignmentChoices();
-    // Takes over the choices of an earlier result. False, with the reason, when
-    // its reference is not among these stacks.
-    bool applyAlignmentChoices(const ProcessingRecord& record, QString& error);
     [[nodiscard]] int effectiveRealignRefIndex() const;
     [[nodiscard]] const FitsImage* ensureBestRawLoaded();
     [[nodiscard]] const FitsImage* ensureLoadedSharpened(int idx);
@@ -217,7 +213,6 @@ private:
     QToolButton* undoPointsBtn_{nullptr};
     QToolButton* clearPointsBtn_{nullptr};
     QToolButton* automaticPointsBtn_{nullptr};
-    QToolButton* loadChoicesBtn_{nullptr};
     QSpinBox* autoPointCount_{nullptr};
     QSpinBox* autoPointSpacing_{nullptr};
     QSpinBox* autoPointRectangleSize_{nullptr};

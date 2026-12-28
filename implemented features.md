@@ -112,6 +112,8 @@ Features 95, 98, 100, 101 and 124 to 132 were moved here on 28 December 2026 wit
 - [Feature-134 — Clearer observing report wording, and Flash Analysis instead of flash worksheet](#feature-134--clearer-observing-report-wording-and-flash-analysis-instead-of-flash-worksheet)
 - [Feature-135 — Flash evidence for faint finds](#feature-135--flash-evidence-for-faint-finds)
 - [Feature-137 — Closing a watch, and coordinates after a cloud](#feature-137--closing-a-watch-and-coordinates-after-a-cloud)
+- [Feature-138 — One multi-point alignment for time-lapses](#feature-138--one-multi-point-alignment-for-time-lapses)
+- [Feature-139 — A steady legend while stabilization runs](#feature-139--a-steady-legend-while-stabilization-runs)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -10396,3 +10398,59 @@ The four refinements below are recommendations for implementation. They leave th
 **Left as it is.** The search keeps the first sum of three frames that reaches 7. A flash that begins on the second of them is then scored with one frame without light, and the page shows that: +0.8, +6.8 and +5.6 σ in one trial. The light curve's noise and level come from the frames before the trigger. In a find over three frames, two of these already hold its light. In the clips tried here that is 2 of 149 frames.
 
 **Not tried:** a real watch at the telescope, and pages of a colour camera beyond the automatic tests.
+
+## Feature-138 — One multi-point alignment for time-lapses
+
+**Built for 2026.12-04 (28 December 2026).** The maintainer asked whether the whole-image method was still of use, and found the names hard to understand.
+
+### How it fits
+
+1. **What the observer gets.** Fewer choices with clear names. **Re-align** offers **Off**, **Feature box**, which moves the whole picture, and **Multi-point (tile alignment)**, which puts each part in place by itself.
+2. **Where it joins.** Only the processing of saved stacks and names in the Time-lapse panel. It removes code and adds one rule to the tile alignment of Feature-96.
+3. **The list.** *Evidence:* the capture, the saved stacks and `timelapse.txt` stay as they were. A stack that cannot be aligned with confidence is named and not bent. *Output:* the time-lapse report and the documents use the new name. *Settings:* the saved choice in the Time-lapse panel keeps its key. The other rows do not apply.
+4. **Simpler.** The feature itself is the simplification.
+
+### Decisions of the maintainer
+
+1. **Whole image, multi-point (Moon)** is removed.
+2. **Tile alignment (Moon)** is called **Multi-point (tile alignment)**. **Feature box** keeps its name, and its tooltip says that it moves the whole picture.
+3. **Align tiles in each burst** is called **Multi-point alignment in each burst**.
+4. **Load from a result…** is removed. To make another video from a result, **Rebuild video only** is enough. To sharpen again, **Save re-aligned FITS stacks** gives stacks that need no second alignment. Only points and zones drawn by hand must be drawn again. `processing.json` still records them.
+5. A stack that finds fewer than 3 of its points, or fewer than a quarter, keeps the alignment of the capture, stays in the video and is named at the end.
+
+### What was measured
+
+Three stacks of a real Moon time-lapse of 114 stacks were compared with its reference. What was left after the alignment, middle value in pixels:
+
+| Method | Stack 5 | Stack 60 | Stack 105 |
+| --- | ---: | ---: | ---: |
+| Feature box | 0.60 | 0.29 | 1.09 |
+| Whole image, multi-point | 0.45 | 0.24 | 1.04 |
+| Multi-point (tile alignment) | 0.19 | 0.16 | 0.35 |
+
+Copies of these stacks were then shifted and turned. Shifts of up to 150 px worked with every method. Turns of 8° to 10° made each method fail on one stack or another, and at 12° all failed. The tile alignment used 2%, 4% and 18% of its points in the cases where it failed, and nothing said so. In the real time-lapse, no stack used less than 62%. The limit of a quarter lies between the two.
+
+A second test turned six stacks of the same night by up to 12° both ways, with five distances between the points:
+
+- **Automatic distance (24 px) and 32 px:** no wrong result went unnoticed. The wrong ones used at most 18% of their points, the right ones at least 85%. The first turn that failed was 8°.
+- **48 px and more:** 13 of the 98 wrong results passed the limit, with 25 to 52% of their points, all turned by 6° or more.
+
+A third test shifted and turned the same stacks together, 210 copies with the automatic distance. Shifts of up to 25 px with turns of up to 5° were all right. With 40 or 60 px and a turn of 3° to 5°, 14 results were wrong; 13 were noticed, and one passed with 33% of its points. A higher limit would catch such cases too, but would refuse more stacks that are partly behind a cloud. The maintainer decided on a quarter.
+
+The maintainer has only one Moon time-lapse, so all of this rests on one night.
+
+### Checked
+
+New test: a stack mostly behind a cloud and one turned by 25° stay as they were saved, a half-clouded one is aligned, and the clouded one is in the video and in the list of names. The tests of the removed method now run with the tile alignment where they still make sense.
+
+On a copy of the real time-lapse, all 114 stacks were aligned as before: the shake fell from 0.45 to 0.18 px, and no stack was refused. A copy of one stack, turned by 12° and added to nine others, found 22 of 946 points, stayed as it was and was named in the window.
+
+## Feature-139 — A steady legend while stabilization runs
+
+**Built for 2026.12-04 (28 December 2026), as the maintainer proposed.** In the corner legend of the preview, **Stabilized edge (excluded)** came and went all the time.
+
+**Cause.** The excluded edge is drawn from a shift of half a pixel. With a steady mount, the air moves the Moon by about that much, so the entry appeared and disappeared, and the legend changed its height.
+
+**How it fits.** Display only, in the preview of the main window. While the stabilization runs, the legend lists the automatic box and the excluded edge, whether or not they are drawn at that moment, and also while the hold is lost behind a cloud. With a guiding box, its own entry takes the place of the automatic box. **Show guiding / stabilization lock** hides the legend as before. The shaded edge on the picture still shows exactly what is excluded.
+
+**Checked.** Tests: the legend is the same picture for a shift just below and just above half a pixel and without the automatic box, and it goes when the stabilization is switched off.

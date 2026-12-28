@@ -85,6 +85,12 @@ public:
     // Zero disables border shading.
     void setStabilizedBorderShift(QPointF frameShift);
     [[nodiscard]] QPointF stabilizedBorderShift() const { return stabilizedBorderShift_; }
+    // While the detection is stabilized, the legend keeps its entries for the
+    // automatic box and the excluded edge, whether or not they are drawn right
+    // now. The shift swings around the half pixel from which an edge is drawn,
+    // and a legend that came and went with it would flicker (Feature-139).
+    void setStabilizationLegend(bool shown);
+    [[nodiscard]] bool stabilizationLegend() const { return stabilizationLegend_; }
     // Frame coordinates. Optional lunar constant anchor or re-align feature box.
     void setAnchorBox(std::optional<QRect> anchor, QString label = {});
     [[nodiscard]] QString anchorBoxLabel() const { return anchorBoxLabel_; }
@@ -196,6 +202,7 @@ private:
     std::optional<QRectF> autoStabilizeBox_;
     QString autoStabilizeLabel_;
     QPointF stabilizedBorderShift_{0.0, 0.0};
+    bool stabilizationLegend_{false};
     std::optional<QRect> anchorBox_;
     QString anchorBoxLabel_;
     std::vector<QRect> controlPoints_;

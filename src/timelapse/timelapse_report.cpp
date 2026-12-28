@@ -295,8 +295,7 @@ QString alignmentText(const std::optional<ProcessingRecord>& record)
 {
     switch (record ? record->alignment.mode : StackRealignMode::Off)
     {
-    case StackRealignMode::Tiles: return "Every part of the picture by itself (tiles)";
-    case StackRealignMode::AutoMultiPoint: return "Shift and turn, from many points";
+    case StackRealignMode::Tiles: return "Multi-point (tile alignment): every part of the picture by itself";
     case StackRealignMode::FeatureBox: return "Shift and turn, from a drawn box";
     case StackRealignMode::Off: break;
     }

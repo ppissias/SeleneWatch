@@ -930,7 +930,7 @@ void TimelapseSession::processBurst(BurstJob& job)
         status_.lastRotationDeg = aligned.rotationDeg;
         status_.lastProcessingSeconds = procSec;
         status_.lastBurstAlignment = !config_.settings.alignTiles ? QString()
-            : tilesNotUsed.isEmpty() ? QString("tiles") : "one shift per frame (" + tilesNotUsed + ")";
+            : tilesNotUsed.isEmpty() ? QString("multi-point") : "one shift per frame (" + tilesNotUsed + ")";
         status_.latestThumbnail = thumb;
         status_.cloudWarning = cloudDrop;
         if (procSec > config_.settings.intervalSeconds * 0.9)
