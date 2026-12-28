@@ -14,7 +14,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-100 — A search for faint flashes](#feature-100--a-search-for-faint-flashes) | Built, and on by default since [Feature-112](implemented%20features.md#feature-112--three-checks-side-by-side-and-one-recording-for-each-flash): Monitoring also searches the whole picture for flashes too faint for the detection and lists them in the nightly report. Open: a whole night at the telescope, and candidates in Watch together. |
 | Future enhancements | [Feature-101 — A Python client for group watches](#feature-101--a-python-client-for-group-watches) | Built: one Python file, with examples, for people who want to take part in Watch together with their own program. Open: a first user and a real watch. |
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Built with [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch): the prompt for a question. Proposal: commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
-| Future enhancements | [Feature-124 — A simulated sky for the polar alignment assistant](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant) | **Built**, and part of 2026.12-04: the whole polar alignment can be practised with drawn stars and a telescope simulator. |
+| Future enhancements | [Feature-124 — A simulated sky for the polar alignment assistant](#feature-124--a-simulated-sky-for-the-polar-alignment-assistant) | **Built**, and part of 2026.12-04: the whole polar alignment can be practised with drawn stars and a mount simulator. |
 | Future enhancements | [Feature-125 — Polar errors up to 15°, in two steps](#feature-125--polar-errors-up-to-15-in-two-steps) | **Built**, and part of 2026.12-04: a rough step with the whole tripod before the knobs, and the end of the old simulator path. |
 | Future enhancements | [Feature-126 — Faint finds like all other finds](#feature-126--faint-finds-like-all-other-finds) | **Built**, and part of 2026.12-04: every find of the faint search gets a full clip, and a group hears of it. Open: a whole night at the telescope. |
 | Future enhancements | [Feature-127 — Exposure and gain during a polar alignment](#feature-127--exposure-and-gain-during-a-polar-alignment) | For 2026.12-04: both can be changed in the run window and the knob window, because the main window is locked meanwhile. |
@@ -24,6 +24,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-131 — Get ready for a flash watch](#feature-131--get-ready-for-a-flash-watch) | **Built**, for 2026.12-04. A button in the **Flashes** panel opens a list of the preparations, with a mark and the measured value for each. |
 | Future enhancements | [Feature-132 — The coordinates stay with the watch](#feature-132--the-coordinates-stay-with-the-watch) | **Built**, for 2026.12-04. Coordinates found in Preview are found again after **Start monitoring**, and the nightly report gives the place of each flash. |
 | Known issues | [Feature-133 — Hot pixels in the faint search, and how faint finds appear in clips](#feature-133--hot-pixels-in-the-faint-search-and-how-faint-finds-appear-in-clips) | **Proposed**: stop permanent sensor hot pixels from leaking through the faint search when the Moon drifts, and clearly separate joined faint finds from live detector triggers in overviews, frame comparisons and event pages. |
+| Future enhancements | [Feature-134 — Clearer observing report wording, and Flash Analysis instead of flash worksheet](#feature-134--clearer-observing-report-wording-and-flash-analysis-instead-of-flash-worksheet) | **Proposed**: rename "flash worksheet" to **Flash Analysis** (decided by the maintainer) and clean up confusing counts, verdicts, raw dumps and jargon across the observing report and event pages. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1775,7 +1776,7 @@ These recent areas were read closely and showed no actionable observer-facing bu
 | Camera | `SimulatedCameraApi`: five sensors, exposure, gain, noise, region, `ZwoSource` behind it | A choice **Picture: Moon / Stars** in its panel |
 | Picture | `SimulatedSky` makes a map of the light once and then moves, blurs and exposes it for each frame | A second maker of such a map, for stars, in a file of its own |
 | Stars | The star catalogue that comes with ASTAP, on the observer's computer. The assistant needs a solver anyway | A reader for its files. Nothing is copied into SeleneWatch |
-| Mount | The ASCOM telescope simulator, or the one of EQMOD, chosen under **Guiding** and moved by the assistant itself | Nothing. Our own simulated mount takes only guide pulses and is not enough |
+| Mount | The ASCOM mount simulator, or the one of EQMOD, chosen under **Guiding** and moved by the assistant itself | Nothing. Our own simulated mount takes only guide pulses and is not enough |
 | Direction | `TelescopeFollower` reads where the simulator points, but works out only how far that is from the Moon | The hour angle as well, and the crooked axis: the mount believes that it stands perfectly, and the camera looks along the axis as it really stands |
 | Knobs | The adjustment window, which says how far to turn | Two simulated knobs, altitude and azimuth |
 | Assistant | Complete, but switched off, and it refuses test pictures | One exception, for this simulation only |
@@ -1825,7 +1826,7 @@ Star fields were drawn with a small program outside the repository, from the D50
 - Every solution was within 0.05″ of the true centre, and the scale within 0.02%. ASTAP needed at most 0.2 s.
 - The last row may also hold for a real telescope: such a small field may be too small for ASTAP. This is worth a line in the manual, once it has been checked with a real picture.
 - The solver uses the same catalogue as the drawing. That is no weakness here: the assistant is tested, not ASTAP.
-- **The ASCOM telescope simulator** went to pole home (hour angle −5.998 h, declination 89.95°), reports a German mount, slews while the program waits, and predicts the same side of the pier for places on the near side of the meridian. The assistant itself has not been tried with it. The run with the EQMOD simulator worked in December, with invented solutions.
+- **The ASCOM mount simulator** went to pole home (hour angle −5.998 h, declination 89.95°), reports a German mount, slews while the program waits, and predicts the same side of the pier for places on the near side of the meridian. The assistant itself has not been tried with it. The run with the EQMOD simulator worked in December, with invented solutions.
 
 ### Decisions to note
 
@@ -1854,7 +1855,7 @@ Each step can be used by itself.
 
 #### What was built for steps 3 and 4
 
-- **The exception.** With the testing tools, the simulated camera, **Picture: Stars** and a telescope simulator under **Guiding**, the **Polar alignment** button works and opens the assistant as **Simulation**. In every other case it stays grey, and with the testing tools on its tooltip says what is missing.
+- **The exception.** With the testing tools, the simulated camera, **Picture: Stars** and a mount simulator under **Guiding**, the **Polar alignment** button works and opens the assistant as **Simulation**. In every other case it stays grey, and with the testing tools on its tooltip says what is missing.
 - **No real mount can move.** The run asks for all of this again before every slew and ten times a second in between. It also asks the connected mount itself whether it is a simulator, by the driver that it was connected with and not by what the window shows. A simulated run solves only simulated frames, and a real run only real ones.
 - **One flag in the plan** (`PolarPlan::simulated`) goes through the whole run. It changes the words, and it leaves out the check of the Sun. Nothing else differs from a run with a real mount.
 - **Prepare the simulator** was not in the proposal. A run starts at pole home, and the ASCOM simulator starts somewhere else, with another place and without tracking. The button gives it the observer's place, switches its tracking on and turns it to pole home. The simulator keeps that place. The windows wait three seconds after it: with its new place the simulator can seem to be home before it starts to move, and a run that began in that moment was refused once in the tests.
@@ -1912,7 +1913,7 @@ The window shows whole arcminutes and the knobs turn by whole arcminutes, so 0�
 | When? | Now, on a branch of its own, so that 2026.12-04 can be published without it (27 December 2026) |
 | Is it part of a release, or only a tool for development? | Part of 2026.12-04: merged into `main` before the release, and all tests run again (27 December 2026, later the same day). It needs the testing tools. One constant, `kPolarSimulationEnabled`, can take it out |
 | Remove the old "EQMOD simulator" path of the run window? | Yes, and its tests move to the practice (28 December 2026, [Feature-125](#feature-125--polar-errors-up-to-15-in-two-steps)) |
-| When does SeleneWatch open the telescope simulator? | Only after **Connect** (28 December 2026). Before, choosing the simulated camera was enough: the simulator's window appeared although no mount was connected. The line in the camera's panel says to press **Connect**, and the stars are seen only after it |
+| When does SeleneWatch open the mount simulator? | Only after **Connect** (28 December 2026). Before, choosing the simulated camera was enough: the simulator's window appeared although no mount was connected. The line in the camera's panel says to press **Connect**, and the stars are seen only after it |
 
 ## Feature-125 — Polar errors up to 15°, in two steps
 
@@ -1975,7 +1976,7 @@ The percentages come from a calculation of 96 plans for each size of the error, 
 - **More room in the run window.** The checklist of the start is hidden while the run goes on.
 - **The solver searches from the expected place outwards:** 30° in the run and the rough step, 8° in the fine step. The boxes **Search blind on retry** and **Search within 3°…** are gone.
 - **The simulated mount** can be set up to 15° off, and its knobs also turn by 1°.
-- **The old "EQMOD simulator" path is gone,** with the guider's second way to a mount. Its tests now run on the path that the observer uses. The checks of the slew commands with the ASCOM telescope simulator stayed.
+- **The old "EQMOD simulator" path is gone,** with the guider's second way to a mount. Its tests now run on the path that the observer uses. The checks of the slew commands with the ASCOM mount simulator stayed.
 
 **Measured with calculated views,** without camera and solver: three latitudes (50° and 28° north, 35° south), three and five views, thirteen errors up to 14.9°, six plans each. The assistant found each error within 0.05′, and at most 0.04′ was left.
 
@@ -2179,7 +2180,7 @@ The other rows do not apply.
 
 **4. What could be left out.** Finding the Moon's centre in the picture and centring it; alt-azimuth mounts; other targets. A search for the Moon by moving about is not planned at all.
 
-**How it can be tested without a telescope:** with the drawn stars and the ASCOM telescope simulator. After the slew the stars are solved once more, and the middle of the picture must be where the Moon is.
+**How it can be tested without a telescope:** with the drawn stars and the ASCOM mount simulator. After the slew the stars are solved once more, and the middle of the picture must be where the Moon is.
 
 ### What was built for Feature-129
 
@@ -2196,14 +2197,14 @@ The other rows do not apply.
 
 - **It is built for real mounts too.** One switch in the code, `kMoonSlewEnabled`, opens it for them. It is off in the release, until somebody has tried it on a real mount.
 - **The switch is on until the real release.** The maintainer wants to try the button on a real mount or a simulator with the normal program, and "not a separate test release just for me". Packages made meanwhile have it on too. On the maintainer's word it goes off, with the note that it is still under test, and the packages are built again. ([How it is switched off](DEVELOPER.md#versioning))
-- **Practice is open to everybody,** as with the polar alignment: drawn stars and a telescope simulator, with the testing tools on.
+- **Practice is open to everybody,** as with the polar alignment: drawn stars and a mount simulator, with the testing tools on.
 - **The mount may change its side of the pier,** and the warning says so.
 
 The questions were:
 
 | Question | Proposal |
 | --- | --- |
-| For which mounts at first? Until now nobody has tried a slew of SeleneWatch on a real mount, and the polar alignment stays switched off for that reason. | The same rule: telescope simulators for everybody, and a real mount in a test version for the maintainer. After a good night it is switched on for all. |
+| For which mounts at first? Until now nobody has tried a slew of SeleneWatch on a real mount, and the polar alignment stays switched off for that reason. | The same rule: mount simulators for everybody, and a real mount in a test version for the maintainer. After a good night it is switched on for all. |
 | May the mount change its side of the pier? The polar alignment refuses this. | Yes, and the warning says so in large type. Without it, the Moon could often not be reached. |
 
 ## Feature-130 — Large cameras without lost frames
@@ -2529,6 +2530,119 @@ Before release, repeat the [drawn flashes on real lunar clips](docs/three-search
   - Direct regression test of `shapeAt()` on a permanent sensor defect that cancels in unshifted sensor coordinates: assert it never passes as `Possible`.
 - **Real-clip / simulator check:** Re-run `FaintFlashSearch` on existing real lunar clips (verifying sensitivity from `docs/three-searches.md` does not regress) and on a drifting simulated ASI533MM session (verifying 0 hot-pixel false finds, 0 `writer busy` drops from hot pixels, and 0 skipped frames at 6–9 MP).
 - **Report & overview tests:** Mixed clip with 1 automatic trigger + 1 joined faint find + 1 held faint find: verify `00_overview.png` reticle rendering, `comparison-*.png` title, and `event-NNNN.html` section separation.
+
+## Feature-134 — Clearer observing report wording, and Flash Analysis instead of flash worksheet
+
+**Status: proposed (28 December 2026); rename to Flash Analysis decided by the maintainer.** Raised by the maintainer while reading an observing report: why `flash-1.html` is still called a "flash worksheet", what to rename it to, and an overall review of the report's wording for clarity.
+
+### Findings
+
+#### 1. Why `flash-1.html` is called a "flash worksheet" (and why the name is outdated)
+
+Originally (`implemented features.md`), `flash-1.html` was an interactive browser form where the observer manually typed reference-star magnitudes, adjusted reviewed start/end frames, marked three lunar landmarks by hand, and saved the modified HTML back to disk. During the report redesign (18 December 2026), all manual review controls were removed and the light curve, neighbour analysis, and offline NASA lunar plate solve became automatic.
+
+Inside `flash-1.html` itself (`src/recording/flash_review.html`), the heading is already **`Lunar flash candidate`** — the word "worksheet" appears only once in a fallback note. The term survives in user-facing labels across:
+- `src/recording/report_cards.cpp` (`Flash worksheet N`, `Open worksheet`, `Flash worksheets: ...`, `N flash worksheets`, `best worksheet peak`, `The worksheet shows the crater names...`, `The worksheet has every frame`)
+- `src/recording/nightly_report.cpp` (Collaborative Watch table column `Worksheet` and link `Open worksheet`)
+- `src/recording/flash_photometry.cpp` (`event.txt` summary note `N candidate worksheets`)
+- `src/recording/flash_review.html` (fallback text `Aligned surface tiles were not stored in this worksheet.`)
+- `src/ui/batch_scan_dialog.cpp` (`Try offline lunar plate solving on flash worksheets` and tooltip)
+- `src/ui/detection_panel.cpp` (tooltip mentioning `saved flash worksheets`)
+- `src/cli/cli_options.cpp` (`--no-lunar-solve` help text)
+- `MANUAL.md`, `README.md`, and `FLASH_DETECTION.md`
+
+To avoid breaking existing sessions or external tools, on-disk filenames (`flash-1.html`) and structured keys (`worksheet_path` in `collab_summary.json` / CSV, `flash_support_1` in `event.txt`) stay unchanged; only user-facing wording changes.
+
+#### 2. High-impact report wording issues
+
+1. **Mismatched counts right above each other on `report.html`** (`src/recording/nightly_report.cpp`):
+   - The top stats bar counts journal totals (e.g. **`5 Automatic triggers`** including 1 unsaved trigger), while the **All events** filter button directly below counts saved triggers only (**`4 triggers`**). Without labelling the split (e.g. `4 saved, 1 unsaved`), the two numbers look contradictory.
+   - The top stats bar counts **`Faint finds with a clip`** including `held` finds that matched live triggers (e.g. `13`), while the **Faint search** filter button counts only `kind=faint` clip entries (`10 finds`). Both should use a consistent basis or explain the difference.
+   - Singular/plural bug: **`1 Unsaved or unresolved triggers`** always prints plural "triggers".
+2. **Misleading `review neighbouring light` fallback on test signals and partial clips** (`src/recording/report_cards.cpp`):
+   - In `flashTag()`, a strong candidate with **bright** neighbouring light fails the `high-confidence candidate` check whenever `contains_test_signal == "yes"` or `complete != "yes"` and silently falls through to **`review neighbouring light`**, even when the neighbouring frames clearly rise and fade.
+   - Keep the neighbour-light verdict true to what the neighbour check measured (e.g. `strong neighbouring light` / `weak neighbouring light` / `no clear neighbouring light`), letting `test signal` or `partial` explain why it is not in **High confidence** (or labelling it explicitly, e.g. `strong candidate (test signal)`).
+   - Rename the **`Flash worksheets: ...`** verdict line to **`Neighbour check: ...`**, since it reports the neighbour-frame verdict rather than a count of analysis pages.
+3. **Mixed scale in `Flash support: bright / weak / low`** (`src/recording/report_cards.cpp`):
+   - "bright" and "weak" describe brightness while "low" describes a level, and "Flash support: low" reads awkwardly. Because this field reports supporting light in adjacent frames (±1 to ±3), **`Neighbour support: strong / weak / none`** (or `low`) is clearer.
+4. **Raw `w32tm` command dump in Setup → Timing & stream health** (`src/recording/nightly_report.cpp`):
+   - The `Clock check` table row currently prints the entire raw `windows_time='status: Leap Indicator: ... ReferenceId: ... (source IP: ...)'` diagnostic string inside the Setup card, making the card huge and exposing the NTP server IP address.
+   - Replace it with a concise one-line summary (e.g. `Synced (Windows Time, stratum 5) · NTP offset +35 ms (±105 ms)`), leaving the raw text in `candidates.txt` (or a collapsed `<details>`).
+5. **Two different `σ` measurements on one summary line** (`src/recording/report_cards.cpp`):
+   - Event lines currently read `1 trigger on 1 frame · strongest 7.1 σ · 2 finds of the faint search, score 8.0 · 3 flash worksheets · ... · best worksheet peak 7.6 σ`, showing detector peak `σ` and aperture photometry peak `σ` without distinguishing them, and printing singular `score 8.0` when `finds > 1` (should say `best score 8.0`).
+   - Clearer: `1 trigger (7.1 σ) · photometry peak 7.6 σ · 215 frames (7.3 s) · complete` (and drop the redundant count of flash analyses when it already equals the triggers/finds).
+
+#### 3. Jargon, formatting and phrasing polish
+
+6. **Raw precision and units:**
+   - **Trigger sigma** (`src/recording/report_cards.cpp`): `7.06273 σ` → `7.1 σ`, matching the rest of the report.
+   - **Trigger timestamp**: raw ISO `2026-12-28T13:24:51.319Z` → readable UTC (`28 Dec 2026, 13:24:51.319 UTC`, or `13:24:51.319 UTC`).
+   - **Exposure & ROI** (`src/recording/nightly_report.cpp`): `34000 us` → `34.0 ms` (when ≥ 1 ms); `ROI x=601 y=603 width=1880 height=1812 in output pixels after binning` → `1880 × 1812 at (601, 603)`.
+   - **Session hero timestamp**: drop `.zzz` milliseconds on the top session heading (`28 Dec 2026, 13:22:53 UTC`), while keeping milliseconds on individual events and triggers.
+7. **Internal or awkward phrasing:**
+   - **`the overview saw activity on 1 frame`** (`src/recording/clip_groups.cpp`): "the overview" refers to `00_overview.png`'s independent clip-only pass, which observers do not know exists. Omit the redundant clause when it agrees with what the detector followed, or call it **`clip-only check saw activity on ...`**.
+   - **`1 flash trigger: 1 unclassified`** (`src/recording/report_cards.cpp`): "unclassified" sounds like an error. Prefer **`1 needs review`** or **`1 single-frame / other`**, and omit the redundant `1 flash trigger:` prefix when there is only 1 trigger.
+   - **`automatic`** in trigger text → **`live detector`** (contrasting clearly with `faint search` and `manual save`).
+   - **Photometry metric labels** (`Peak SNR (annulus)`, `3σ photometric range`, `Integrated 3σ excess` in `report_cards.cpp` and `flash_review.html`): either keep the exact terms with plain `title` tooltips (explaining "annulus" = surrounding background ring) or simplify to `Peak SNR`, `Frames ≥ 3σ`, `Total excess ≥ 3σ`.
+   - **Faint flashes section** (`src/recording/nightly_report.cpp`):
+     - `"Each has a clip under Events, and a group hears of it like of every other flash."` → `"Each find saves a clip under Events (and is shared with your Watch together group if connected)."`
+     - `"None at a place of its own."` → `"No one-off faint candidates (repeated spots are folded below)."`
+   - **Lunar position note** (`src/recording/report_cards.cpp`):
+     - `"Compared with the NASA LRO maps, with the coordinates found before the flash. The worksheet shows the crater names on the picture: check that they fit."` → `"Matched against NASA LRO maps (using coordinates locked before the flash). Check the crater overlay in the Flash Analysis."`
+   - **Events filter intro** (`src/recording/nightly_report.cpp`): tighten the four-sentence hint into two sentences: `"Related clips are grouped into one event; a moving object tracked over many frames can have a single trigger. Each filter shows events first, then live flash triggers."`
+   - **Faint-list cross-references** (`src/recording/report_cards.cpp`): coordinate with Feature-133 to distinguish a faint find matching a live trigger (`held`) from separate faint finds sharing the clip (`joined`).
+
+### How Feature-134 fits
+
+**1. What the observer gets.** The per-candidate photometry and plate-solve page is named **Flash Analysis** instead of "flash worksheet", and the observing report reads in consistent, plain English without contradictory counters, misleading fallback verdicts, or raw diagnostic walls of text.
+
+**2. Where it joins the picture.** Strictly in report rendering, UI/CLI labels, and documentation — no new threads, settings, or file formats: `src/recording/report_cards.cpp`, `src/recording/nightly_report.cpp`, `src/recording/clip_groups.cpp`, `src/recording/flash_review.html`, `src/recording/flash_photometry.cpp`, `src/ui/batch_scan_dialog.cpp`, `src/ui/detection_panel.cpp`, `src/cli/cli_options.cpp`, `MANUAL.md`, `README.md`, and `FLASH_DETECTION.md`.
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | No raw pixels, timestamps, gaps, SER files, or `event.txt` / CSV field names change. Reports continue to state only what was measured, never guessing identifications. |
+| Test flashes | Fixes the misleading `review neighbouring light` fallback on strong test flashes while keeping `test signal` and `TEST DATA` clearly marked everywhere. |
+| Time | Improves readability of timestamps (session heading without `.zzz`; readable UTC in trigger lines) while keeping millisecond UTC and unknown/estimated timing markers intact. |
+| Modes and watches | Applies to Moon flashes, Moon/Sun shadows, Sky watches, time-lapse transits, and `SeleneWatchCli` batch reports where they share `ReportCards` and `nightly_report`. |
+| Three flash checks | Reconciles the faint-find counters between the top stats bar and the **Faint search** filter button, and coordinates with Feature-133 on separating live triggers from joined faint finds. |
+| All clips | Works identically for older saved clips when their report is regenerated, because `flash-*.html`, `event.txt`, and `collab_summary.json` keys stay backward-compatible. |
+| Group watch | Updates the Collaborative Watch table header and link (`Analysis` / `Open analysis`) in `report.html`; no protocol or server changes. |
+| Output | Updates `report.html`, `events/event-NNNN.html`, `flash-*.html`, UI/CLI labels, `MANUAL.md`, `README.md`, and `FLASH_DETECTION.md` in the same change. |
+| Privacy | Summarizing the `Clock check` row removes raw NTP server IP addresses from the visible Setup card in `report.html` (keeping raw provenance in `candidates.txt`). |
+| Simpler | Drops redundant text (repeating `flash analyses` counts, repeating identical `the overview saw activity` lines, redundant `1 flash trigger:` prefix) rather than adding new banners or controls. |
+
+The rows on place, colour, frame path, window, memory and disk, ending, more than one, and settings do not apply.
+
+**4. What could be left out.**
+- Photometry metric labels (`Peak SNR (annulus)`, `3σ photometric range`, `Integrated 3σ excess`) can stay verbatim with hover tooltips if observers already recognize them from `flash-1.html` and the CSV headers.
+- Reformatting `Exposure` / `ROI` and tightening prose in `clip_groups.cpp` can be deferred if we want a minimal pass limited to the **Flash Analysis** rename plus the 5 high-impact clarity fixes.
+
+### Decisions of the maintainer on Feature-134
+
+| Question | Decision |
+| --- | --- |
+| What should `flash-1.html` ("flash worksheet") be renamed to? | **Flash Analysis** (28 December 2026: "I like Flash Analysis please record this decision as well"). On-disk filenames (`flash-1.html`) and JSON/CSV keys (`worksheet_path`) stay unchanged for compatibility. |
+
+### Open decisions for the maintainer
+
+| Question | Options |
+| --- | --- |
+| **1. Scope of wording pass** | **(Recommended)** Apply the **Flash Analysis** rename together with all items in sections 2 and 3 above. Alternative: rename + the 5 high-impact fixes only, deferring minor phrasing polish. |
+| **2. Photometry metric labels** | Keep **`Peak SNR (annulus)`**, **`3σ photometric range`**, **`Integrated 3σ excess`** with plain-English hover tooltips, **or** simplify the labels directly to **`Peak SNR`**, **`Frames ≥ 3σ`**, **`Total excess ≥ 3σ`**? |
+| **3. Neighbour support label** | Change **`Flash support: bright / weak / low`** to **`Neighbour support: strong / weak / none`** (keeping stored `event.txt` `flash_support_*` values compatible for older clips)? |
+| **4. Timing** | Build alongside Feature-133 for `2026.12-04`, or schedule for the release after `2026.12-04`? |
+
+### Verification plan (once approved)
+
+- **Unit & report tests:** Update string assertions in existing report/UI/CLI test suites (`manual_capture`, `session_record`, `sky_extras`, `ui`, `lunar_atlas`, `flash_ready`), and add regression assertions covering:
+  - Zero remaining user-facing occurrences of `worksheet` in generated `report.html`, `events/event-*.html`, and `flash-*.html` (while `flash-1.html` filenames and `worksheet_path` JSON/CSV keys remain intact).
+  - Consistent trigger and faint-find counts between the stats bar and filter buttons, plus singular `1 Unsaved or unresolved trigger`.
+  - Concise `Clock check` summary in the Setup card without raw `w32tm` dumps or IP addresses.
+  - Strong test-signal flash no longer mislabelled `review neighbouring light`.
+  - Regenerating reports on older saved clips (with legacy `flash_support_*` values and pre-rename `flash-*.html`) succeeds cleanly.
+- **Documentation & link checks:** Update `MANUAL.md`, `README.md`, and `FLASH_DETECTION.md` in the same change and run the `ui` suite's MANUAL anchor check.
 
 ## Ideas not yet proposed
 

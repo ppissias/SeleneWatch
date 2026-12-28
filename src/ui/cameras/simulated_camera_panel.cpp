@@ -60,7 +60,7 @@ SimulatedCameraPanel::SimulatedCameraPanel(std::shared_ptr<SimulatedCameraApi> a
     picture_->setObjectName("simulatedPicture");
     picture_->addItem("Moon", int(SimulatedPicture::Moon));
     picture_->addItem("Stars", int(SimulatedPicture::Stars));
-    picture_->setToolTip("Stars: the star field where a telescope simulator of ASCOM or EQMOD points, at the present time and at your place. "
+    picture_->setToolTip("Stars: the star field where a mount simulator of ASCOM or EQMOD points, at the present time and at your place. "
         "It is drawn from the star database of ASTAP on this PC, and a plate solver can solve it.");
     form->addRow("Picture:", picture_);
     aperture_ = number("Aperture:", "simulatedAperture", 20, 2000, 0, " mm", "The diameter of the simulated telescope. More aperture gives more light and a sharper picture.");

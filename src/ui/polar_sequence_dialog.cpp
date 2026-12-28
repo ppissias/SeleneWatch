@@ -62,7 +62,7 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, std::fu
         layout->addWidget(label);
         return label;
     };
-    auto* title = line(practice ? "Simulation  ·  Only the telescope simulator moves"
+    auto* title = line(practice ? "Simulation  ·  Only the simulator moves"
         : "The telescope will move  ·  Supervised field test","sequenceTitle");
     auto font = title->font();
     font.setBold(true);
@@ -159,7 +159,7 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, std::fu
         prepare_ = new QPushButton("Prepare the simulator");
         prepare_->setObjectName("prepareSimulator");
         prepare_->setAutoDefault(false);
-        prepare_->setToolTip("Gives the telescope simulator your place, switches its tracking on and turns it to pole home.");
+        prepare_->setToolTip("Gives the simulator your place, switches its tracking on and turns it to pole home.");
         connect(prepare_,&QPushButton::clicked,this,[this] {
             if (run_ || done_) return;
             live_.simulation->toPoleHome();

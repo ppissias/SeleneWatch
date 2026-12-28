@@ -344,7 +344,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
         prepare_ = new QPushButton("Prepare the simulator");
         prepare_->setObjectName("prepareSimulator");
         prepare_->setAutoDefault(false);
-        prepare_->setToolTip("Gives the telescope simulator your place, switches its tracking on and turns it to pole home, "
+        prepare_->setToolTip("Gives the simulator your place, switches its tracking on and turns it to pole home, "
             "where an alignment starts.");
         connect(prepare_,&QPushButton::clicked,this,[this] {
             if (!start_) return; // Without a place there is nothing to prepare for.
@@ -645,7 +645,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     startReason_ = paragraph();
     startReason_->setObjectName("startPolarReason");
     planLayout->addWidget(startReason_);
-    planLayout->addWidget(paragraph(simulated_ ? "Only the telescope simulator moves, after you approve each slew."
+    planLayout->addWidget(paragraph(simulated_ ? "Only the simulator moves, after you approve each slew."
         : "The telescope moves after you approve each slew. Stay at the mount, keep clear of "
         "the Sun and keep a way to stop it that does not need the computer."));
 

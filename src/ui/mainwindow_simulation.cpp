@@ -84,7 +84,7 @@ QString MainWindow::simulatorHomeProblem() const
 
 // Called when a source is chosen or started, and then every second while it is the
 // simulated camera, so that a change of the mount under Guiding is followed as well.
-// To ask a telescope simulator starts its program, so that waits for the observer's Connect.
+// To ask a mount simulator starts its program, so that waits for the observer's Connect.
 void MainWindow::followMountInSimulation()
 {
     updateMountTools();
@@ -106,7 +106,7 @@ void MainWindow::followMountInSimulation()
         forgetTelescopeSimulator();
         if (stars)
         {
-            simulatedCamera_->setMountNote("The picture shows sky without stars. For the stars, choose under Guiding a telescope simulator of ASCOM or EQMOD. "
+            simulatedCamera_->setMountNote("The picture shows sky without stars. For the stars, choose under Guiding a simulator of ASCOM or EQMOD. "
                 "The simulated camera never reads a real mount.");
             return;
         }

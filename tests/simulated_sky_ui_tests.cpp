@@ -67,7 +67,7 @@ int threads()
 }
 
 // The window with the simulated camera, a picture of the stars and a mount: "simulated",
-// or the ProgID of a telescope simulator.
+// or the ProgID of a mount simulator.
 struct Dome
 {
     explicit Dome(const QString& mount, double latitude = kLatitude, double longitude = kLongitude)
@@ -324,7 +324,7 @@ void SimulatedSkyUiTest::saysWhyThereAreNoStars()
 {
     {
         const Dome dome("simulated");
-        QTRY_VERIFY2(dome.note().contains("choose under Guiding a telescope simulator"), qPrintable(dome.note()));
+        QTRY_VERIFY2(dome.note().contains("choose under Guiding a simulator of ASCOM or EQMOD"), qPrintable(dome.note()));
     }
     {
         const Dome dome("ASCOM.GS.Sky.Telescope");

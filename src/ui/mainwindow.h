@@ -110,7 +110,7 @@ inline constexpr bool kMoonSlewEnabled = true;
 inline constexpr const char* kMoonSlewDisabledTip =
     "Go to the Moon is still under test and is switched off in this release.";
 
-// Feature-124: both of them with drawn stars and a telescope simulator, beside the
+// Feature-124: both of them with drawn stars and a mount simulator, beside the
 // testing tools. False takes this practice out of a release.
 inline constexpr bool kPolarSimulationEnabled = true;
 
@@ -304,7 +304,7 @@ private:
     void forgetTelescopeSimulator();
     [[nodiscard]] QString starNote() const;
     // Feature-124: whether the polar alignment assistant and Go to the Moon open as practice. They need the
-    // testing tools, the simulated camera with the stars, and a telescope simulator.
+    // testing tools, the simulated camera with the stars, and a mount simulator.
     [[nodiscard]] bool polarPractice() const;
     void simulatorToPoleHome();
     [[nodiscard]] QString simulatorHomeProblem() const;

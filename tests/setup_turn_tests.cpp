@@ -65,7 +65,7 @@ struct Fixture
 };
 } // namespace
 
-// The optional integration case only opens a telescope simulator.
+// The optional integration case only opens a mount simulator.
 // All other tests are local and independent of installed drivers.
 class SetupTest final : public QObject
 {
@@ -793,12 +793,12 @@ private slots:
         }
     }
 
-    // The commands with a telescope simulator of ASCOM or EQMOD. The practice in the
+    // The commands with a mount simulator of ASCOM or EQMOD. The practice in the
     // simulated_sky_ui suite drives the same simulator through whole alignments.
     void telescopeSimulator()
     {
         const auto simulator = qEnvironmentVariable("SELENEWATCH_TEST_ASCOM_SIM");
-        if (!isAscomSimulator(simulator.toStdString())) QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM to a telescope simulator");
+        if (!isAscomSimulator(simulator.toStdString())) QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM to a mount simulator");
         const SimulatorPlace putBack(simulator);
         auto plan = sequencePlan(-30); // Invented: a place in the Atlantic Ocean.
         plan.simulated = true;

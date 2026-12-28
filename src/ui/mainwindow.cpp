@@ -2979,7 +2979,7 @@ void MainWindow::openPolarAlignment()
                 else if (g.mount.slewing) mount += " · Slewing";
                 else if (!g.mount.tracking) mount += " · Tracking off";
                 else if (!g.liveConnection) mount += " · No slew access";
-                else if (practice && !g.mountIsSimulator) mount += " · No telescope simulator";
+                else if (practice && !g.mountIsSimulator) mount += " · Not a simulator";
                 else
                 {
                     mount += " · Tracking";

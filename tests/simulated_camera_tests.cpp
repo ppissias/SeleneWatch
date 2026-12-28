@@ -476,7 +476,7 @@ void SimulatedCameraTest::guidingFindsTheCameraAndHoldsTheMoon()
 {
     QFETCH(QString, simulator);
     QFETCH(bool, automatic);
-    if (simulator == "none") QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM to the ProgID of an installed telescope simulator to run this");
+    if (simulator == "none") QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM to the ProgID of an installed mount simulator to run this");
     auto shared = std::make_shared<SimulatedSky>(maps_);
     SimulatedSkySettings settings = evening_;
     settings.apertureMm = 200;

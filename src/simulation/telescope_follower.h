@@ -8,7 +8,7 @@
 #include <string>
 #include <thread>
 
-// Feature-118: lets the simulated camera follow an ASCOM telescope simulator. A
+// Feature-118: lets the simulated camera follow an ASCOM mount simulator. A
 // thread of its own reads where the simulator points and works out where that leaves
 // the Moon in the picture. The place where it points at first counts as the Moon's.
 // From then on the picture follows guide pulses, slews and a tracking that is off,

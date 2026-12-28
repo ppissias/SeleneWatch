@@ -11,7 +11,7 @@ class QPushButton;
 class QTimer;
 
 // One run on the live connection in Guiding, with a real mount or for practice
-// with a telescope simulator (PolarPlan::simulated). The owner keeps the
+// with a mount simulator (PolarPlan::simulated). The owner keeps the
 // callbacks alive through exec(). The guide thread owns the driver.
 class PolarSequenceDialog final : public QDialog
 {

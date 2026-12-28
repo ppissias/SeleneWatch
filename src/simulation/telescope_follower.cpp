@@ -22,7 +22,7 @@ TelescopeFollower::TelescopeFollower(std::string progId, std::optional<double> l
     , latitudeDeg_(latitudeDeg)
     , longitudeDeg_(longitudeDeg)
 {
-    if (!isAscomSimulator(progId_)) throw std::invalid_argument("The simulated camera follows only telescope simulators, not " + progId_);
+    if (!isAscomSimulator(progId_)) throw std::invalid_argument("The simulated camera follows only mount simulators, not " + progId_);
     thread_ = std::jthread([this](std::stop_token stop) { run(stop); });
 }
 

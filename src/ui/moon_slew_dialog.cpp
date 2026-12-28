@@ -54,7 +54,7 @@ MoonSlewDialog::MoonSlewDialog(MoonPlace place, Guider& guider, std::function<QS
         layout->addWidget(label);
         return label;
     };
-    auto* title = line(practice ? "Simulation  ·  Only the telescope simulator moves" : "The telescope will move by itself", "moonTitle");
+    auto* title = line(practice ? "Simulation  ·  Only the simulator moves" : "The telescope will move by itself", "moonTitle");
     QFont bold = title->font();
     bold.setBold(true);
     title->setFont(bold);
@@ -107,7 +107,7 @@ MoonSlewDialog::MoonSlewDialog(MoonPlace place, Guider& guider, std::function<QS
         prepare_ = new QPushButton("Prepare the simulator");
         prepare_->setObjectName("moonPrepare");
         prepare_->setAutoDefault(false);
-        prepare_->setToolTip("Gives the telescope simulator your place, switches its tracking on and turns it to pole home.");
+        prepare_->setToolTip("Gives the simulator your place, switches its tracking on and turns it to pole home.");
         connect(prepare_, &QPushButton::clicked, this, [this] { live_.simulation->toPoleHome(); });
         layout->addWidget(prepare_, 0, Qt::AlignLeft);
     }

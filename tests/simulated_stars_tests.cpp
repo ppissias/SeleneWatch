@@ -607,7 +607,7 @@ void SimulatedStarsTest::astapSolvesTheField()
 void SimulatedStarsTest::followsATelescopeSimulator()
 {
     const QString simulator = qEnvironmentVariable("SELENEWATCH_TEST_ASCOM_SIM");
-    if (simulator.isEmpty()) QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM to an ASCOM telescope simulator that tracks");
+    if (simulator.isEmpty()) QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM to an ASCOM mount simulator that tracks");
     const TelescopeFollower follower(simulator.toStdString(), kLatitude, kLongitude);
     QTRY_VERIFY_WITH_TIMEOUT(follower.stance(), 15000);
     QTest::qWait(2000);

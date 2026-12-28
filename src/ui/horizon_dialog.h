@@ -26,7 +26,7 @@ class HorizonDialog final : public QDialog
 {
     Q_OBJECT
 public:
-    // simulated: practice with a telescope simulator and drawn stars (Feature-124).
+    // simulated: practice with a mount simulator and drawn stars (Feature-124).
     HorizonDialog(const ObservingSite& site, const QString& clockRecord, QWidget* parent = nullptr, Guider* guider = nullptr,
         bool simulated = false);
     // mountReady: connected, equatorial, unparked, tracking and not guiding.
@@ -40,7 +40,7 @@ signals:
     void startRequested(const PolarPlan& plan, std::optional<MountPointing> verifiedHome = {});
     void connectMountRequested();
     void configureSolverRequested();
-    // Practice only: bring the telescope simulator to where a run starts.
+    // Practice only: bring the mount simulator to where a run starts.
     void prepareSimulatorRequested();
     void siteRequested();
     // The observer chose to replace the saved site's latitude and longitude

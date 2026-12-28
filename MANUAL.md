@@ -179,7 +179,7 @@ If the load stays high, try a smaller capture area or a lower frame rate. In Fla
 
 #### Polar alignment assistant
 
-**Still under test, and switched off in this release.** The **Polar alignment** button in the top **Tools** bar and **Session → Polar alignment…** cannot be clicked, and their tooltip says why. The assistant works with a scripted mount and with telescope simulators, but nobody has tried it on a real mount yet. This section describes it as it is built. You can [practise it indoors](#practise-a-polar-alignment) with drawn stars and a telescope simulator.
+**Still under test, and switched off in this release.** The **Polar alignment** button in the top **Tools** bar and **Session → Polar alignment…** cannot be clicked, and their tooltip says why. The assistant works with a scripted mount and with mount simulators, but nobody has tried it on a real mount yet. This section describes it as it is built. You can [practise it indoors](#practise-a-polar-alignment) with drawn stars and a mount simulator.
 
 The **Polar alignment assistant** helps you point your mount's polar axis at the celestial pole. SeleneWatch measures how far off the axis is and guides your adjustments with the altitude and azimuth knobs.
 
@@ -285,7 +285,7 @@ The strip under the banner, **Home → View 1 → View 2 → View 3 → Adjust**
 
 ![The run window before the slew to view 3](docs/images/manual-polar-run.png)
 
-*A [practised alignment](#practise-a-polar-alignment) with drawn stars, ASTAP and the ASCOM telescope simulator, at an invented place. A real run shows **Live run** in the title.*
+*A [practised alignment](#practise-a-polar-alignment) with drawn stars, ASTAP and the ASCOM mount simulator, at an invented place. A real run shows **Live run** in the title.*
 
 **STOP** cancels the run. During a slew it asks the driver to stop and waits for fresh, unchanging positions. If the mount keeps moving, the driver stops answering or the connection drops, stop it at the mount at once. A reconnect in Guiding ends the run. Start a new plan after any stop.
 
@@ -299,7 +299,7 @@ The strip under the banner, **Home → View 1 → View 2 → View 3 → Adjust**
 
 **Between solves** is a planning estimate. Before each turn the assistant checks the predicted route for at least three minutes of sky rotation, even if you expect to finish sooner. It checks again from the current position when you approve the next turn.
 
-The assistant requests a stop if the move from home exceeds one minute or a later turn exceeds three minutes. These limits include the mount checks and settling. It also stops the sequence if the run exceeds 30 minutes, if the mount settles more than 1° from its commanded position, if the solved views do not fit a turn in right ascension alone, or if the axis is more than 15° from the pole. It sends no Sync and no slew back to home. **Tested** with a scripted mount in the automated tests, and with the ASCOM telescope simulator and drawn stars. **It has not yet been run on a physical mount.** Watch the first runs closely.
+The assistant requests a stop if the move from home exceeds one minute or a later turn exceeds three minutes. These limits include the mount checks and settling. It also stops the sequence if the run exceeds 30 minutes, if the mount settles more than 1° from its commanded position, if the solved views do not fit a turn in right ascension alone, or if the axis is more than 15° from the pole. It sends no Sync and no slew back to home. **Tested** with a scripted mount in the automated tests, and with the ASCOM mount simulator and drawn stars. **It has not yet been run on a physical mount.** Watch the first runs closely.
 
 #### If the mount is more than 5° off: two steps
 
@@ -320,7 +320,7 @@ After view 2 the window **Polar alignment · Turn the tripod** opens for step 1.
 
 ![Step 1: the window asks to turn the whole tripod](docs/images/manual-polar-tripod.png)
 
-*A [practised alignment](#practise-a-polar-alignment) with drawn stars, ASTAP and the ASCOM telescope simulator, at an invented place. With a real mount the window has no simulated knobs.*
+*A [practised alignment](#practise-a-polar-alignment) with drawn stars, ASTAP and the ASCOM mount simulator, at an invented place. With a real mount the window has no simulated knobs.*
 
 #### Adjust the knobs
 
@@ -363,7 +363,7 @@ The picture stands still until the next solve. If no suitable star was found, us
 
 #### Go to the Moon
 
-**Still under test, and switched off in this release** for real mounts, like the polar alignment. You can [practise it](#practise-a-polar-alignment) with drawn stars and a telescope simulator.
+**Still under test, and switched off in this release** for real mounts, like the polar alignment. You can [practise it](#practise-a-polar-alignment) with drawn stars and a mount simulator.
 
 **Go to the Moon** in the **Tools** bar, or **Session → Go to the Moon…**, turns the telescope to the Moon. First it takes a picture of the stars where the telescope looks now, and so finds out how far off the mount is. It takes this error into account for the slew.
 
@@ -378,7 +378,7 @@ The picture stands still until the next solve. If no suitable star was found, us
 
 ![The window before the slew, with the warning about the pier](docs/images/manual-go-to-the-moon.png)
 
-*Simulated: the telescope simulator stands at pole home, 1.3° off, and will turn over to reach the Moon.*
+*Simulated: the mount simulator stands at pole home, 1.3° off, and will turn over to reach the Moon.*
 
 - **SeleneWatch does not know which way the mount turns.** It knows only where the telescope ends. It cannot see the tripod, the pier, a wall or a cable.
 - **Not while the Sun is up.** The telescope could pass the Sun on its way.
@@ -1806,7 +1806,7 @@ The usual camera controls are in its panel. Below them, **Simulated telescope an
 
 **Lost frames are real.** The simulated camera does not lose frames on purpose. Like a real one, it goes on while SeleneWatch is busy, keeps a few frames, and then loses some and counts them (**SDK drops**). Many of them mean that this computer cannot keep up with these settings: use fewer pixels, a longer exposure, or switch **Enhanced flash detection (experimental)** off.
 
-**The picture moves with the mount** that you choose under **Guiding**: with the **Simulated mount**, or with an **ASCOM telescope** when you choose the simulator of the ASCOM Platform (`ASCOM.Simulator.Telescope`). The picture then follows its pulses and slews. It never follows a real mount. **Press Connect under Guiding first:** only then does SeleneWatch open the simulator, and until then the picture stands still. After **Disconnect** the Moon stands in the middle again. Two settings of that simulator matter:
+**The picture moves with the mount** that you choose under **Guiding**: with the **Simulated mount**, or with an **ASCOM telescope** when you choose the simulator of the ASCOM Platform. ASCOM calls every mount a telescope, so its list shows this one as **Telescope Simulator for .NET** (`ASCOM.Simulator.Telescope`). The picture then follows its pulses and slews. It never follows a real mount. **Press Connect under Guiding first:** only then does SeleneWatch open the simulator, and until then the picture stands still. After **Disconnect** the Moon stands in the middle again. Two settings of that simulator matter:
 
 - **Switch its tracking on.** It is off after every start, and the Moon then runs out of the picture.
 - **Lower its guide rate.** With the usual 15″ per second, SeleneWatch refuses to calibrate at normal frame rates, because one pulse would move the picture too fast. 10″ per second worked with an 80 mm telescope of 600 mm.
@@ -1819,7 +1819,7 @@ With **Picture: Stars** the camera shows the star field where a simulated telesc
 
 1. **[ASTAP](https://www.hnsky.org/astap.htm) with its star database D50,** chosen under **Settings → Configure plate solving…**. The stars come from that database on your PC. SeleneWatch does not bring one along.
 2. **Your place** under **Settings → Site & instrument…**.
-3. **A telescope simulator of ASCOM or EQMOD** under **Guiding**, connected and with its tracking on. The stars appear after **Connect**. SeleneWatch's own **Simulated mount** is not enough, because it does not know where it points. A real mount is never read.
+3. **A mount simulator of ASCOM or EQMOD** under **Guiding**, connected and with its tracking on. The stars appear after **Connect**. SeleneWatch's own **Simulated mount** is not enough, because it does not know where it points. A real mount is never read.
 
 The line below the controls says what is missing, or that the picture follows the simulator. Start **Preview**, set an exposure of about one or two seconds, and choose **Settings → Configure plate solving… → Test plate solving…**.
 
@@ -1830,9 +1830,9 @@ The line below the controls says what is missing, or that the picture follows th
 
 #### Practise a polar alignment
 
-With the simulated stars and a telescope simulator you can go through the whole [polar alignment](#polar-alignment-assistant) at your desk, also by day. No real mount moves. You set how crooked the simulated mount stands, so you can see whether the assistant finds it.
+With the simulated stars and a mount simulator you can go through the whole [polar alignment](#polar-alignment-assistant) at your desk, also by day. No real mount moves. You set how crooked the simulated mount stands, so you can see whether the assistant finds it.
 
-1. Prepare the camera as above: **Picture: Stars**, ASTAP, your place, and the telescope simulator under **Guiding**.
+1. Prepare the camera as above: **Picture: Stars**, ASTAP, your place, and the mount simulator under **Guiding**.
 2. Set **Polar axis too high** and **Polar axis too far east**, for example 30′ and −45′. Start **Preview** with an exposure of about one second. There are no stars yet: they come when the simulator is connected in the next step.
 3. Press **Polar alignment** in the **Tools** bar. The window says **Simulation**. Press **Connect**, then **Prepare the simulator**. That gives the simulator your place, switches its tracking on and turns it to pole home. The simulator keeps your place afterwards. If it refuses the place, the window says so beside **Home position**: enter your latitude and longitude in the simulator's own setup, or switch on **Allow Site Writes** in EQMOD.
 4. Press **Check home and review slews** and go on as with a real mount: confirm, approve each slew, and wait for the three solves.
@@ -1884,8 +1884,8 @@ Every file made with this camera says that it is test data.
 | **Impact flashes** | Automated tests, test flashes added to real lunar recordings to measure the faintest caught, and NASA MSFC's public-domain 17 March 2013 Mare Imbrium lunar impact flash recording replayed through the flashes watch (detected across 12 frames, 81.3 σ). Used on two real earthshine watches, with telescopes of 80 mm and 8 inches. **Get ready** so far only with the simulated camera. [What was measured](FLASH_DETECTION.md#what-was-measured). **Waiting for a flash confirmed by two telescopes** |
 | **Watch lunar flashes together (experimental)** | Go server conformance tests (7 golden vectors, stale-notice quota isolation, TTL clamping, `410 Gone` cursor expiry, revocation, unpruned audit export), local 6-node `SeleneWatchTestNode.exe` simulator fleet, live notice-burst simulation, C++ `collab_cache/` scratch disk-hold & 4-guard recovery check on synthetic drifting frames (raw SER round-trip, faint Gaussian recovery, quiet negative, 1-px cosmic-ray and hot-pixel rejection), and end-to-end Host/Client/nightly report generation with zero leaked bearer tokens. **Waiting for a real multi-site night at separate telescopes** |
 | **Lunar Atlas** | Automated tests of offline NASA LRO/LOLA plate solving, libration/ephemeris projection, phase-correlation live drift tracking, LOLA elevation profiles, camera-framing/guiding-lock integration, and packaged `--check-lunar-maps` verification; tested on real lunar recordings (a close-up of the Alps, full-disk lunar captures) |
-| **Polar alignment** | Automated tests of visibility planning, refraction, five-view checks, knob feedback, live preflight/checklists, mounts up to 15° off, slow serial preflight, and supervised moves with a scripted mount. Whole alignments with drawn stars, ASTAP and the ASCOM telescope simulator, in both hemispheres and up to 14° off: every error that was set was found and corrected. **Switched off in this release: waiting for a physical mount** |
-| **Go to the Moon** | Automated tests with a scripted mount: errors of the mount, a change of the pier side, **STOP** at every moment, a lost stop command and wrong readings. Whole slews with drawn stars, ASTAP and the ASCOM telescope simulator, from pole home and with a mount more than 1° crooked: the first slew ended about half a degree from the Moon, the second one within 6′. **Switched off in this release: waiting for a physical mount** |
+| **Polar alignment** | Automated tests of visibility planning, refraction, five-view checks, knob feedback, live preflight/checklists, mounts up to 15° off, slow serial preflight, and supervised moves with a scripted mount. Whole alignments with drawn stars, ASTAP and the ASCOM mount simulator, in both hemispheres and up to 14° off: every error that was set was found and corrected. **Switched off in this release: waiting for a physical mount** |
+| **Go to the Moon** | Automated tests with a scripted mount: errors of the mount, a change of the pier side, **STOP** at every moment, a lost stop command and wrong readings. Whole slews with drawn stars, ASTAP and the ASCOM mount simulator, from pole home and with a mount more than 1° crooked: the first slew ended about half a degree from the Moon, the second one within 6′. **Switched off in this release: waiting for a physical mount** |
 | **Guiding** | Automated tests with a simulated mount, drift followed on lunar recordings, and the ASCOM simulator. **Waiting for a whole night of guiding under the Moon** |
 | **Cameras** | ZWO ASI120MM Mini on the bench (8 and 16 bit, half-hour runs) and outdoors; QHYCCD 5L-II colour and ToupTek cameras tested on hardware. Player One with automated tests and its library found on Windows; **waiting for a real camera** |
 | **Measure** | Automated tests with known pixel values, a recorded crescent and simulated lunar edges |

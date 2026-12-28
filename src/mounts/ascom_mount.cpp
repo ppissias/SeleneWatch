@@ -430,7 +430,7 @@ struct AscomSimulator::Reader
 {
     explicit Reader(const std::string& progId)
         : apartment(COINIT_MULTITHREADED)
-        , telescope(progId, "The ASCOM telescope simulator")
+        , telescope(progId, "The ASCOM mount simulator")
     {
     }
     ComApartment apartment;
@@ -440,7 +440,7 @@ struct AscomSimulator::Reader
 
 AscomSimulator::AscomSimulator(const std::string& progId)
 {
-    if (!isAscomSimulator(progId)) throw std::invalid_argument(progId + " is not a telescope simulator.");
+    if (!isAscomSimulator(progId)) throw std::invalid_argument(progId + " is not a mount simulator that SeleneWatch knows.");
     reader_ = std::make_unique<Reader>(progId);
     if (reader_->telescope.getBool(L"Connected")) return;
     Variant on;

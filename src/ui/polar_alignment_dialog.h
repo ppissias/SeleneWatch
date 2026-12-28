@@ -21,7 +21,7 @@ public:
     // done() result when the observer asked for a fresh measurement run.
     static constexpr int kMeasureAgain = 2;
     // The setup owner keeps these callbacks alive until exec() returns.
-    // Feature-124: what only practice has, with a telescope simulator and drawn stars.
+    // Feature-124: what only practice has, with a mount simulator and drawn stars.
     struct Simulation
     {
         std::function<void(double upArcmin, double eastArcmin)> turnKnobs;

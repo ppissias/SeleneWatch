@@ -16,7 +16,7 @@ struct PolarPlan
     Horizon horizon;
     Atmosphere air{};
     bool extraChecks = false;
-    // Feature-124: practice with drawn stars and a telescope simulator. Only then the Sun may
+    // Feature-124: practice with drawn stars and a mount simulator. Only then the Sun may
     // be up. Who sets it makes sure that no real mount and no real camera is used.
     bool simulated = false;
     [[nodiscard]] size_t views() const { return extraChecks ? 5 : 3; }

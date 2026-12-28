@@ -242,7 +242,7 @@ It was tested in software and with simulated stations, not yet with separate tel
 
 ## Surface-feature and planetary guiding
 
-**Polar alignment assistant: still under test.** The **Polar alignment** button in the top **Tools** bar and **Session → Polar alignment…** are switched off in this release, because the assistant has not been tried on a real mount yet. It will solve star fields at three positions of the mount, find where the mount's axis points, and guide you while you turn the knobs. A mount that stands up to 15° off is no problem: then you turn the tripod first. The manual [describes it](MANUAL.md#polar-alignment-assistant), and how to [practise it indoors](MANUAL.md#practise-a-polar-alignment) with drawn stars and a telescope simulator.
+**Polar alignment assistant: still under test.** The **Polar alignment** button in the top **Tools** bar and **Session → Polar alignment…** are switched off in this release, because the assistant has not been tried on a real mount yet. It will solve star fields at three positions of the mount, find where the mount's axis points, and guide you while you turn the knobs. A mount that stands up to 15° off is no problem: then you turn the tripod first. The manual [describes it](MANUAL.md#polar-alignment-assistant), and how to [practise it indoors](MANUAL.md#practise-a-polar-alignment) with drawn stars and a mount simulator.
 
 **Go to the Moon: still under test.** This button solves the stars where the telescope looks, warns you, and then slews to the Moon, with a large **STOP** in reach the whole time. It too is switched off for real mounts until it has been tried on one, and it can be [practised indoors](MANUAL.md#go-to-the-moon).
 

@@ -48,10 +48,10 @@ private:
     std::unique_ptr<Driver> driver_;
 };
 
-// The telescope simulators of the ASCOM Platform and of EQMOD, by their ProgID.
+// The mount simulators of the ASCOM Platform and of EQMOD, by their ProgID.
 [[nodiscard]] bool isAscomSimulator(const std::string& progId);
 
-// Feature-118: where a telescope simulator points, for the simulated camera. A
+// Feature-118: where a mount simulator points, for the simulated camera. A
 // connection of its own beside AscomMount's: the simulators share their state between
 // programs. A real mount is refused, so that nothing here can ever disturb one. It reads,
 // and it can bring the simulator to where a polar alignment starts (Feature-124). Create,

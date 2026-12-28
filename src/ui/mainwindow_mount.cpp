@@ -59,14 +59,14 @@ void MainWindow::updateMountTools()
         action->setEnabled(enabled);
     };
     const QString how = kPolarSimulationEnabled && testingTools_ && !practice
-        ? " To practise it, choose the simulated camera with Picture: Stars, and under Guiding a telescope simulator of ASCOM or EQMOD." : "";
+        ? " To practise it, choose the simulated camera with Picture: Stars, and under Guiding a simulator of ASCOM or EQMOD." : "";
     offer(toolPolarButton_, polarAction_, kPolarAlignmentEnabled || practice,
-        (practice ? "Practise the polar alignment with the simulated stars and the telescope simulator. No real mount moves."
+        (practice ? "Practise the polar alignment with the simulated stars and the mount simulator. No real mount moves."
             : kPolarAlignmentEnabled ? "Polar alignment assistant: check the camera, plate solver and mount, mark obstructions, "
               "plan three views and turn the knobs until the mount's axis points at the pole."
             : kPolarAlignmentDisabledTip) + how);
     offer(toolMoonButton_, moonAction_, kMoonSlewEnabled || practice,
-        (practice ? "Practise a slew to the Moon with the simulated stars and the telescope simulator. No real mount moves."
+        (practice ? "Practise a slew to the Moon with the simulated stars and the mount simulator. No real mount moves."
             : kMoonSlewEnabled ? "Go to the Moon: solves the stars where the telescope looks now, warns, and slews to the Moon after "
               "your approval. Needs Preview, a plate solver and an equatorial ASCOM mount."
             : kMoonSlewDisabledTip) + how);
@@ -90,9 +90,9 @@ QString MainWindow::mountRunProblem(const MountRun& run, bool moving) const
         return "Close this window, start Preview with a live camera and open it again.";
     // Drawn stars never move a real mount, and no real mount goes by them.
     if (run.simulated ? !polarPractice() : !run.enabled)
-        return "The simulation needs the testing tools, the simulated camera with the stars and a telescope simulator.";
+        return "The simulation needs the testing tools, the simulated camera with the stars, and a simulator of ASCOM or EQMOD under Guiding.";
     const GuideStatus now = session_->guider().status().guide;
-    if (run.simulated && !now.mountIsSimulator) return "The connected mount is no telescope simulator. The simulation moves nothing else.";
+    if (run.simulated && !now.mountIsSimulator) return "The connected mount is not a simulator of ASCOM or EQMOD. The simulation moves nothing else.";
     if (startWhenRead_ || session_->recordingStartPending() || mountStartBlocked() || !session_->finishingWork().isEmpty()
         || run.solver != plateSolveSettings_)
         return "Check solver settings and finish pending session work before starting again.";
