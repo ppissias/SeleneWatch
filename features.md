@@ -2537,6 +2537,36 @@ Before release, repeat the [drawn flashes on real lunar clips](docs/three-search
 | **3. Overview reticles on mixed clips** | On a clip with live detector trigger(s), omit joined faint finds from `00_overview.png` reticles completely, **or** show them in a muted secondary style (e.g. dashed box labelled `F016`)? |
 | **4. Timing** | Include Part A (and Part B) in `2026.12-04` before release — especially since hot pixels under drift currently spam clips and Watch together notices — or schedule Part B for after `2026.12-04`? |
 
+Maintainer decisions: Please go ahead as per your recommendation. 1. Agreed. 2. Agreed. 3. Agreed. 4. include everything now for telreae 2026.12-04 
+
+### Check before the implementation of Feature-133 (28 December 2026)
+
+**Go ahead, with the list below.** The proposal and its table of decisions are older than the two reviews and differ from them in places. Where the texts differ, this list counts.
+
+**The correction in `halve()` was tried** in a test copy outside the repository: 5,000 drawn frames of 800 × 600 pixels, 8 bits, 45 hot pixels at 40 places, the drift of the simulated watch and a small shake, with flashes 3.32 px wide.
+
+| | Now | Only a floor of 14 | Only a floor of 26 | Only the correction |
+| --- | ---: | ---: | ---: | ---: |
+| False finds, all on hot pixels | 72 | 15 | 0 | **0** |
+| Spots called too sharp, all on hot pixels | 824 | 899 | 916 | **0** |
+| Flashes of 10 to 15 ADU found on a hot pixel | 20 of 95 | 20 of 95 | 20 of 95 | **75 of 95** |
+| The same 3 px beside one | 45 of 75 | 45 of 75 | 45 of 75 | **66 of 75** |
+| Flashes of 8 to 15 ADU found anywhere | 90 of 134 | 90 of 134 | 90 of 134 | 92 of 134 |
+
+With shake alone and no drift there were 16 false finds, and none with the correction. In 24 real clips of 13 and 16 December the results stayed the same. They have one or two hot pixels each; the simulator always draws 40. **Not tried:** 16 bits, the mask, **Ignore brighter than** in the drawn frames, large cameras, and real clips with the stabilization's movement.
+
+**What to build**
+
+1. **Only the correction, no floor in `shapeAt()`.** Decision 1 agreed to a table row with both. The measurement shows that the floor adds nothing.
+2. **A hot pixel stands out from the median of its eight neighbours, and at least six of them stay dark.** The median alone also marks small bright places on the Moon: 20 to 113 at the start of the nine saved clips. With the second condition it marked 17 or 18, and 18 pixels stand out in all nine clips. Pairs of hot pixels are still caught. Set the threshold in multiples of the noise, not in ADU, for 8 and 16 bits and every gain.
+3. **A pixel stays on the list until `restart()`.** Taking pixels off during a watch makes the picture jump: when the list was emptied half way, 10 frames were set aside as disturbed. `sameFrameLayout()` does not compare the position of the ROI, so clear the list in `restart()`, which every reset of the capture reaches.
+4. **One consequence to accept.** The corrected pixels no longer count as bright ground in the faint search, so it also looks into the square that **Ignore brighter than** and its margin leave around a hot pixel. The two other checks still leave it out ([Not now](#not-now), "Margin around hot pixels"). Found by reading the code.
+5. **Mixed clips:** yellow marks for triggers, dashed marks in a second colour with **F016** for separate faint finds, no extra mark for a find that a trigger covers. The faint finds are folded on the event page, with their number and links visible.
+6. **Only the presentation differs.** Clip length, messages to the group, filters and counts stay alike for all three checks. Say so in the line of [AGENTS.md](AGENTS.md) about the three flash checks.
+7. **Pictures in clips that are already saved stay as they are.** A new report cannot redraw `00_overview.png` or `comparison-*.png`.
+
+**Order.** Part A first, in a commit of its own with its measurements. Then Part B together with [Feature-134](#feature-134--clearer-observing-report-wording-and-flash-analysis-instead-of-flash-worksheet), because both change `report_cards.cpp` and `nightly_report.cpp`.
+
 ### Verification plan (once approved)
 
 - **Unit tests (`tests/faint_flash_tests.cpp`):**
@@ -2723,6 +2753,33 @@ Keep **Aperture SNR at peak 7.6 σ** with Analysis 1. For a mixed event the simp
 | **2. Photometry metric labels** | Keep **`Peak SNR (annulus)`**, **`3σ photometric range`**, **`Integrated 3σ excess`** with plain-English hover tooltips, **or** simplify the labels directly to **`Peak SNR`**, **`Frames ≥ 3σ`**, **`Total excess ≥ 3σ`**? |
 | **3. Neighbour support label** | Change **`Flash support: bright / weak / low`** to **`Neighbour support: strong / weak / none`** (keeping stored `event.txt` `flash_support_*` values compatible for older clips)? |
 | **4. Timing** | Build alongside Feature-133 for `2026.12-04`, or schedule for the release after `2026.12-04`? |
+
+Maintainer decisions: Please go ahead as per your recommendation. 1. Agreed. 2. Agreed to keep. 3. agreed. 4. We include everything now. Also, I am in favour of changing as well worksheet_path to JSON / CSV keys. Is there any risk? I do not have any external tools other than SeleneWatch looking at this data. 
+
+### Check before the implementation of Feature-134 (28 December 2026)
+
+**Go ahead, with the list below.** The proposal still contains wording that its reviews corrected. Where the texts differ, this list counts.
+
+| In the proposal or the table | Build this |
+| --- | --- |
+| **Neighbour support: strong / weak / none** | **Neighbouring light: strong / weak / below 2 σ**. "None" says more than was measured. |
+| `automatic` becomes **live detector** | **automatic trigger**, which is also right for a recording. |
+| **unclassified** becomes **needs review** | Keep **unclassified**. There is already a filter called Review. |
+| **strong candidate (test signal)** | Show the neighbouring light as measured, and **test signal** beside it. |
+| **Synced (Windows Time, stratum 5)** | The time of the check, server minus PC, and round trip, from the structured fields only. The text of Windows is in the language of the PC. |
+| "Each find saves a clip under Events …" | "Look under Events for saved clips. Several finds can share one clip." |
+| "No one-off faint candidates …" | "No faint finds", or "All finds occurred at repeated positions". |
+| **Frames ≥ 3σ**, **Total excess ≥ 3σ** | Keep the present labels, with a short explanation (decision 2). |
+
+**`worksheet_path` can be renamed. There is no real risk.** The key is in no release up to 2026.12-03, and no `collab_summary.json` exists in the maintainer's SeleneWatch folder. Only the nightly report reads it from the JSON, and the scenario checks read it from the CSV. Neither the server nor the Python client uses it. Rename it to `analysis_path` in the JSON, the CSV and `watch_scenario_checks.cpp` in one change, without support for the old name. File names such as `flash-1.html` and the `flash_support_N` fields stay, because saved clips have them.
+
+**What the plan leaves out**
+
+1. **The flash page also shows the raw clock text,** with the address of the time server: **Clock check** in `flash_review.html`, filled from `flash_photometry.cpp`. Use the same summary there.
+2. **`viewOf()` compares the shown words.** Separate the choice of the filter from the wording first, and check that no event changes its filter. Only then change the words.
+3. **`flash_photometry: N candidate worksheets` in `event.txt`** is seen by the observer too. No program reads it, so it can change. `SeleneWatchFlashReplay` and [DEVELOPER.md](DEVELOPER.md) also say worksheet.
+4. **`kDigestVersion` goes to 3,** because the digest keeps the sentence about the crater names.
+5. **Look at the report pictures of the manual** (`manual-flash-report.png`, `manual-flash-event.png`) and take them again where the old words show. Older sections of the release notes stay as they were.
 
 ### Verification plan (once approved)
 
