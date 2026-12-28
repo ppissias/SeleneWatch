@@ -2619,6 +2619,72 @@ The rows on place, colour, frame path, window, memory and disk, ending, more tha
 - Photometry metric labels (`Peak SNR (annulus)`, `3σ photometric range`, `Integrated 3σ excess`) can stay verbatim with hover tooltips if observers already recognize them from `flash-1.html` and the CSV headers.
 - Reformatting `Exposure` / `ROI` and tightening prose in `clip_groups.cpp` can be deferred if we want a minimal pass limited to the **Flash Analysis** rename plus the 5 high-impact clarity fixes.
 
+### Independent review of Feature-134 (28 December 2026)
+
+**Recommendation for 2026.12-04.** Use the agreed **Flash Analysis** name and address the five main findings alongside Feature-133. Keep the existing filter rules and explain what each count and measurement covers. Shorten labels where the meaning survives. Defer the less important formatting changes if necessary.
+
+I compared the saved simulated ASI533MM watch from build `8b8ca63` with the report code at `a6a30ce`. The measurements below come from the original files. Proposed text and tests have yet to be tried in a new build.
+
+#### 1. Explain the counts where the observer sees them
+
+**When and what happened.** The observer sees different totals after a save fails or two searches find the same flash. Both differences in the example are reproducible. The totals answer different questions.
+
+**How to check.** Compare the header and filters in `report.html` with the final outcomes in `candidates.txt`, the IDs in `faint/faint.txt` and the trigger lines in the nine saved clips.
+
+| What was counted | Result in this watch |
+| --- | --- |
+| Automatic triggers in the journal | 5. Four have clips. Frame 464 has `not_saved=writer busy`. |
+| **All events** | 9 events containing 4 flash triggers with a spot assessment. |
+| Possible faint finds | 25. Of these, 13 link to saved events and 12 have no clip because the writer was busy. |
+| **Faint search** filter | 7 events containing 10 separate `kind=faint` entries. |
+| Remaining 3 linked IDs | 018, 021 and 023 were already covered (`held`). Event 0009 has 023 but no separate faint entry, so it is absent from this filter. |
+
+**Recommended wording.** Use **5 automatic triggers logged**, **1 unsaved or unresolved trigger**, **13 faint finds with a clip** and **Faint search · 7 events · 10 separate finds**. Explain that filters can overlap and that the faint filter counts separate entries. Keep the links for all 13, with the distinction proposed in Feature-133.
+
+[The journal reader](src/recording/nightly_report.cpp) also counts unresolved manual saves among exceptions. [The filters](src/recording/report_cards.cpp) count flash triggers with a spot label. Subtracting all exceptions from automatic triggers can therefore give a wrong saved count. Likewise, `own` and `joined` record a capture decision before the writer finishes. Use the actual outcomes and saved links.
+
+Replace the promise that every find has a clip and reaches a group with **“Look under Events for saved clips. Several finds can share one clip.”** Preserve the individual failure reasons, test marks and end-of-watch notes. Say **“No faint finds”** for an empty completed search and **“All finds occurred at repeated positions”** only when there are repeats. A repeat alone does not establish flickering ground.
+
+#### 2. Separate neighbouring light from the review filter
+
+**Reproduced on event 0007.** Open `flash-1.html` and compare the seven-frame sequence with `flash_support_1` in `event.txt`. The frames immediately before and after the trigger measured −1.43 σ and +11.24 σ. The stored result is `bright`. The clip contains a test signal, so **Review neighbouring light** is the correct selection under the existing rules. As the only description of the measurement, that phrase hides the strong reading.
+
+**Recommendation.** [The neighbour check](src/recording/flash_neighbours.cpp) displays seven frames but grades only the brighter of the two immediate neighbours after alignment. Show **Neighbouring light** with **strong** (≥4 σ), **weak** (≥2 and <4 σ) or **below 2 σ**. “None” overstates what a low reading proves. Keep alignment failed, unavailable and missing measurements distinct. Leave `flash_support_N` values intact.
+
+In [report_cards.cpp](src/recording/report_cards.cpp), `viewOf()` compares the English strings returned by `flashTag()`. Simply renaming those strings can move events between filters. Keep selection independent of the displayed measurement. The current verdict line also includes glare and limited evidence, so omit it when redundant or label it **Review**. Keep the test, partial, repeat, glare and moving-track safeguards. Retain **unclassified** when there is too little evidence to say why.
+
+#### 3. Identify the peak and the frames behind it
+
+**Reproduced on the same event.** Compare the saved photometry in each page with its trigger frame. A peak from elsewhere in the clip can look like evidence for the selected spot.
+
+| Analysis | Frame under review | Peak frame | Aperture SNR at peak | Consecutive 3σ range |
+| --- | ---: | ---: | ---: | --- |
+| 1, injected flash | 3473 | 3473 | 7.6 σ | 3473–3474, integrated excess 783 ADU |
+| 2, find 016 | 3462 | 3389 | 3.2 σ | No range at 3462 |
+| 3, find 017 | 3462 | 3548 | 4.2 σ | No range at 3462 |
+
+[The light curve](src/recording/flash_light_curve.cpp) starts the range at the trigger and stops at a gap or a frame below threshold. Without a range it looks for the peak over the full clip. **Frames ≥ 3σ** would suggest that disconnected frames count too. Keep **3σ photometric range** and **Integrated 3σ excess**, with a short visible explanation. Explain the annulus as the background ring. When there is no range, label the full-clip peak with its frame number.
+
+**Suggested event summary for this clip**
+
+> 1 detector trigger · detector peak 7.1 σ · 2 separate faint finds, best score 8.0 · 215 frames (7.3 s) · complete
+
+Keep **Aperture SNR at peak 7.6 σ** with Analysis 1. For a mixed event the simplest way to avoid associating one candidate’s peak with another is to leave that number on its own panel. If the card retains it, identify the analysis and frame. Keep the lunar position tied to the same candidate.
+
+#### 4. Give the clock reading its actual time
+
+**Reproduced in Setup.** The header says **checked at Start**. The first `session_start` in `candidates.txt` is at 13:22:53 UTC, but its `clock_check` was taken at 13:11:19 UTC. Event 0007 records a later check at 13:22:56 UTC. [Session](src/session/session.cpp) starts a check asynchronously and can log the previous result. A successful Windows status query alone does not establish synchronization.
+
+**Recommendation.** For the first record show **“Checked at 13:11:19 UTC · server minus PC +35.2 ms · round trip 210.3 ms.”** Use the structured fields from [the clock check](src/session/clock_check.cpp). Avoid parsing localized Windows output. Keep warnings for an unchecked clock, no reply or a large offset. Use the same summary in the header, Setup and `conditions()` under **Stream starts**, which otherwise repeats the raw address on a restart. Leave the original diagnostics in the saved records.
+
+#### 5. Rename safely and check regenerated reports
+
+[Feature-55](implemented%20features.md#feature-55--lunar-flash-candidate-records-and-light-curves) dates removal of the manual forms to 30 November 2026. Use **Flash Analysis 1** and **Open Flash Analysis** throughout the visible interface. Keep filenames, anchors, export fields and internal identifiers. A regenerated report can still link to an older, unchanged analysis page. Check visible labels and tooltips rather than searching all HTML for the substring `worksheet`.
+
+- Regenerate twice with an existing `thumbs/` cache. `sheetDigest()` stores the lunar and neighbour wording. Advance its cache version if those strings change. Check that the original clip files remain byte-for-byte unchanged.
+- Compare filter membership before and after using a strong test flash, a partial clip, two triggers with different support, a manual save with an unknown outcome and an event with only a `held` link. Include a clock check before Start and a second stream start. Verify no raw clock address appears in the report.
+- Check the [batch report](src/cli/cli_report.cpp), group links and a clip whose video remains in the recording. Prefer **automatic trigger** to **live detector** on a replay. Preserve unknown UTC, relative and estimated times, gaps, saturation limits and the distinction between locked, later and estimated lunar positions.
+
 ### Decisions of the maintainer on Feature-134
 
 | Question | Decision |
