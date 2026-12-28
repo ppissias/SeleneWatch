@@ -1143,6 +1143,67 @@ The rows on test flashes, time, all clips, window, memory and disk, ending, more
   - Existing `aWholeMoonIsHeldByItsSurface()` and `frameStabilizerHandlesOcclusionCloudsAndRecenter()` tests stay green (updating line 2256 only if option A disables `DiskCentroid` in Moon watches).
 - **Full suite:** Full Release build and `ctest --test-dir out/build/release --output-on-failure`.
 
+### Independent review of Feature-140 (29 December 2026)
+
+**Recommendation.** Choose **B** for the reported large-sensor problem. Use the fixed 600 px cutoff on the sampled bright span in both automatic paths. Keep the existing wide lock and patch backup. For a large isolated disk, I would let stabilization retry the surface lock after a bad first frame instead of settling permanently on its centroid. **Correct the sampled area in the shared measurement** and test the guiding consequences separately. These are review recommendations for the three open decisions.
+
+I compiled the unchanged [FeatureLock](src/guiding/feature_lock.cpp), [LockTracker](src/guiding/lock_tracker.cpp) and [FrameStabilizer](src/session/frame_stabilizer.cpp) from `cbd0793` in a stand-alone diagnostic program. The following measurements are from synthetic frames. No camera, mount or original observing run was involved.
+
+#### 1. The same Moon can select either lock on the same sensor
+
+**When.** The bright span is close to half the short side at initial lock or reacquisition. A small difference in framing can change the choice.
+
+**Effect.** Both stabilization and automatic guiding can choose the middle of the light even though a wide template is available. The cutoff is intentional in [Feature-115](implemented%20features.md#feature-115--the-stabilization-uses-nearly-the-whole-picture-and-the-faint-search-follows-the-moon). The new evidence warrants revising the half-frame condition.
+
+**Reproduced.** On a 3008 × 3008 Mono8 frame, draw a disk of radius 742 at (1504, 1504). Use 6 for sky, 18 for earthshine and 185 for the part to the right of one tenth of the disk's half-chord on each row. Repeat with its centre 24 pixels lower, starting both locks afresh. Call `isolatedDisk()`, `FrameStabilizer::step()` and `LockTracker::lockAutomatically()` without a chosen box.
+
+| Centre y | Sampled bright box | Stabilization | Automatic guiding | Direct wide template |
+| ---: | --- | --- | --- | --- |
+| 1504 | 705 × 1457 | Disk centroid | Disk centroid | 2697 × 2697 |
+| 1528 | 705 × 1504 | Feature Lock | Feature Lock | 2697 × 2697 |
+
+The sampling step is 47 px. The two spans are 31 and 32 samples. The strict comparison changes at 1504. The estimated 1485 px in the original observation cannot be the exact return value on this grid. On 3096 × 2080 the same centred test gave 736 × 1472 and already selected the wide lock. A regression test on that sensor needs a smaller span between 600 and 1039 px to expose the old rule.
+
+**Proposed fix.** Test the longest returned side against 600 directly. Check both positions above and the boundary on the sampled values. Assert the actual wide region after binning, since a small backup patch also reports `FeatureLock`. Keep the 220 px disk in a 400 px frame on centroid. A short-lens Moon with a sampled span below 600 still takes the planet path under B. I reproduced this at 282 × 564. State that limitation explicitly.
+
+#### 2. A poor first frame can keep a large disk on centroid
+
+**When.** Exposure is being adjusted as stabilization starts. A wide lock and the backup patches can all fail on the first frame.
+
+**Effect.** `initEstimator()` can select centroid even when `isPlanet()` is false. Once that measurement succeeds, the normal template refresh applies only to feature locks. The fixed cutoff alone leaves this route open.
+
+**Reproduced.** Use a centred 425 px radius disk on a 960 × 960 Mono8 frame with sky 6. At disk level 255, the wide template refused 76% saturation. Automatic guiding refused the lock, while stabilization chose centroid. Four subsequent frames at level 185 stayed locked on centroid. Starting at 185 immediately chose an 864 × 864 wide lock.
+
+**Proposed fix.** Keep the small-disk branch. After the wide and patch attempts fail for a large disk, use the existing lost-lock and reacquisition path. This simpler choice sacrifices centroid coverage while the image lacks usable detail. If keeping that coverage is important, retain the fallback with a bounded retry for the wide lock and check continuity on handover. Test a saturated start followed by recovery, a cloud during a lock and removal of a manual box. Verify resets and the recorded method.
+
+#### 3. Correcting area also fixes a real guiding failure
+
+**When.** A chosen box fits within 640 px, but the wider search on the next frame crosses that boundary. The two measurements use different strides.
+
+**Effect.** The apparent area can drop to a quarter on an unchanged planet. [FeatureLock::find](src/guiding/feature_lock.cpp) rejects the match as an area change. The proposal's cancellation argument holds only for equal strides.
+
+**Reproduced.** Use a stationary 300 px diameter disk at level 185 on sky 6 in a 960 × 960 Mono8 frame. Take a centred 620 × 620 guiding box and call `find(frame, 0, 0, 24)` with the normal tracking radius. The 668 × 668 search returned weight 17,645 against 70,661 at lock. The match failed with “disk area changed (25% of reference)”. Boxes of 580 and 660 passed. Scaling each weight by its own stride squared gives a calculated ratio of 0.9989 for the failed case.
+
+**Proposed fix.** Apply the proposed scaling after the 12-sample validity check in `measureDiskCentroid()`. Preserve the centroid coordinates and existing area limits. Test the 620 px case, the 64 px reacquisition radius, Bayer, and a genuine loss of illuminated area. A display-only correction would leave the guiding failure.
+
+The 300 px disk gave a 172 px stabilization box. Scaling predicts about 344 px including the 15% padding. The indicator is a square with radius clamped to 24–240 px, so a large crescent can already be at the cap. A 373 × 404 screen estimate alone cannot establish the native box dimensions. Check `FrameShift` bounds directly. The guiding box has its own bounds.
+
+#### 4. A watch name alone cannot identify the target
+
+**When.** A planetary observer enables **Also watch for transits** and stabilization between time-lapse bursts.
+
+**Effect and code check.** [Session::updateTransitWatch](src/session/session.cpp) calls `stepStabilizer()` during idle gaps. [The manual](MANUAL.md#watching-for-transits-during-a-moon-time-lapse) offers this on Moon and Planet. Stacking has its own alignment, but the transit watch can use this stabilizer. Disabling centroid for every shadows watch under A would also affect this case. Automatic guiding makes its own choice. A drawn guiding box goes through `LockTracker::lock()` and `FeatureLock::take()`.
+
+**Proposed fix.** Keep these paths distinct. Exercise both time-lapse targets with transit stabilization enabled, automatic calibration, and a manual planetary box versus a crater box. If A is pursued for small Moons, establish the actual target first and cover initial lock, `adoptPreferredRegion()`, reacquisition and guiding consistently.
+
+#### Check the effect on detection before closing
+
+With the existing [faintMoon fixture](tests/detection_tests.cpp) at 3008 × 3008, centre (1504, 1504), radius 742, zero motion and `lit = 60 + 6 × (i % 3)`, the current centroid path entered grace hold on the first brightness change. Direct wide matching against frame zero stayed valid on all 11 following frames. Its largest apparent displacement was 0.57 px. This is a separate synthetic test from Feature-115. It supports the choice of estimator but does not establish what pinned the original 89.5 σ trace.
+
+Replay the same frames before and after the change. Measure residual shift on stationary and drifting scenes, time per frame, dropped or skipped frames, repeated edge triggers and recovery of injected flashes. Include the CLI and check the recorded lock method. A change of estimator can affect which clips are saved even when original pixels and timestamps are preserved. Keep the [earlier decision on persistent sunlit peaks](implemented%20features.md#not-now) separate. No change to release timing or detection thresholds is proposed.
+
+**Limits.** The diagnostic program exercised the current code only. The proposed fixes, full regression suite, original simulated preview, real cameras and physical guiding remain unverified.
+
 ## Ideas not yet proposed
 
 Work that earlier features set aside. None is designed yet; each would become a numbered feature when the observer asks for it or the data shows the need.
