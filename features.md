@@ -13,6 +13,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Built with [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch): the prompt for a question. Proposal: commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
 | Future enhancements | [Feature-136 — Export a flash candidate for the LIF website](#feature-136--export-a-flash-candidate-for-the-lif-website) | **Proposed.** Review one candidate in SeleneWatch and save its original frames, pictures, analysis and LIF form data in a ZIP for manual upload. Confirm the import rules with LIF. |
 | Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Proposed, for planets only.** A short and a long exposure in each interval, combined afterwards. First a test whether one exposure is enough for Uranus. [Two decisions are open](#open-decisions). |
+| Future enhancements | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Proposed.** Add three checks to each Flash Analysis page. Keep the existing measurements and every candidate, including those outside the lunar disk. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1253,6 +1254,71 @@ Both are recommendations until the maintainer decides them, before any code is w
 - On a real camera of each family at hand: the time a change needs, and no frame of the wrong exposure in an hour.
 
 **Verification to date.** The code named above was read, and the tables come from one calculation and two simulations outside the program. No camera, recording or real planet was used.
+
+## Feature-142 — Flash persistence, motion and the lunar limb
+
+**Proposed on 31 December 2026.** For review after capture. The performance of the proposed checks on lunar recordings is still to be measured.
+
+### How it fits
+
+On the [Flash Analysis page](MANUAL.md#the-flash-page) the observer can check whether the same pattern of light remained in the next exposure, whether something moved through the spot and where the spot lay relative to the Moon's edge. Keep the present measurements, graphs and their presentation.
+
+Use the clip frames already available to [`writeFlashPhotometry`](src/recording/flash_photometry.cpp) in the `EventWriter` worker. Reuse the alignment and quiet frames from [the neighbour check](src/recording/flash_neighbours.cpp) where suitable, the existing lunar solution and the [Flash Analysis page](src/recording/flash_review.html). Compare the motion check with [the tracks already found](src/recording/clip_groups.cpp), [spot checks](src/recording/spot_checks.cpp) and the [fast sky streak check](src/recording/meteor_filter.cpp) before adding another calculation.
+
+| Check | Answer |
+| --- | --- |
+| Evidence, test flashes | Measure on copies. Preserve originals, journals, detection scores, labels, confidence and counts. Carry `hasTestFlash` and `isTestFrame` markings through every view. Test signals never support a real candidate. |
+| Time, place | Keep source frame numbers, gaps, known times and replay status. Never join separate passes of a loop. Follow lunar terrain for persistence, distinguish camera motion from motion across the Moon and keep sensor defects in camera coordinates. |
+| Modes and watches, all clips | Use the same analysis for Moon flashes in Monitoring and full batch scans, GUI or CLI, including clips saved without `event.ser`. A manual save or Recover clip needs an actual localized flash trigger. Leave Preview, scan-only runs, continuous recording, shadows, transits, time-lapses and sky watches unchanged. |
+| Three flash checks, more than one | Apply the same review to standard, enhanced and faint finds. Keep existing trigger identities and shared clips. Two places in one frame or two flashes at one place have separate results. |
+| Colour | First test the new pixel measurements on mono 8 and 16 bit frames. Explain unavailable checks on Bayer or RGB pages. Keep existing colour photometry. Disk position needs only a reliable solution and trigger position. |
+| Frame path, window, memory and disk, ending | Keep work off the source and window threads. Bound the areas, frames and work per clip within the RAM ceiling and Disk reserve. Give up extra analysis first under load and say why. Finish or cancel with the originating watch. Never delay saving evidence or attach a late result to another run. |
+| Output, privacy | Store the readings with the trigger in its self-contained page. Nightly and batch reports link to that page as today. No new upload, site or partner details. Document the readings and limits in MANUAL §8 and Annex B when built. |
+| Does not apply | No change to settings, group messages or the Watch together protocol. |
+| Simpler | Start with the next exposure, a short strip of frames for motion and distance to the limb in pixels. Leave a new report format, automatic object identification and illumination modelling out. |
+
+### One page for each trigger
+
+Keep the nightly report as the overview and **Event details** as the place to see everything that shared a clip. Extend each existing `flash-<n>.html` with two foldable sections, **Flash persistence** and **Motion analysis**, and a line in **Lunar position**. A page describes one localized trigger. Several triggers can still belong to one physical flash.
+
+Keep **Flash evidence** open as today, including the faint search's own readings and the frames that contributed to its score, without a second fit there. Preserve the light curve, warnings and CSV downloads. Identify the frames behind each new reading. Explain missing measurements where the reader expects them. Any later [LIF export](#feature-136--export-a-flash-candidate-for-the-lif-website) should reuse the selected trigger's saved values. Export remains a separate proposal.
+
+### 1. Did the same pattern of light remain?
+
+The existing neighbour check measures a spot of a specified width. For this additional check, use the actual pattern left after subtracting the normal lunar surface from the trigger frame. Measure how much of that pattern appears at the same lunar position in the **immediately following exposure**. Never move the measurement to a brighter nearby pixel.
+
+- Align small patches to the trigger. Estimate the background and scatter from suitable quiet frames outside the tested exposures and the detection window. Keep the existing aperture and neighbour calculations unchanged.
+- For trigger residual `T` and aligned residual `D` in another frame, try `sum(D × T) / sum(T × T)` over the same pixels. Show the patches, relative amplitude and uncertainty together. The trigger is 100% by definition. A reading of 15% describes the repeated pattern. It does not measure 15% of the total light or establish a duration.
+- Mark frames already used by the detector. Noise in the trigger enters the pattern, and the measurements share pixels with existing checks. Explain this correlation. A second reading cannot independently confirm a flash.
+- If the next exposure is missing or continuity cannot be established, show **Next exposure unavailable**. Explain saturation, poor alignment, a weak or clipped template and insufficient quiet frames when they prevent a useful comparison. A single-frame candidate keeps its standing.
+
+### 2. Did something move through the spot?
+
+A moving point may be bright enough to trigger just once. A longer exposure may show a streak instead. Look in a bounded area of the original frames on either side of the trigger, initially up to four each way. Subtract the changing background on working copies. The check may follow a path into the sky beyond the limb without changing the live search mask.
+
+- **Streaks.** Use the measured direction and length to look for faint continuations in both directions. Test whether smoothing a copy reveals extra segments. Check orientation, distance from the line and progress along it. Keep the original measurements wherever the two searches found the same segment.
+- **Points.** Look for a sequence of compact spots passing through the trigger position. Check direction, displacement, exposure and elapsed time where known. Allow for gaps without inventing observations. With frame order alone show the geometry and frame numbers. Omit speed per second without reliable intervals.
+- **Show the evidence.** Draw measured positions and the fitted path distinctly on a strip of frames. Show gaps, departures from the line, direction and speed with units when supported. Distinguish a measured spot from a predicted position. Flag ambiguous crossings. Keep all candidates and leave identification to the observer.
+
+### 3. Where was it relative to the lunar limb?
+
+**Maintainer decision, 31 December 2026.** Keep candidates outside the lunar disk. Their position alone must never mask, reject, hide or downgrade them. The observer's mask and brightness exclusions stay as set.
+
+Use the solution applicable to the trigger frame, accounting for drift. Report **Inside lunar disk**, **Outside lunar disk**, **Near lunar limb — uncertain** when the position uncertainty spans the edge, or **Lunar position unavailable** without a reliable solution. Show distance to the limb in pixels with its uncertainty when supported. Add arcseconds only with a known scale. Do not infer a lunar surface coordinate for an off-disk point. No additional solve is required to detect or save a flash.
+
+### Sources and credit
+
+Credit Jean-Francois Gout's [KStars Flash Detection Software (KFDS)](https://github.com/jfgout/KFDS), detector 3.29, for the trigger-shaped comparison in `analysis/lunar_flash_photometry.py`, the streak continuation check in `detector/flash_detection.py` and the use of lunar geometry. For point and streak tracks, study [SpacePixels](https://github.com/ppissias/SpacePixels) and its [JTransient](https://github.com/ppissias/JTransient) engine, particularly `StreakLinker`, `FaintStreakSearch`, `FaintStreakLinking`, `TimedPointLinker` and `GeometricPointLinker`.
+
+Develop the measurements independently in SeleneWatch. No external code or library is proposed. Cite the methods actually used in the technical documentation and acknowledgements when built.
+
+### Trials and acceptance
+
+1. **Test offline first.** On real lunar backgrounds inject stationary flashes with known decay, including none. Compare the new readings with the existing aperture and neighbour measurements. Report bias, scatter and how often a single-frame injection appears to persist. Include faint three-frame scores, saturation, drift and a missing next frame.
+2. **Measure the gain in tracking.** Compare with today's tracks on known crossings, faint points, interrupted streaks and two crossing paths. Count extra correct tracks and stationary flashes incorrectly linked to motion. Include sensor streaks, seeing, guiding corrections and off-disk continuations. Check dated, undated and looped recordings.
+3. **Check the limb.** Use known positions on both sides, near the edge, on a partial disk and without a solution. Verify that every original candidate remains equally visible, including one wholly outside the disk.
+4. **Compare the reports.** Run the same frames through Monitoring and full batch analysis with and without saved clip video. Check separate triggers in one clip, mixed test material and all three searches. Existing readings, graphs, filtering, counts and original frames must agree with the baseline. Open each page offline and verify its own frame numbers and limitations.
+5. **Protect capture.** Measure worker time, peak memory, output size and dropped frames on a busy clip. Exercise a slow or full disk, Stop and a new watch. The existing evidence must survive skipped analysis and no late result may cross watches.
 
 ## Ideas not yet proposed
 
