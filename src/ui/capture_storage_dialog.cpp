@@ -60,13 +60,14 @@ CaptureStorageDialog::CaptureStorageDialog(QWidget* parent)
     clipForm->addRow(recordingVideo_);
     root->addWidget(clipBox);
 
-    auto* storageBox = new QGroupBox("Memory & disk (next Start)", this);
+    auto* storageBox = new QGroupBox("Memory and disk (next Start)", this);
     storageForm_ = new QFormLayout(storageBox);
     memory_ = new QSpinBox(storageBox);
     memory_->setObjectName("memoryMiB");
     memory_->setRange(16, 65536);
     memory_->setSuffix(" MiB");
-    memory_->setToolTip("Most RAM used for frames: the pre-event history, clips being collected, and time-lapse bursts share it. History is shortened to fit.");
+    memory_->setToolTip("The most memory for camera frames and what is worked out from them: the history, clips, recording, "
+        "time-lapse bursts, detection and preview. The history is shortened to fit. The whole program uses more than this.");
 
     reserve_ = new QDoubleSpinBox(storageBox);
     reserve_->setObjectName("diskReserveGiB");

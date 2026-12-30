@@ -6005,6 +6005,9 @@ void UiTest::observationWorkspacesSyncWatchDocksAndPrimaryAction()
     captureAction->trigger();
     auto* captureDlg = window.findChild<CaptureStorageDialog*>("captureStorageDialog");
     QVERIFY(captureDlg && captureDlg->isVisible());
+    // A single & in a title underlines what follows it, here a space.
+    for (const auto* box : window.findChildren<QGroupBox*>())
+        QVERIFY2(!box->title().contains("& "), qPrintable(box->title()));
     captureDlg->close();
 
     // Shadows / crossings mode switches watch cleanly.

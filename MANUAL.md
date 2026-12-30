@@ -1055,7 +1055,7 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 | **Preview overlay** | Shows on screen the pixels above K (**Sigma map**, blue to red at ≥ K), each pixel's frame-to-frame fluctuation (**Noise map**, deep blue = quiet/most sensitive to bright yellow = noisiest 5%/least sensitive, with an inline colour-bar legend), or — in **Flashes** when **Ignore brighter than** is enabled — the pixels excluded by that ceiling or by the drawn mask (**Excluded mask**) | None |
 | **Profile** | Saves and loads named detection settings | — |
 | **Pre-event history / Quiet tail / Maximum after trigger** (Settings → Capture & storage…) | How much of the clip is kept before and after | 5 s, 3 s, 10 s |
-| **RAM ceiling / Disk reserve** (Settings → Capture & storage…) | Memory for frames, and free disk space always left | 2048 MiB, 10 GiB |
+| **RAM ceiling / Disk reserve** (Settings → Capture & storage…) | The most memory for camera frames and what is worked out from them (the whole program uses more), and free disk space always left | 2048 MiB, 10 GiB |
 
 ### Following the Moon
 
