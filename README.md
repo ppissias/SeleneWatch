@@ -40,10 +40,22 @@ It works with ZWO, QHYCCD, Player One and ToupTek cameras, or with your own SER 
 <table>
   <tr>
     <td width="33%" valign="top">
+      <a href="https://youtu.be/CwNk60LUJKg"><img src="docs/images/youtube-lif-get-ready.jpg" alt="Lunar impact flash monitoring with Get ready on YouTube — a simulated earthlit Moon with feature names, the bright side excluded, and a test flash with its light curve" width="300"></a><br>
+      <b><a href="https://youtu.be/CwNk60LUJKg">Lunar Impact Flash (LIF) Monitoring with Get ready</a></b><br>
+      Preparing a flash watch step by step with <b>Get ready</b>, then the watch and its report. Shown with the simulated camera and test flashes.
+    </td>
+    <td width="33%" valign="top">
+      <a href="https://youtu.be/6nYmAr_bcTI"><img src="docs/images/youtube-crater-shadows.jpg" alt="Capturing moving lunar crater shadows on YouTube — lunar craters near the terminator and the Process time-lapse window with its alignment points" width="300"></a><br>
+      <b><a href="https://youtu.be/6nYmAr_bcTI">Capturing Moving Lunar Crater Shadows</a></b><br>
+      A two-hour lunar time-lapse, from the camera settings and the lunar anchor to alignment, sharpening and the finished video.
+    </td>
+    <td width="33%" valign="top">
       <a href="https://youtu.be/G2mTuq71twY"><img src="docs/images/youtube-geminids-2026.jpg" alt="Geminids 2026 on YouTube — 42 captured meteors from 14–15 December 2026" width="300"></a><br>
       <b><a href="https://youtu.be/G2mTuq71twY">Geminids 2026: 42 captured meteors</a></b><br>
       Forty-two captured Geminids meteors from 14–15 December 2026 shown on video.
     </td>
+  </tr>
+  <tr>
     <td width="33%" valign="top">
       <a href="https://youtu.be/gW-bCJMfgOw"><img src="docs/images/youtube-lif-monitoring.jpg" alt="Lunar Impact Flash (LIF) Monitoring on YouTube — SeleneWatch in Flashes mode on an earthshine crescent, with the noise map overlay" width="300"></a><br>
       <b><a href="https://youtu.be/gW-bCJMfgOw">Lunar Impact Flash (LIF) Monitoring</a></b><br>
@@ -54,8 +66,6 @@ It works with ZWO, QHYCCD, Player One and ToupTek cameras, or with your own SER 
       <b><a href="https://youtu.be/46wMeEYT3oE">Live Lunar Plate Solving &amp; Interactive Lunar Atlas</a></b><br>
       Lunar Atlas identifies the Moon offline, labels the craters in view, and opens a crater's details.
     </td>
-  </tr>
-  <tr>
     <td width="33%" valign="top">
       <a href="https://youtu.be/CpH4f08rm_M"><img src="docs/images/youtube-tutorial.jpg" alt="SeleneWatch Tutorial on YouTube — Real-time sky, lunar and planetary monitoring" width="300"></a><br>
       <b><a href="https://youtu.be/CpH4f08rm_M">SeleneWatch Tutorial</a></b><br>
@@ -311,6 +321,8 @@ The [user manual](MANUAL.md#11-what-has-been-tested) lists what has been tested,
 
 | Document | For | What it covers |
 | --- | --- | --- |
+| [Get ready video](https://youtu.be/CwNk60LUJKg) | Observers | YouTube walkthrough of preparing a flash watch with **Get ready**, the watch and its report, with the simulated camera and test flashes |
+| [Crater shadows video](https://youtu.be/6nYmAr_bcTI) | Observers | YouTube walkthrough of capturing and processing a two-hour lunar time-lapse |
 | [Geminids 2026 video](https://youtu.be/G2mTuq71twY) | Observers | YouTube video of 42 captured Geminids meteors from 14–15 December 2026 |
 | [Lunar impact flash video](https://youtu.be/gW-bCJMfgOw) | Observers | YouTube walkthrough of watching the earthshine for lunar impact flashes |
 | [Lunar Atlas video](https://youtu.be/46wMeEYT3oE) | Observers | YouTube walkthrough of live lunar plate solving and the interactive Lunar Atlas |
