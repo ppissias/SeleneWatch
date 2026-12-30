@@ -58,7 +58,15 @@ bool fastTrack(const std::vector<PatchPoint>& points, const SpeedLimits& limits)
     const auto fit = skyMotion(points);
     if (!fit || fit->pixelsPerSecond < limits.fast) return false;
     for (size_t i = 1; i < points.size(); ++i)
-        if (fit->inliers[i - 1] && fit->inliers[i] && fastPair(points[i - 1], points[i], limits)) return true;
+    {
+        const auto& a = points[i - 1];
+        const auto& b = points[i];
+        if (!fit->inliers[i - 1] || !fit->inliers[i] || !fastPair(a, b, limits)) continue;
+        // A line can also join two unrelated lights far apart. The step
+        // between the two frames must suit the speed of the whole path.
+        const double dt = std::chrono::duration<double>(b.time - a.time).count();
+        if (distance(a.centre, b.centre) <= 3 * fit->pixelsPerSecond * dt) return true;
+    }
     return false;
 }
 
@@ -138,7 +146,7 @@ QPointF streakAxis(const Tile& peak, const QRect& box)
 
 // Integrate short line segments along both possible directions of travel.
 // Clip individual samples and require several positive pixels so one hot
-// pixel cannot confirm a track. A weaker match only prevents rejection.
+// pixel cannot confirm a track. A weaker match only changes the reason.
 double lineScore(const Tile& tile, QPointF axis, int start, int end)
 {
     double best = 0;
@@ -172,8 +180,9 @@ MeteorReview checkNeighbours(const QDir& dir, const EventMetadata::Clip& clip, c
     const auto index = static_cast<int>(patch.frameIndex - ledger.front());
     const QPoint centre = patch.box.center();
     const QRect area(centre.x() - radius, centre.y() - radius, side, side);
-    if (index < 3 || index + 3 >= static_cast<int>(ledger.size()) || !QRect(0, 0, width, height).contains(area)
-        || !area.contains(patch.box) || patch.length > 32) return uncertain("Insufficient surrounding sky or frames");
+    if (index < 3 || index + 3 >= static_cast<int>(ledger.size()) || !area.contains(patch.box) || patch.length > 32)
+        return uncertain("Too few frames, or too long a streak, to check");
+    if (!QRect(0, 0, width, height).contains(area)) return {Decision::Reject, "Single hit at the edge of the picture"};
     SerReader reader;
     std::string error;
     if (!reader.open(std::filesystem::path(dir.filePath("event.ser").toStdWString()), 30, error)
@@ -228,7 +237,7 @@ MeteorReview checkNeighbours(const QDir& dir, const EventMetadata::Clip& clip, c
                 if (sum >= 16) { weak = true; break; }
             }
     }
-    if (weak) return {Decision::Review, "Possible adjacent signal", true};
+    if (weak) return {Decision::Reject, "Possible adjacent signal", true};
     return {Decision::Reject, "Isolated single-frame hit", true};
 }
 
@@ -241,8 +250,13 @@ MeteorReview classify(const QDir& dir, MemoryBudget budget)
     if (info.value("mode") != "sky" || info.value("complete") != "yes"
         || info.value("contains_test_signal") != "no" || !QFileInfo(dir.filePath("event.ser")).isFile())
         return uncertain("Not a complete, unmarked sky recording");
+    // A clip that goes on from the one before it can start on the frame after
+    // its trigger, which is then the last frame of that clip. Nothing is missing.
+    const auto framesAfter = info.value("frames_after").toULongLong();
+    const bool startsAfterTrigger = info.contains("continues_clip") && ledger.size() == framesAfter
+        && info.value("frames_before") == "0";
     if (info.contains("gap") || info.contains("invalid_ledger") || ledger.empty()
-        || ledger.size() != info.value("frames_before").toULongLong() + 1 + info.value("frames_after").toULongLong()
+        || (!startsAfterTrigger && ledger.size() != info.value("frames_before").toULongLong() + 1 + framesAfter)
         || std::adjacent_find(ledger.begin(), ledger.end(), [](auto a, auto b) { return b <= a || b - a != 1; }) != ledger.end())
         return uncertain("Gap in recorded frames");
     const auto span = spanOf(clip);
@@ -265,6 +279,7 @@ MeteorReview classify(const QDir& dir, MemoryBudget budget)
     {
         if (trigger.change != TriggerPoint::Change::Rise || !trigger.track)
             return uncertain("Manual, wide or untracked event");
+        if (startsAfterTrigger && trigger.frameIndex < ledger.front()) continue;
         if (std::none_of(patches->begin(), patches->end(), [&](const PatchPoint& p) {
             return p.frameIndex == trigger.frameIndex && p.track == trigger.track && p.peak == trigger.peak;
         })) return uncertain("Unmatched trigger");
@@ -283,14 +298,8 @@ MeteorReview classify(const QDir& dir, MemoryBudget budget)
         return uncertain("Capture ended early");
     if (slowCrossing(span.triggers, *patches, limits)) return {Decision::Reject, "Slow continuous path"};
     if (patches->size() == 1 && span.triggers.size() == 1 && !span.cut)
-    {
-        const auto result = checkNeighbours(dir, clip, patches->front(), limits, width, height, budget);
-        if (result.decision == Decision::Reject
-            && field(" " + info.value("overview"), "run_frames").toInt() != 1)
-            return {Decision::Review, "Overview does not confirm isolation", true};
-        return result;
-    }
-    return uncertain("Mixed or ambiguous motion");
+        return checkNeighbours(dir, clip, patches->front(), limits, width, height, budget);
+    return {Decision::Reject, "No fast motion found"};
 }
 } // namespace
 

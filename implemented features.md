@@ -4730,6 +4730,38 @@ Approved 15 December 2026. The maintainer asked for an optional checkbox with a 
 - A single background worker accepts only newly saved Fast sky clips after the writer closes the files and logs the outcome. Busy or failed analysis preserves the recording. Keep manual and marked clips. Save the decision and reason in meteor.txt before removing a confidently rejected event.ser. Keep the candidate journal, event.txt and previews. Continuous recordings are outside this policy. The nightly report lists the actual removals separately and shows the reasons. See the [evidence decision](PROJECT_DESCRIPTION.md#4-evidence-rules).
 - The read-only --meteor-review gallery and live worker use the same classifier. [Replay measurements and fixtures](docs/sky-replay-20261214.md) document 271 clips and eight local test cases. The read-only pass would remove 141 SER files totalling 61.71 GiB. It kept the 47 faster Moving clips and found three additional likely tracks in Brief. The original watch was left intact. Further validation on independent nights and other cameras remains field work.
 
+### Only likely meteors keep their video (31 December 2026)
+
+**Why.** The maintainer started a Fast sky watch with **Only keep meteors** and expected very few videos. After 100 minutes, 119 of 129 clips had kept theirs, about 41 GB. The maintainer asked to fix the filter and to keep only the likely meteors. This replaces "keep uncertain clips" of the first version.
+
+**What was wrong**
+
+1. **A noisy sky never confirmed a single hit.** A hit on one frame was removed only if the overview had also seen activity on just that frame. The overview counts changed pixels in the whole picture. With K 4.5 and patches of 4 pixels it was active on 88 to 100% of the frames, so all 51 single hits of that night were kept.
+2. **Two unrelated lights could look like a fast track.** One clip was called a likely meteor because a line joined a hit at the top of the picture and a slow light at the horizon, 1,000 pixels further on the next frame.
+3. **A clip that goes on from the one before it** can start on the frame after its trigger. The filter took this for a missing frame.
+
+**What was built**
+
+- Every clip that was checked and shows no fast track loses its video. The reasons are *Isolated single-frame hit*, *Possible adjacent signal*, *Single hit at the edge of the picture*, *Slow continuous path* and *No fast motion found*. They are in `meteor.txt` and in the report.
+- A clip that could not be checked keeps its video: missing frames, an early end, a brightening of a large part of the sky, a streak longer than 32 pixels on a single frame, or unreadable data.
+- The overview has no say any more. In a fast track, the step between two frames may be at most three times what the speed of the whole path gives.
+- Pictures, measurements and journals stay as before.
+
+**Measured** on small copies of that night's 119 videos (1280 × 960, 30 ms, 30 frames a second). The old filter gave the same decision on every copy as during the watch.
+
+| | Old filter | New filter |
+| --- | ---: | ---: |
+| Likely meteor | 2 | 1 |
+| Kept because it could not be checked | 3 | 1 |
+| Kept as uncertain | 114 | 0 |
+| Video removed | 0 | 117 |
+
+The ten other clips had already lost their video during the watch. The one likely meteor is a clear streak. The other clip that stays is the last one, cut off by the end of the watch. In 112 of the clips, the most streak-like spots were looked at with the frames before and after: stars that twinkle, single-frame hits and aircraft, and no meteor. The eight clips of 14 December give the same decisions as before, six meteors among them.
+
+**What can be lost.** A meteor on a single frame, a very faint one, and one at the edge of the picture that the detector saw only once.
+
+**Checked.** The retention test has 13 cases. Six are new or changed, and the old filter fails all six.
+
 ## Feature-81 — Faint light around lunar flash triggers
 
 Approved 15 December 2026 after a second pass of a crescent watch. The observer asked to inspect two frames on either side for a weak bump, compare the images and highlight promising flashes after recording. A single exposure can contain a real flash. Keep the assessment reversible and retain every video, including moving objects.

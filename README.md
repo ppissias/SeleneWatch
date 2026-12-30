@@ -90,7 +90,7 @@ There are two ways to watch:
 - **Fast events**, with exposures up to 40 ms: meteors, lightning and anything that moves, with its path frame by frame.
 - **Slow and faint**, with exposures up to 2 seconds: faint light that lasts, such as aurora or airglow, with a time-lapse of the whole night beside it.
 
-For a meteor watch, you can tick **Only keep meteors** before starting Fast sky monitoring. It looks for fast motion across consecutive frames and keeps uncertain clips for review. **It permanently removes the SER video of a rejected clip.** Leave it off to keep every recording, including possible single-frame meteors.
+For a meteor watch, you can tick **Only keep meteors** before starting Fast sky monitoring. It looks for fast motion across consecutive frames. **It permanently removes the SER video of every clip in which it finds no likely meteor.** Pictures and measurements stay. Leave it off to keep every recording, including possible single-frame meteors.
 
 For a long lens on a fixed tripod, **Compensate for star drift** helps the detector follow the stars as they move. [Watching the sky](MANUAL.md#2-watching-the-sky)
 

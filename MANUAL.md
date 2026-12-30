@@ -604,9 +604,9 @@ What both share:
 
 SeleneWatch saves the clip first. It checks for rapid motion in at least two consecutive frames. A meteor can trigger the detector just once. For an isolated hit it also checks the raw frames immediately before and after, looking for faint light along the streak in either direction.
 
-**The filter permanently removes the clip's original SER video** if it finds an isolated single-frame hit or a consistent slow crossing. The nightly report lists these clips and the reasons under **Filtered clips and reasons**. You still have the previews, measurements and candidate log. The previews cannot restore the original video.
+**The filter permanently removes the clip's original SER video unless it finds a likely meteor.** Hits on a single frame, twinkling stars, slow crossings such as aircraft, and everything else without fast motion lose their video. The nightly report lists these clips and the reasons under **Filtered clips and reasons**. You still have the previews, measurements and candidate log. The previews cannot restore the original video.
 
-Uncertain clips stay on disk, including those with missing frames or insufficient surrounding sky. Manual saves, marked tests and continuous recordings are protected. A fast object can be an insect or aircraft. A real meteor that appears in only one frame or moves slowly across your view can be lost. After your first nights with the filter, check **Filtered clips and reasons** in the report to see how it handles your camera.
+Clips that could not be checked keep their video: those with missing frames, a clip cut off when Monitoring stops, and a brightening of a large part of the sky, which can be a fireball or lightning. Manual saves, marked tests and continuous recordings are protected. A fast object can be an insect or aircraft. A real meteor can be lost if it appears on only one frame, is very faint, or moves slowly across your view. After your first nights with the filter, check **Filtered clips and reasons** in the report to see how it handles your camera.
 
 ### What it looks like
 
@@ -643,7 +643,7 @@ Uncertain clips stay on disk, including those with missing frames or insufficien
 | Control | What it does | Starting value |
 | --- | --- | --- |
 | **Watching** | The fast or the slow sky watch | — |
-| **Only keep meteors** | Fast sky only. Remove the SER for rejected clips after checking their motion | Off |
+| **Only keep meteors** | Fast sky only. Remove the SER of every clip that was checked and shows no likely meteor | Off |
 | **Sensitivity K** | How far above its own noise a pixel must rise | 6 |
 | **Minimum / Maximum patch**, **Maximum box / patch** | How large a group of pixels may be, and how long and thin | 8 to 3000 pixels, 30 times |
 | **Large brightening** | The share of the sky that, brightening at once, triggers | 2% |

@@ -14,6 +14,8 @@ The replay ran the read-only meteor review gallery (`--meteor-review`, removed i
 
 These are clips, so a long crossing can contribute several. Of the 118 Moving clips, 71 reported speeds up to 22 pixels/s and the other 47 started at 72 pixels/s. Metadata settled or protected 181 cases. Analysis examined adjacent frames for 90 clips. Looking at the immediate neighbours of all 83 proposed isolated rejections is a visual check and cannot establish completeness. The classifier was developed on this night. Validate false rejections independently on other nights, optics and frame rates.
 
+**Since 31 December 2026** the clips kept for review here would mostly lose their video: only likely meteors keep it. The table shows the rules of 15 December. The eight clips below give the same decisions with both.
+
 ## Local regression data
 
 Copy the listed subdirectories from the watch's `clips/` into `test_data/sky-20261214/` keeping their names. Only `event.txt` and `event.ser` are needed. Keep `00_overview.png` for inspection. Keep these files local, since metadata can identify the observer and site. The SER SHA-256 prefixes below identify the frames.

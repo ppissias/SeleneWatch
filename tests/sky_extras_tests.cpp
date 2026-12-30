@@ -1191,7 +1191,8 @@ void SkyExtrasTest::geminidReplay()
 void SkyExtrasTest::meteorRetention_data()
 {
     QTest::addColumn<QString>("scenario");
-    for (const QString name : {"off", "isolated", "faint", "manual", "test", "gap", "partial", "mixed"})
+    for (const QString name : {"off", "isolated", "faint", "manual", "test", "gap", "partial",
+             "mixed", "noisy", "twinkle", "edge", "unrelated", "continued"})
         QTest::newRow(qPrintable(name)) << name;
 }
 
@@ -1211,7 +1212,8 @@ void SkyExtrasTest::meteorRetention()
     capture.postSeconds = 0.4;
     std::vector<EventClip> clips;
     EventCapture events(capture, {}, [&](EventClip clip) { clips.push_back(std::move(clip)); }, detection);
-    for (int i = 0; i < 120; ++i)
+    const int frames = scenario == "unrelated" || scenario == "continued" ? 160 : 120;
+    for (int i = 0; i < frames; ++i)
     {
         auto f = std::make_shared<Frame>();
         f->width = 180;
@@ -1224,7 +1226,20 @@ void SkyExtrasTest::meteorRetention()
             for (int x = 0; x < f->width; ++x)
             {
                 double signal = 0;
-                if (i == 90 && x >= 84 && x <= 96 && std::abs(y - 80) <= 1) signal = 100;
+                if (scenario == "twinkle" || scenario == "edge" || scenario == "unrelated" || scenario == "continued")
+                {
+                    // A star that brightens where it stands, a hit beside the edge, a hit far from
+                    // a slow light that appears on the next frame, and a slow light alone.
+                    if (scenario == "twinkle" && inSquare(x, y, 90, 80)) signal = i == 90 ? 100 : std::abs(i - 90) == 1 ? 12 : 0;
+                    if (scenario == "edge" && i == 90 && inSquare(x, y, 20, 80)) signal = 100;
+                    if (scenario == "continued" && i >= 90 && i < 102 && inSquare(x, y, 150 + (i - 91) / 4, 140)) signal = 100;
+                    if (scenario == "unrelated" && ((i == 90 && inSquare(x, y, 20, 10))
+                        || (i > 90 && i < 102 && inSquare(x, y, 150 + (i - 91) / 4, 140)))) signal = 100;
+                }
+                else if (i == 90 && x >= 84 && x <= 96 && std::abs(y - 80) <= 1) signal = 100;
+                // Single bright pixels near the hit: the overview counts them, the detector does not.
+                if (scenario == "noisy" && (i == 94 || i == 95) && std::abs(x - 90) <= 8 && std::abs(y - 80) <= 8
+                    && (x - 90) % 8 == 0 && (y - 80) % 8 == 0) signal = 100;
                 if (scenario == "faint" && i == 91 && x >= 99 && x <= 111 && std::abs(y - 80) <= 1)
                     signal = 10; // Below the trigger threshold along the same line.
                 if (scenario == "mixed" && i == 94 && inSquare(x, y, 150, 40)) signal = 100;
@@ -1238,6 +1253,15 @@ void SkyExtrasTest::meteorRetention()
     clip.meteorOnly = scenario != "off";
     if (scenario == "manual") clip.triggers.front().kind = TriggerKind::Manual;
     if (scenario == "partial") clip.endReason = "source stopped";
+    if (scenario == "continued")
+    {
+        // The clip before this one ended with the trigger's frame.
+        clip.frames.erase(clip.frames.begin(), clip.frames.begin() + clip.framesBefore + 1);
+        clip.framesBefore = 0;
+        clip.triggers.front().continuesPreviousClip = true;
+        clip.continuesClipTriggeredAt = clip.triggers.front().triggerTime - seconds{20};
+        std::erase_if(clip.patches, [&](const auto& patch) { return patch.frameIndex < clip.frames.front()->frameIndex; });
+    }
     if (scenario == "faint") QCOMPARE(clip.triggers.size(), size_t{1});
     QObject context;
     std::vector<ClipWriteResult> results;
@@ -1255,11 +1279,16 @@ void SkyExtrasTest::meteorRetention()
     QVERIFY(textOf(dir.filePath("event.txt")).contains("complete: yes"));
     QVERIFY(textOf(tmp.filePath("candidates.txt")).contains("clip=clips/"));
     const auto note = textOf(dir.filePath("meteor.txt"));
-    QVERIFY2(dir.exists("event.ser") == (scenario != "isolated"), qPrintable(note));
-    if (scenario == "isolated")
+    // Everything that was checked and shows no fast track is removed, with its reason in the report.
+    const QMap<QString, QString> removed{{"isolated", "Isolated single-frame hit"}, {"noisy", "Isolated single-frame hit"},
+        {"mixed", "No fast motion found"}, {"unrelated", "No fast motion found"}, {"continued", "No fast motion found"},
+        {"twinkle", "Possible adjacent signal"}, {"edge", "Single hit at the edge of the picture"}};
+    QVERIFY2(dir.exists("event.ser") != removed.contains(scenario), qPrintable(note));
+    if (removed.contains(scenario))
     {
-        QVERIFY(note.contains("decision: Reject"));
-        QVERIFY(textOf(report).contains("Isolated single-frame hit"));
+        QVERIFY2(note.contains("decision: Reject\nreason: " + removed.value(scenario)), qPrintable(note));
+        QVERIFY(textOf(report).contains(removed.value(scenario)));
+        QVERIFY(dir.exists("00_overview.png"));
     }
     else if (scenario == "faint") QVERIFY2(note.contains("decision: Likely meteor"), qPrintable(note));
     else if (scenario == "off" || scenario == "manual" || scenario == "test") QVERIFY(!dir.exists("meteor.txt"));

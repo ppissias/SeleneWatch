@@ -3,8 +3,9 @@
 #include "core/memory_budget.h"
 #include <QtCore/QString>
 
-// A measured fast track is a candidate, not an identification. Review is
-// the default whenever the evidence is insufficient to discard a recording.
+// A measured fast track is a candidate, not an identification. Reject means
+// that the clip was checked and shows no fast track. Review means that it could
+// not be checked: a gap, an early end, a wide brightening or unreadable data.
 struct MeteorReview
 {
     enum class Decision { Review, Likely, Reject };

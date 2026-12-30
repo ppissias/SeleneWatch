@@ -665,8 +665,9 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     }
     meteorOnly_->setIcon(QIcon(meteor));
     meteorOnly_->setToolTip("After saving each automatic clip, look for fast motion in at least two consecutive "
-        "frames, including faint streaks beside the trigger. Permanently remove the clip's SER for an isolated "
-        "hit or a slow crossing. Keep uncertain events, manual saves, previews and logs. Some meteors may be missed.");
+        "frames, including faint streaks beside the trigger. Permanently remove the clip's SER when no such motion "
+        "is found. Keep likely meteors, clips that could not be checked (such as those with missing frames), manual "
+        "saves, previews and logs. Some meteors may be lost.");
     meteorLayout->addWidget(meteorOnly_);
     meteorLayout->addWidget(makeHelpIcon(meteorOnly_, meteorRow_));
     meteorLayout->addStretch();
