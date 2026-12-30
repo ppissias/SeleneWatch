@@ -105,9 +105,9 @@ inline constexpr const char* kPolarAlignmentDisabledTip =
     "The polar alignment assistant is still under test and is switched off in this release.";
 
 // Feature-129, the same for Go to the Moon: true lets its Tools button and Session →
-// Go to the Moon… open it for a real mount. It is on while the maintainer tries it.
-// Set it to false for the packages that are published, until it has worked on a real mount.
-inline constexpr bool kMoonSlewEnabled = true;
+// Go to the Moon… open it for a real mount. The maintainer sets it to true to try it.
+// It is false in every release until it has worked on a real mount.
+inline constexpr bool kMoonSlewEnabled = false;
 inline constexpr const char* kMoonSlewDisabledTip =
     "Go to the Moon is still under test and is switched off in this release.";
 
