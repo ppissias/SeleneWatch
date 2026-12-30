@@ -12,6 +12,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Keep the Moon in the picture on alt-azimuth mounts with small, checked GoTos of at most 2 arc-minutes. Waiting for a tester; the first step measures how precisely such a mount moves. |
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Built with [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch): the prompt for a question. Proposal: commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
 | Future enhancements | [Feature-136 — Export a flash candidate for the LIF website](#feature-136--export-a-flash-candidate-for-the-lif-website) | **Proposed.** Review one candidate in SeleneWatch and save its original frames, pictures, analysis and LIF form data in a ZIP for manual upload. Confirm the import rules with LIF. |
+| Future enhancements | [Feature-141 — HDR time-lapse: a short and a long exposure](#feature-141--hdr-time-lapse-a-short-and-a-long-exposure) | **Proposed.** Two exposures in each interval, for a planet and its faint moons, combined afterwards. First a test whether one exposure is enough for Uranus. [Two decisions are open](#open-decisions). |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1077,6 +1078,152 @@ Read structured values from saved records for both the report and the exporter. 
 - Verify that simulated, injected and mixed test clips cannot produce a submission ZIP, including the pattern found here. Exercise missing metadata, oversized output, disk full, encoder failure, cancellation, closing and malicious report links. Check no partial archive, unintended personal data or network traffic remains.
 
 **Verification to date.** File inspection and source comparison only. No website import, production upload or LIF approval has been attempted.
+
+## Feature-141 — HDR time-lapse: a short and a long exposure
+
+**Status: proposed (30 December 2026).** Raised by the maintainer: show a bright planet and its much fainter moons, such as Uranus and its satellites, in one time-lapse, with a simple first version that can grow. Nothing is built.
+
+### What was asked for, and where it is answered
+
+| Request | Proposal |
+| --- | --- |
+| A short sequence for the disk and a longer one for the faint surroundings, in each interval | [The capture](#1-the-capture) |
+| Each sequence aligned and stacked by itself | Exists. Each burst goes through `stackBurst()` as today |
+| The two stacks registered and combined, with a region or a soft mask | [Combining](#2-combining) |
+| Separate stretch and processing inside and outside | Exists: **Dual-region**, **Sharpen target region only**, **Outer sky denoise** |
+| No flicker | One mask and one ratio for the whole session ([Combining](#2-combining)) |
+| The original FITS stacks and their times are kept | Both stacks of every pair stay as separate files |
+| Exposure, gain, capture time and stacking settings for each sequence | Exposure, **Capture window** and **Keep best** from the start. Gain later ([Left out at first](#left-out-at-first)) |
+| Also useful for the lunar crescent and earthshine | The capture works for any target. Combining comes after planets |
+
+### Try one exposure first
+
+**Dual-region** already gives the sky around a planet its own stretch, gain and denoise. It has shown Saturn and Titan from one exposure. Uranus may need no new code either.
+
+Estimated signal-to-noise of the moons, for a 200 mm telescope:
+
+| Stack | Read noise | Titania | Ariel | Umbriel | Miranda |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 200 × 50 ms | 1.4 e⁻ | 27 | 19 | 10 | 3 |
+| 20 × 1 s | 1.4 e⁻ | 91 | 69 | 44 | 9 |
+| 200 × 50 ms | 4 e⁻ | 10 | 7 | 4 | 1 |
+| 20 × 1 s | 4 e⁻ | 54 | 39 | 22 | 5 |
+
+*This is a calculation, not a measurement. Assumed: half of the light between two wavelengths 300 nm apart is detected, 0.25″ per pixel, seeing of 2.5″, a sky of magnitude 20 per square arc-second, Uranus at magnitude 5.7 and the moons at 13.9, 14.3, 15.0 and 16.5. Hot pixels, dark current and tracking errors are left out, so a real night will be worse.*
+
+**The test:** **Planet** preset, RAW16, 50 ms, **Capture window** of at least 10 s, **Keep best** 100%, **Max frames/period** 200, then **Dual-region** in **Process time-lapse**. A second exposure helps most with a sensor of higher read noise, with the faintest moons, and when only the sharpest frames of the disk are to be kept.
+
+### How it fits
+
+**What the observer gets.** In each interval SeleneWatch saves one stack that is right for the disk and one that is right for the moons. Afterwards it combines them into one steady video.
+
+**Where it joins.** `TimelapseSession` collects two bursts in a period instead of one. `stackBurst()`, the FITS writer, the memory budget and the log are used as they are. Combining is a step in **Process time-lapse** that writes ordinary linear stacks to a new session folder, as **Rebuild stacks from raw SER…** does. Sharpening, **Dual-region**, the quality filter and the exports then need no change.
+
+| Check | Answer |
+| --- | --- |
+| Evidence | Both stacks are kept unchanged. The combined file is derived, says so in its header and names its two sources. A faint dot beside a planet is not called a moon: it can be a star or a hot pixel. |
+| Test flashes | None is drawn during a time-lapse. The simulated camera is named in the header, as today. |
+| Time | Live cameras only: the exposure of a recording is fixed, so the option is grey there and says why. Each stack has its own times. A combined file gives the times of both halves. |
+| Modes and watches | Time-lapse only. **Also watch for transits** is not available with two exposures at first. `SeleneWatchCli` does not capture time-lapses. |
+| Place | The mask belongs to the planet, in the registered stacks. Hot pixels stay with the camera, see [Challenges](#challenges). |
+| Colour | Mono, Bayer and RGB. A pixel counts as burnt out when any of its colours is. RAW16 is recommended, and the panel says so for 8 bits. |
+| Frame path | The source thread only asks for the exposure and goes on. The camera's worker applies it between two frames, as it does in Preview. |
+| Window | Combining runs in a worker with progress and **Cancel**. |
+| Memory and disk | Both bursts are charged to the **RAM ceiling**. **Disk reserve** is checked before each stack. About twice as many stacks are saved. |
+| Ending | The exposure always goes back to the observer's own value: at the end, after **Stop**, after an error and when the program closes. |
+| Settings | Saved with the other time-lapse settings. Older saved settings are read as one exposure. |
+| Output | MANUAL chapter 3 and its table of controls, the list of saved files, `timelapse.txt`, and the time-lapse settings of the observer's agent. |
+| Does not apply | The three flash checks, clips, several flashes in one clip, Watch together. No new personal data is saved. |
+
+**What could be left out.** The whole feature, if the test above is good enough. Otherwise see [Left out at first](#left-out-at-first).
+
+### Proposed approach
+
+#### 1. The capture
+
+1. Short burst with the observer's exposure, as today.
+2. Change to the long exposure and wait until it is certain.
+3. Long burst with its own **Capture window** and **Keep best**. It starts at 100%, because the sharpness of a burnt-out disk says little.
+4. Change back and wait again, before the next period.
+
+The short stacks stay in `stacks/`, so every existing step works on them without change. The long ones go to `stacks_long/`. `timelapse.txt` pairs them by the number of the period. The panel shows how long a period needs at least. For example, 15 s of short frames, 20 s of long frames of 2 s and two waits of 5 s need 45 s.
+
+#### 2. Combining
+
+1. **Align.** Put each stack on the session's reference with the middle of the largest bright area only.
+2. **Mask.** Find where the long stacks are burnt out, add **Margin** and **Feather**, and use the same mask for the whole session. A drawn ellipse or box can replace it.
+3. **Combine.** Inside the mask take the short stack. Outside take `sky of the short stack + (long stack − its sky) / ratio of the exposures`. The result is linear and in the units of the short stack.
+4. **Level.** Measure haze on the disk of the short stack, and correct both parts by the same factor. The disk of the long stack is burnt out and cannot be measured.
+
+Flicker would come from a mask, a ratio or a brightness that changes from stack to stack. Here the first two are fixed and the third is shared.
+
+### Challenges
+
+| Topic | What the code does now | Proposal |
+| --- | --- | --- |
+| Changing the exposure | `Session::cameraSettingsEditable()` allows it only in Preview, and `Session::onSettingsChanged()` ends the stream if it happens in another mode. | One narrow exception: the running time-lapse may change the exposure, and nothing else. |
+| Asking for it | `requestExposure()` belongs to the camera panels in the window. | One function on `FrameSource`. All four camera families already accept a live request from any thread. |
+| Which exposure a frame had | The camera SDKs do not say. | Leave out all frames for twice the longer exposure plus 1 s, the estimate that the camera adapters already use. Then leave out frames whose brightness does not fit their burst. Count both in the log. |
+| QHY | The adapter starts the video again when one of the two exposures is 1 s or longer. | Measure how long this takes, on a real camera. |
+| `EXPTIME` in the FITS header | Read once, when the time-lapse starts. | Record it for each burst. Otherwise the long stacks would carry the wrong exposure. |
+| Guiding | After 2 s without a new frame it looks for its feature again, and after 120 s (as set at the start) it stops. A planet's disk is rejected when its area falls below 65% or rises above 145% of that at the lock, which the glow of a long exposure can do. | A hold during the long burst and both waits: no pulses, no lost lock. The drift in that time is part of the long stack and is aligned frame by frame. |
+| Hot pixels | Time-lapses use no dark frames. Averaging removes a hot pixel only if the picture moves on the sensor. | With good guiding, a hot pixel looks exactly like a moon. Say so in the manual. Dark frames are the first extension. |
+| One half is missing | A period can be skipped for lack of time or memory. | Keep the other half, log it, and leave the pair out of the combined stacks. |
+
+#### Registration
+
+`alignStackToReference()` takes the middle of everything that is brighter than the sky by more than 8% of the brightest pixel's height above it. The manual already says that bright moons beside Jupiter move it. In a long exposure the disk is cut off at full scale while the moons grow, so they count far more.
+
+Error of the measured shift in a simulation, rms and worst of 150 random positions, in pixels:
+
+| Drawn scene, ratio of the exposures | Present way | Largest bright area only | Outline of the disk, short stack cut off alike |
+| --- | ---: | ---: | ---: |
+| Uranus, 3 faint moons, 20 | 0.01, 0.03 | 0.01, 0.03 | 0.06, 0.12 |
+| Uranus, 3 faint moons, 100 | 0.56, 0.83 | 0.01, 0.02 | 0.05, 0.11 |
+| Disk like Saturn's, 2 moons, 10 | 0.44, 0.54 | 0.01, 0.03 | 0.03, 0.06 |
+| Jupiter, 3 bright moons, 5 | 0.56, 1.31 | 0.19, 0.46 | 0.11, 0.46 |
+
+*Round disks without rings, a radius of 7, 35 and 60 pixels, a blur of 2.5 pixels (sigma) in the short and 3.5 in the long stack, and even noise. Real seeing bends a disk and will be worse.*
+
+**Largest bright area only** is the simplest and good enough to start with. A moon that touches the disk's glow still moves it, which is the rest of Jupiter's error. The present alignment of single-exposure planets would gain too, but that is a change of behaviour and needs its own decision.
+
+#### Time between the two exposures
+
+In the example above, the middles of the two bursts are about 22 s apart. In that time Io moves by 0.12″, Miranda by 0.01″ and Titania by less. That is below one pixel at usual image scales. Over hours, background stars drift past Uranus.
+
+### Left out at first
+
+- **A gain of its own for each exposure.** The ratio of two exposures is known. Gain numbers mean something different for each camera maker, and gain also changes noise and black level. It can follow with a ratio measured in the stacks.
+- **Combining the Moon and its earthshine.** The glare of the crescent, registration on a burnt-out crescent, and the turning field of an alt-azimuth mount need measurements of their own. The pairs can be captured from the start.
+- **Dark frames**, more than two exposures, an exposure chosen by the program, a combined picture during the capture, transits between the bursts, and rebuilding long stacks from raw SER.
+
+### Order of work
+
+1. The test with one exposure on Uranus.
+2. The capture. The simulated camera can try it without hardware: its Moon follows the exposure, up to burning out. It has no planets.
+3. Combining for planets: drawn planets in the tests, then real pairs.
+4. The Moon and earthshine, then gain and dark frames, each if it is still wanted.
+
+### Open decisions
+
+Both are recommendations until the maintainer decides them, before any code is written.
+
+1. **Is a different exposure with the same gain enough for the first version?** Recommended: yes.
+2. **Does the capture wait for the test with one exposure?** Recommended: yes. If one exposure is enough for Uranus, this becomes mainly a feature for earthshine, and step 4 moves forward.
+
+### Acceptance
+
+- With two exposures off, the saved files, the log and the settings are the same as before.
+- With a fake camera of each family that delivers old frames after a change, no frame of the wrong exposure reaches a stack.
+- Every FITS file carries the exposure, the gain and the times of its own burst.
+- **Stop**, a camera that is unplugged, a refused exposure and closing the program are tried in both halves and in both waits. The observer's exposure comes back whenever the camera still answers.
+- A skipped half, a full disk and too little memory each leave a clear line in the log and no wrong pair.
+- Guiding holds through the long burst and goes on afterwards without a new lock.
+- Drawn planets with known shifts: the disk and the moons of a combined stack are within 0.3 pixels of their true places, apart from a moon within the disk's glow. The sky level shows no step at the mask.
+- A drawn sequence with changing haze: the disk and the moons keep their brightness from stack to stack within the noise.
+- On a real camera of each family at hand: the time a change needs, and no frame of the wrong exposure in an hour.
+
+**Verification to date.** The code named above was read, and the two tables come from a calculation and a simulation outside the program. No camera, recording or real planet was used.
 
 ## Ideas not yet proposed
 
