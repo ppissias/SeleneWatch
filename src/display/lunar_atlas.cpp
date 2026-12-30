@@ -273,6 +273,9 @@ bool isAcceptableLunarSolution(const LunarView& view)
 
 namespace
 {
+// The weakest match of two single frames that counts.
+constexpr double kMinFrameResponse = 0.06;
+
 bool measureShift(const cv::Mat& refGray, const cv::Mat& movGray, double minResponse, double& dxOut, double& dyOut, double& corrOut)
 {
     const double alignScale = std::min(1.0, 512.0 / std::max(refGray.cols, refGray.rows));
@@ -320,6 +323,22 @@ cv::Mat averageAround(const std::vector<FramePtr>& frames, ptrdiff_t at, ptrdiff
     }
     return sum / count;
 }
+
+// Fills these places with the brightness around them, so that nothing in them can match.
+void leaveOut(cv::Mat& gray, const std::vector<QRect>& places)
+{
+    const cv::Rect all(0, 0, gray.cols, gray.rows);
+    for (const QRect& place : places)
+    {
+        // The light of a flash reaches farther than the pixels that passed the threshold.
+        const int margin = std::max({6, place.width() / 2, place.height() / 2});
+        const cv::Rect inner = cv::Rect(place.x() - margin, place.y() - margin, place.width() + 2 * margin, place.height() + 2 * margin) & all;
+        const cv::Rect outer = cv::Rect(inner.x - 4, inner.y - 4, inner.width + 8, inner.height + 8) & all;
+        const int around = outer.area() - inner.area();
+        if (inner.empty() || around <= 0) continue;
+        gray(inner).setTo((cv::sum(gray(outer))[0] - cv::sum(gray(inner))[0]) / around);
+    }
+}
 } // namespace
 
 bool measureFrameShiftToReference(const Frame& refFrame, const Frame& frame,
@@ -338,28 +357,38 @@ bool measureFrameShiftToReference(const Frame& refFrame, const Frame& frame,
         corrOut = 1.0;
         return true;
     }
-    return measureShift(frameToFloatGray(refFrame), frameToFloatGray(frame), 0.06, dxOut, dyOut, corrOut);
+    return measureShift(frameToFloatGray(refFrame), frameToFloatGray(frame), kMinFrameResponse, dxOut, dyOut, corrOut);
 }
 
 bool measureClipShiftToReference(const std::vector<FramePtr>& frames, const Frame& refFrame, const Frame& frame,
-    double& dxOut, double& dyOut, double& corrOut)
+    const std::vector<QRect>& flashes, double& dxOut, double& dyOut, double& corrOut)
 {
+    dxOut = dyOut = corrOut = 0.0;
+    if (refFrame.width < 32 || refFrame.height < 32 || frame.width != refFrame.width || frame.height != refFrame.height) return false;
+    if (&frame == &refFrame)
+    {
+        corrOut = 1.0;
+        return true;
+    }
+    const auto shiftBetween = [&](cv::Mat reference, cv::Mat moved, double minResponse) {
+        leaveOut(reference, flashes);
+        leaveOut(moved, flashes);
+        return measureShift(reference, moved, minResponse, dxOut, dyOut, corrOut);
+    };
     const auto indexOf = [&](const Frame& wanted) {
         return std::find_if(frames.begin(), frames.end(), [&](const FramePtr& f) { return f.get() == &wanted; }) - frames.begin();
     };
     const ptrdiff_t ref = indexOf(refFrame), at = indexOf(frame);
     const ptrdiff_t apart = std::abs(at - ref);
     // Frames this close have no others that belong to only one of them.
-    if (ref == std::ssize(frames) || at == std::ssize(frames) || apart < 3 || refFrame.width < 32 || refFrame.height < 32
-        || frame.width != refFrame.width || frame.height != refFrame.height)
-        return measureFrameShiftToReference(refFrame, frame, dxOut, dyOut, corrOut);
+    if (ref == std::ssize(frames) || at == std::ssize(frames) || apart < 3)
+        return shiftBetween(frameToFloatGray(refFrame), frameToFloatGray(frame), kMinFrameResponse);
     // A frame in both averages would match itself, at no shift.
     const ptrdiff_t radius = std::min<ptrdiff_t>(7, (apart - 1) / 2);
-    dxOut = dyOut = corrOut = 0.0;
     // Two pictures of pure noise reach 0.13. Real clips of the earthlit Moon
     // reach 0.5 and more when the frames are at least half a second apart.
     constexpr double kMinResponse = 0.2;
-    return measureShift(averageAround(frames, ref, radius), averageAround(frames, at, radius), kMinResponse, dxOut, dyOut, corrOut);
+    return shiftBetween(averageAround(frames, ref, radius), averageAround(frames, at, radius), kMinResponse);
 }
 
 namespace

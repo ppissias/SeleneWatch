@@ -318,6 +318,13 @@ try
     LunarView lockedView;
     QStringList writtenHtmlPaths;
     std::map<const ClipTrigger*, QPointF> stackShifts; // How far each trigger's frame lies from the stack.
+    // Where the clip's flashes are. A wide change of brightness is no flash and stays in the picture.
+    std::vector<QRect> flashPlaces;
+    for (const auto& t : clip.triggers)
+    {
+        const QRect place = t.boxWidth > 0 && t.boxHeight > 0 ? QRect(t.boxX, t.boxY, t.boxWidth, t.boxHeight) : QRect(t.peakX, t.peakY, 1, 1);
+        if (hasSheet(t) && std::max(place.width(), place.height()) <= std::min(first.width, first.height) / 8) flashPlaces.push_back(place);
+    }
     int written = 0;
     for (size_t i = 0; i < clip.triggers.size(); ++i)
     {
@@ -448,7 +455,7 @@ try
         double trigStackDy = 0.0;
         double trigStackCorr = 1.0;
         const bool trigRegistered = hasExactTriggerFrame
-            && measureClipShiftToReference(clip.frames, *stackRef, trigRef, trigStackDx, trigStackDy, trigStackCorr);
+            && measureClipShiftToReference(clip.frames, *stackRef, trigRef, flashPlaces, trigStackDx, trigStackDy, trigStackCorr);
         if (trigRegistered) stackShifts.emplace(&t, QPointF(trigStackDx, trigStackDy));
         QFile page(":/src/recording/flash_review.html");
         if (!page.open(QIODevice::ReadOnly))

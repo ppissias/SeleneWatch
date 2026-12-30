@@ -1530,7 +1530,37 @@ private slots:
             faint.push_back(f);
         }
         QVERIFY(!measureFrameShiftToReference(*faint[8], *faint[31], dxB, dyB, corrB) || std::abs(dxB - 6) > 5);
-        QVERIFY2(measureClipShiftToReference(faint, *faint[8], *faint[31], dxB, dyB, corrB), qPrintable(QString::number(corrB)));
+        QVERIFY2(measureClipShiftToReference(faint, *faint[8], *faint[31], {}, dxB, dyB, corrB), qPrintable(QString::number(corrB)));
+        QVERIFY2(std::abs(dxB - 6) < 1 && std::abs(dyB + 4) < 1, qPrintable(QString("dx=%1 dy=%2").arg(dxB).arg(dyB)));
+
+        // Two bright flashes at different places are no detail of the Moon. On a dim one, a
+        // group watch once gave the second flash the place of the first (30 December 2026).
+        std::normal_distribution<double> weakNoise(0, 1.5);
+        for (int i = 0; i < 40; ++i)
+        {
+            auto f = std::make_shared<Frame>(*(i < 20 ? fTrig1 : makeTexturedFrame(384, 288, 6, -4, 11)));
+            for (auto& pixel : f->data)
+                pixel = static_cast<uint8_t>(std::clamp(std::round(38 + 0.03 * pixel + weakNoise(noiseRandom)), 0.0, 255.0));
+            faint[i] = f;
+        }
+        const auto drawFlash = [&](int from, int cx, int cy) {
+            for (int i = from; i < from + 3; ++i)
+            {
+                auto lit = std::make_shared<Frame>(*faint[i]);
+                for (int y = cy - 6; y <= cy + 6; ++y)
+                    for (int x = cx - 6; x <= cx + 6; ++x)
+                    {
+                        auto& pixel = lit->data[size_t(y) * lit->width + x];
+                        pixel = static_cast<uint8_t>(std::min(255.0, pixel + 900 * std::exp(-((x - cx) * (x - cx) + (y - cy) * (y - cy)) / 5.0)));
+                    }
+                faint[i] = lit;
+            }
+        };
+        drawFlash(8, 230, 170);
+        drawFlash(31, 187, 95);
+        const std::vector<QRect> flashes{{226, 166, 9, 9}, {183, 91, 9, 9}};
+        QVERIFY(measureClipShiftToReference(faint, *faint[8], *faint[31], {}, dxB, dyB, corrB) && std::abs(dxB + 43) < 1 && std::abs(dyB + 75) < 1);
+        QVERIFY2(measureClipShiftToReference(faint, *faint[8], *faint[31], flashes, dxB, dyB, corrB), qPrintable(QString::number(corrB)));
         QVERIFY2(std::abs(dxB - 6) < 1 && std::abs(dyB + 4) < 1, qPrintable(QString("dx=%1 dy=%2").arg(dxB).arg(dyB)));
 
         QTemporaryDir multiDir;

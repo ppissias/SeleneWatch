@@ -859,7 +859,7 @@ try {
         Invoke-UiaClick $processBtn "Process the real lunar time-lapse"
         $moonDlg = Find-TopWindow -ProcessId $proc.Id -TitleContains "Process time-lapse" -OwnerWindow $mainWin -TimeoutMs 10000
         $realign = Find-UiaElement -Root $moonDlg -IdSuffix "resharpenRealignMode"
-        Select-UiaComboItem -Combo $realign -ItemText "Tile alignment (Moon)" -ProcessId $proc.Id
+        Select-UiaComboItem -Combo $realign -ItemText "Multi-point (tile alignment)" -ProcessId $proc.Id
         $editPoints = Find-UiaElement -Root $moonDlg -IdSuffix "resharpenEditPoints"
         $undoPoints = Find-UiaElement -Root $moonDlg -IdSuffix "resharpenUndoPoints"
         Wait-Until { $editPoints.Current.IsEnabled } "Edit points enabled for tile alignment"

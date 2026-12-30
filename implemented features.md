@@ -6882,6 +6882,18 @@ Both nights were to be played ten times again, on the program with that day's ch
 
 After the change of the test the three stations, "wrong" and the real recordings passed once each.
 
+### A second flash with the place of the first (30 December 2026)
+
+The last run before 2026.12-04 found a fault of the program in "wrong". 55 of 1,013 checks failed, all because of one report.
+
+- *When:* two bright flashes at different places are in one clip, the Moon is dim, and the place is worked out after the clip. The place of a second flash in the station's own report uses the same measurement.
+- *What happened:* Volos-200 reported flash 3b 484 km from its place, where flash 3 had been 2.8 s before. The group made a separate event of it, which nobody confirmed.
+- *Why:* the program measures how far the Moon moved between the two flashes. It compares the mean of up to 15 frames around each. The two flashes were brighter in these means than the ground, so it matched one flash with the other: (-44.4, -74.0) pixels instead of (-1.5, 1.3). The averaging came with this feature on 23 December, so no published release has the fault.
+- *Fix:* `measureClipShiftToReference` leaves out the places of the clip's flashes. A wide change of brightness, more than an eighth of the picture, stays in.
+- *Checked:* the failed clip now gives the same movement as the other three stations with two flashes in that clip, and the other eight clips with two flashes gave the same as before, to 0.1 pixels. In 27 real clips of two nights, 243 pairs of flashes were drawn; neither the old nor the new way made an error there, so the fault needs a dimmer Moon than these. The extended test in `lunar_atlas` shows the fault with the old way. Afterwards all five watches passed, with 2,734 checks.
+
+The desktop test failed in the same run, because it still looked for **Tile alignment (Moon)**, which Feature-138 had renamed. The test was corrected.
+
 ### Acceptance
 
 - Scenarios 1 and 2 pass ten times in a row on the maintainer's PC, with no run "not valid" while the PC is otherwise idle. (24 December 2026: met for "wrong" at 12:37 and for "seven" at 13:22, see [the second series](#the-second-series-24-december-2026).)

@@ -9,6 +9,7 @@
 
 #include <QtCore/QByteArray>
 #include <QtCore/QPointF>
+#include <QtCore/QRect>
 #include <QtCore/QRectF>
 #include <QtCore/QString>
 #include <QtGui/QImage>
@@ -262,8 +263,11 @@ struct AtlasAnchorMatch
 
 // The same for two frames of one clip. On a faint, noisy Moon two single frames
 // may not match, so the mean of up to 7 frames on each side of them is compared.
+// flashes: the places of the clip's flashes. They are left out, because two bright
+// flashes at different places would otherwise be taken for the same detail.
 [[nodiscard]] bool measureClipShiftToReference(const std::vector<FramePtr>& frames,
-    const Frame& refFrame, const Frame& frame, double& dxOut, double& dyOut, double& corrOut);
+    const Frame& refFrame, const Frame& frame, const std::vector<QRect>& flashes,
+    double& dxOut, double& dyOut, double& corrOut);
 
 // Builds an aligned mean stack from frames (referenced to refFrame) and encodes
 // natural, CLAHE, and optional glare-flattened JPEGs for solving.
