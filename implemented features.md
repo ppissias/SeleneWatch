@@ -4789,7 +4789,7 @@ One aircraft of that night still keeps its video, as a fast track within a mixed
 
 **What can still be lost.** A meteor on a single frame, and one too faint to stand out on the frames beside it.
 
-**Checked.** The retention test has 18 cases. Five are new. The filter before fails the three with meteors, and the aircraft case fails without the rule about the dark place.
+**Checked.** The retention test has 18 cases. Five are new. The filter before fails the three with meteors, and the aircraft case fails without the rule about the dark place. After the watch had ended, all 56 test suites of the Release build and the desktop test passed.
 
 ## Feature-81 — Faint light around lunar flash triggers
 
