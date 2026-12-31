@@ -362,7 +362,7 @@ std::optional<FeatureLock> FeatureLock::take(const Frame& frame, LockRegion regi
                 lock.bayer_ = frame.bayer;
                 lock.refCx_ = centroid.cx;
                 lock.refCy_ = centroid.cy;
-                lock.refWeight_ = centroid.weight;
+                lock.refWeight_ = lock.weight_ = centroid.weight;
                 const double mean = sum / static_cast<double>(total);
                 const double var = std::max(0.0, sumSq / static_cast<double>(total) - mean * mean);
                 lock.quality_.saturatedFraction = satFrac;
@@ -474,6 +474,32 @@ bool FeatureLock::sameLayout(const Frame& frame) const
     return frame.width == frameWidth_ && frame.height == frameHeight_ && frame.format == format_ && frame.bayer == bayer_;
 }
 
+LockRegion FeatureLock::searchBox(double expectedDx, double expectedDy, int radiusPixels) const
+{
+    return {
+        region_.x + static_cast<int>(std::lround(expectedDx)) - radiusPixels,
+        region_.y + static_cast<int>(std::lround(expectedDy)) - radiusPixels,
+        region_.width + 2 * radiusPixels,
+        region_.height + 2 * radiusPixels
+    };
+}
+
+bool FeatureLock::learnArea(const Frame& frame, double expectedDx, double expectedDy, int radiusPixels, bool longer)
+{
+    if (method_ != LockMethod::DiskCentroid) return true;
+    if (!sameLayout(frame)) return false;
+    const DiskCentroidSample disk = measureDiskCentroid(frame, searchBox(expectedDx, expectedDy, radiusPixels));
+    if (!disk.valid) return false;
+    if (longer)
+    {
+        weight_ = std::max(weight_, disk.weight);
+        return false;
+    }
+    if (disk.weight > 1.25 * refWeight_) return false;
+    weight_ = disk.weight;
+    return true;
+}
+
 LockMatch FeatureLock::find(const Frame& frame, double expectedDx, double expectedDy, int radiusPixels) const
 {
     LockMatch match;
@@ -485,21 +511,13 @@ LockMatch FeatureLock::find(const Frame& frame, double expectedDx, double expect
 
     if (method_ == LockMethod::DiskCentroid)
     {
-        const int baseDx = static_cast<int>(std::lround(expectedDx));
-        const int baseDy = static_cast<int>(std::lround(expectedDy));
-        const LockRegion search{
-            region_.x + baseDx - radiusPixels,
-            region_.y + baseDy - radiusPixels,
-            region_.width + 2 * radiusPixels,
-            region_.height + 2 * radiusPixels
-        };
-        const DiskCentroidSample c = measureDiskCentroid(frame, search);
+        const DiskCentroidSample c = measureDiskCentroid(frame, searchBox(expectedDx, expectedDy, radiusPixels));
         if (!c.valid)
         {
             match.reason = c.reason;
             return match;
         }
-        const double ratio = refWeight_ > 0.0 ? c.weight / refWeight_ : 0.0;
+        const double ratio = weight_ > 0.0 ? c.weight / weight_ : 0.0;
         match.score = std::clamp(1.0 - std::abs(1.0 - ratio), 0.0, 1.0);
         if (ratio < 0.65 || ratio > 1.45)
         {

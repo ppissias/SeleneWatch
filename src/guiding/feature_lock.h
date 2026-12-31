@@ -122,6 +122,15 @@ public:
     // the search window (the window edge includes the frame edge).
     [[nodiscard]] LockMatch find(const Frame& frame, double expectedDx, double expectedDy, int radiusPixels) const;
 
+    // Feature-141. With a longer exposure than at the lock a planet's disk burns out and
+    // looks larger, with a shorter one smaller. Learns the area to expect from the disk near
+    // the expected offset. True when there is nothing more to learn: a larger disk may still
+    // come from behind a cloud, so with a longer exposure every frame can raise the area.
+    // A template does not depend on the exposure.
+    bool learnArea(const Frame& frame, double expectedDx, double expectedDy, int radiusPixels, bool longer);
+    // Back to the area measured when the lock was taken.
+    void useAreaAtLock() { weight_ = refWeight_; }
+
     // The region the lock covers: the chosen one, trimmed to whole bins.
     [[nodiscard]] LockRegion region() const { return region_; }
     [[nodiscard]] int binning() const { return binning_; }
@@ -133,6 +142,8 @@ public:
 
 private:
     FeatureLock() = default;
+    // Where find() looks for the disk.
+    [[nodiscard]] LockRegion searchBox(double expectedDx, double expectedDy, int radiusPixels) const;
 
     LockMethod method_{LockMethod::FeatureLock};
     LockRegion region_;
@@ -147,5 +158,6 @@ private:
     double energy_{0};
     // DiskCentroid reference anchor (native frame pixels and clipped weight).
     double refCx_{0}, refCy_{0}, refWeight_{0};
+    double weight_{0}; // expected with the present exposure
     LockQuality quality_;
 };

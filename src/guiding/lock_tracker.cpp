@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -59,7 +60,8 @@ bool LockTracker::adopt(const Frame& frame, std::optional<FeatureLock> taken, co
     lock_ = std::move(taken);
     clearEstimate();
     candidate_.reset();
-    restart_ = false;
+    restart_ = resume_ = false;
+    newExposure_.reset();
     anchorDx_ = anchorDy_ = 0.0;
     decaySince_.reset();
     lastRefresh_.reset();
@@ -117,6 +119,18 @@ void LockTracker::reacquire()
     restart_ = true;
     candidate_.reset();
     clearEstimate();
+}
+
+void LockTracker::exposureChanged(double timesAtLock)
+{
+    if (!active()) return;
+    resume_ = true;
+    lock_->useAreaAtLock();
+    if (std::abs(timesAtLock - 1.0) < 0.01) newExposure_.reset();
+    else newExposure_ = timesAtLock;
+    offsets_.clear();
+    status_.estimateValid = false;
+    status_.estimateSamples = 0;
 }
 
 void LockTracker::startHere()
@@ -217,12 +231,16 @@ bool LockTracker::step(const Frame& frame)
     }
     if (lastStep_ && seconds(now - *lastStep_) < kMeasureIntervalSeconds) return false;
     lastStep_ = now;
+    if (std::exchange(resume_, false)) lastValid_ = now;
     status_.frameIndex = frame.frameIndex;
     status_.frameTime = frame.timestamp;
     status_.intervalTime = frame.intervalTime();
     status_.timestampKnown = frame.timestampKnown;
 
     const bool searching = status_.state == LockState::Searching;
+    // Not while searching: another bright spot could give its area.
+    if (newExposure_ && !searching && lock_->learnArea(frame, status_.foundDx - anchorDx_, status_.foundDy - anchorDy_, kTrackRadius, *newExposure_ > 1))
+        newExposure_.reset();
     const LockMatch match = measure(frame, searching ? kSearchRadius : kTrackRadius);
     status_.lastMatch = match;
 

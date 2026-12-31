@@ -2035,7 +2035,7 @@ void Session::onSettingsChanged(const StreamInfo& info, std::chrono::duration<do
     settlingUntil_ = std::chrono::steady_clock::now()
         + std::chrono::duration_cast<std::chrono::steady_clock::duration>(settling);
     { std::lock_guard lock(requestMutex_); streamInfo_ = info; cameraTuned_ = true; }
-    guider_.setLiveExposure(info.liveExposureSeconds);
+    guider_.exposureChanged(info.liveExposureSeconds, settling);
     // Feature-26: a measurement belongs to the camera settings it started with.
     tuneWatch_.cancel("The camera settings changed during the measurement.");
     post(notifications_.cameraSettingsChanged);

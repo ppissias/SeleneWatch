@@ -1535,6 +1535,7 @@ If the whole picture does not hold, for example because a cloud covers half of i
 
 **Safety when lock is lost.**
 - **Guiding** tracks separately with a **±24 pixel** search window while locked (**±64 pixels** while searching) and rejects a **Disk centroid** frame if bright disk pixels touch the edge of the search window or frame (preventing a clipped planet from sending a wrong guide pulse) or if passing clouds change the visible disk area sharply, handing over to the normal **Searching** / **Lock lost** safety rules.
+- **When you change the exposure in Preview,** guiding waits for twice the longer exposure plus 1 second, because a frame does not say which exposure it had. Then it goes on with the same lock. A planet may burn out and look larger: its middle stays the same.
 - **Live detection stabilization** holds the last valid shift for up to **0.5 s** during brief dips or sudden jumps (such as a dark shadow crossing the lock region or a wind gust). If lock stays lost longer (clouds, a slew, or the tracked feature drifting off the frame edge), it cleanly resets only the detector reference—keeping the pre-event buffer and any open clip intact—logs `registration_lost` in `session.txt`, and continues running normal unstabilized detection until **3 consecutive consistent matches** re-lock cleanly (taking a fresh automatic box if no manual guiding box is set). It also waits like this while the Moon is so overexposed that no ground can be seen. Raw frames in `event.ser` are always saved untouched.
 
 **Where to see the active mode.**

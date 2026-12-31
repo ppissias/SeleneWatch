@@ -100,6 +100,7 @@ void Guider::offer(const FramePtr& frame, bool recording)
     FramePtr replaced;
     {
         std::lock_guard lock(mutex_);
+        if (std::chrono::steady_clock::now() < pausedUntil_) return;
         replaced = std::exchange(pending_, frame);
         recording_ = recording;
     }
@@ -111,6 +112,20 @@ void Guider::discontinuity()
     {
         std::lock_guard lock(mutex_);
         requests_.discontinuity = true;
+    }
+    wake_.notify_one();
+}
+
+void Guider::exposureChanged(double seconds, std::chrono::duration<double> settling)
+{
+    const double before = liveExposure_.exchange(seconds);
+    if (std::abs(seconds - before) < 1.5e-6) return; // Cameras round to a microsecond.
+    FramePtr dropped;
+    {
+        std::lock_guard lock(mutex_);
+        pausedUntil_ = std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(settling);
+        dropped = std::exchange(pending_, nullptr);
+        requests_.exposureChanged = true;
     }
     wake_.notify_one();
 }
@@ -440,7 +455,8 @@ double Guider::frameStaleAfter(double normalInterval)
 
 bool Guider::freshFrames(std::chrono::steady_clock::time_point now) const
 {
-    return lastFrame_ && std::chrono::duration<double>(now - lastFrameArrival_).count() < frameStaleAfter(std::max(frameInterval_, liveExposure_.load()));
+    const auto since = std::max(lastFrameArrival_, framesAgainAt_);
+    return lastFrame_ && std::chrono::duration<double>(now - since).count() < frameStaleAfter(std::max(frameInterval_, liveExposure_.load()));
 }
 
 GuideObservation Guider::observation(const MountState& state) const
@@ -1175,7 +1191,7 @@ void Guider::run(std::stop_token stopToken)
                     && !requests_.lock && !requests_.unlock && !requests_.disconnect;
             };
             auto ready = [&] {
-                return pending_ != nullptr || requests_.unlock || requests_.discontinuity || requests_.connect
+                return pending_ != nullptr || requests_.unlock || requests_.discontinuity || requests_.exposureChanged || requests_.connect
                     || requests_.disconnect || (requests_.calibrate && !lockFirst()) || requests_.guide || requests_.tolerance
                     || requests_.giveUpTolerance || requests_.gain || requests_.maxPulseMs || requests_.end
                     || requests_.lostAfter || requests_.stopTracking || requests_.watchSnapshot || requests_.pointing
@@ -1191,6 +1207,8 @@ void Guider::run(std::stop_token stopToken)
             if (frame && takeLock) requests_.lock = Requests::Lock{};
             requests.unlock = std::exchange(requests_.unlock, false);
             requests.discontinuity = std::exchange(requests_.discontinuity, false);
+            requests.exposureChanged = std::exchange(requests_.exposureChanged, false);
+            framesAgainAt_ = pausedUntil_;
             // A lock is taken from a frame, so the request waits for one.
             if (frame) requests.lock = std::exchange(requests_.lock, std::nullopt);
             requests.connect = std::exchange(requests_.connect, std::nullopt);
@@ -1235,6 +1253,12 @@ void Guider::run(std::stop_token stopToken)
                 frameIntervals_.clear();
                 frameInterval_ = 0;
             }
+            if (requests.exposureChanged)
+            {
+                // A correction still under way ends. A measurement from before gives no new one.
+                steppedMeasurement_ = measurementArrival_;
+                if (lockExposure_ > 0) tracker_.exposureChanged(liveExposure_.load() / lockExposure_);
+            }
             if (frame && (!lastFrame_ || frame->frameIndex > lastFrame_->first || requests.lock))
             {
                 noteFrame(*frame);
@@ -1243,6 +1267,7 @@ void Guider::run(std::stop_token stopToken)
                     const auto& region = requests.lock->region;
                     if (region ? tracker_.lock(*frame, *region) : tracker_.lockAutomatically(*frame)) measurementArrival_ = lastFrameArrival_;
                     staleSince_.reset();
+                    lockExposure_ = liveExposure_.load();
                     locked = true;
                 }
                 else

@@ -115,6 +115,12 @@ public:
     // on count towards the estimate. The lock and its timers stay.
     void restartEstimate() { clearEstimate(); }
 
+    // Feature-141. The frames from now on have another exposure, this many times the one at
+    // the lock, and none came while the camera changed it. The lock, its place and the drift
+    // stay. The estimate and the wait before a lock counts as lost start again, and the first
+    // whole disk shows how large it looks now.
+    void exposureChanged(double timesAtLock);
+
     // The place where the feature is now counts as the place of the lock from here on:
     // guiding holds it there. The template, the estimate and its drift go on.
     void startHere();
@@ -149,6 +155,8 @@ private:
     // The first of two agreeing matches while searching.
     std::optional<LockMatch> candidate_;
     bool restart_{false};
+    bool resume_{false}; // after a change of the exposure, until the next frame
+    std::optional<double> newExposure_; // times the one at the lock, until the disk's area is learned
     double searchSeconds_{kDefaultSearchSeconds};
     // Anchor offset accumulated across conservative Feature Lock template refreshes.
     double anchorDx_{0}, anchorDy_{0};

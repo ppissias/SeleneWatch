@@ -1284,7 +1284,7 @@ The same calculation on drawn disks, with the lock taken at the short exposure:
 
 Guiding corrects only beyond its **Tolerance**, 3% of the picture's shorter side at the start: 14 pixels in a picture of 480 rows. All of these errors are smaller. In a very small region of interest a bright moon could matter.
 
-**One area for each exposure.** The lock keeps the area of the short exposure and learns that of the long one from its first frames after the wait, close to the last known place. The check goes on catching clouds and a disk at the edge of the picture.
+**One area for each exposure.** The lock keeps the area of the short exposure and learns that of the long one from the frames after the wait, close to the last known place. The check goes on catching clouds and a disk at the edge of the picture.
 
 **Guiding pauses during the waits.** No correction is sent and no frame is judged while the exposure changes, so the lock is not counted as lost. Then guiding goes on by itself with the same lock. The observer does nothing.
 
@@ -1321,7 +1321,7 @@ This is written so that another agent can take over after any step. Each step is
 | Step | State |
 | --- | --- |
 | [1. Ask a camera for an exposure](#step-1--ask-a-camera-for-an-exposure) | Done, 31 December 2026 |
-| [2. Guiding through a change of the exposure](#step-2--guiding-through-a-change-of-the-exposure) | Open |
+| [2. Guiding through a change of the exposure](#step-2--guiding-through-a-change-of-the-exposure) | Done, 31 December 2026 |
 | [3. Two bursts in one interval](#step-3--two-bursts-in-one-interval) | Open |
 | [4. The panel, the agent and the manual](#step-4--the-panel-the-agent-and-the-manual) | Open. After this step, both exposures can be captured. |
 | [5. Combine the two exposures](#step-5--combine-the-two-exposures) | Open. After this step, the video can be made. |
@@ -1349,7 +1349,8 @@ It is the same for every change of the exposure of a live camera, also in Previe
 
 - `Session::onSettingsChanged()` calls `Guider::exposureChanged(seconds, settling)` instead of `setLiveExposure()`. If the exposure is really another one, the guider takes no frame until the settling time is over, forgets the frame that is waiting, and gives no correction for a measurement made before. `freshFrames()` counts from the end of the pause, so the frames are not called stale.
 - `LockTracker::exposureChanged(bool asAtLock)`: at the next frame, the time since the last valid match starts again, and the estimate starts afresh. The lock, its place and the drift stay.
-- `FeatureLock` keeps the area at the lock and gets a second one for the present exposure. After a change to another exposure, the first valid disk near the last place sets it. After a longer exposure it must be at least 80% of the area at the lock, after a shorter one at most 125%. It is learned again after each change, so one cloud cannot spoil the whole night. Back at the exposure of the lock, the first area counts again.
+- `FeatureLock` keeps the area at the lock and gets a second one for the present exposure. With a longer exposure than at the lock it starts with the area at the lock, and every whole disk near the last place can raise it. With a shorter one the first whole disk sets it, if it is not more than 125% of the area at the lock. It is learned again after each change, so one cloud cannot spoil the whole night. Back at the exposure of the lock, the first area counts again.
+- *Known limit:* a disk that is half hidden in a burnt-out frame can be as large as the whole disk at the lock. Then its middle is up to a quarter of the disk away from the right place.
 - While the lock is searched for, no area is learned.
 
 **Tests in `guiding_tests`,** with a drawn disk that burns out 20 times and a scripted mount: the lock stays through several changes, no pulse is sent during a pause, the place is right within 0.1 px, a cloud and a clipped disk are still rejected in the long exposure, and a change of the gain alone does not pause.

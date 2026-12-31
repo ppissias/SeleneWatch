@@ -154,6 +154,7 @@ public:
     // The mount's state is read this often while idle; every step otherwise.
     static constexpr double kIdleStateSeconds = 1.0;
     [[nodiscard]] static double frameStaleAfter(double normalInterval);
+    // When a stream starts. Afterwards exposureChanged() keeps it.
     void setLiveExposure(double seconds) { liveExposure_.store(seconds); }
 
     // statusChanged runs on the guide thread and must only post. It is called
@@ -168,6 +169,10 @@ public:
     void offer(const FramePtr& frame, bool recording);
     // Any thread. The next frame does not follow the previous one.
     void discontinuity();
+    // Feature-141. Source thread: the camera reported its exposure. When it is another one than
+    // before, no frame is looked at and no correction starts until settling is over, because a
+    // frame does not say which exposure it had. Then the same lock goes on.
+    void exposureChanged(double seconds, std::chrono::duration<double> settling);
 
     // Any thread. The lock is taken on the next frame offered.
     void requestLock(LockRegion region);
@@ -251,6 +256,7 @@ private:
         std::optional<Lock> lock;
         bool unlock{false};
         bool discontinuity{false};
+        bool exposureChanged{false};
         std::optional<MountFactory> connect;
         bool disconnect{false};
         std::optional<std::promise<MountPointing>> pointing;
@@ -310,6 +316,7 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable_any wake_;
     FramePtr pending_;
+    std::chrono::steady_clock::time_point pausedUntil_{};
     bool recording_{false};
     Requests requests_;
     bool setupBusy_ = false, setupCancelled_ = false, shuttingDown_ = false;
@@ -328,6 +335,8 @@ private:
 
     // Guide thread only.
     LockTracker tracker_;
+    double lockExposure_{0};
+    std::chrono::steady_clock::time_point framesAgainAt_{}; // pausedUntil_, as this thread knows it
     std::optional<std::chrono::nanoseconds> lastLogTime_;
     std::unique_ptr<Mount> mount_;
     std::optional<MountPointing> setupPosition_;

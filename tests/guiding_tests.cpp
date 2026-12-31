@@ -176,6 +176,30 @@ private:
 
 const LockRegion kRegion{88, 58, 64, 64};
 
+// A planet whose brightness follows the exposure, given as times the one of the lock. With
+// the glow around it the disk looks larger when it burns out. covered: how much of its left
+// half a cloud hides.
+FramePtr exposedPlanet(double cx, double cy, double times, double seconds, uint64_t index, double covered = 0)
+{
+    constexpr double radius = 9;
+    auto frame = std::make_shared<Frame>();
+    frame->width = 240;
+    frame->height = 180;
+    frame->frameIndex = index;
+    frame->timestamp = at(seconds);
+    frame->data.resize(240 * 180);
+    for (int y = 0; y < 180; ++y)
+        for (int x = 0; x < 240; ++x)
+        {
+            const double r = std::hypot(x - cx, y - cy);
+            double light = 160 / (1 + std::exp((r - radius) / 1.6)) + 8 * std::pow(1 + (r / radius) * (r / radius), -1.5);
+            if (x < cx) light *= 1 - covered;
+            const double value = std::min(255.0, 6 + light * times + noise(x, y, static_cast<uint32_t>(index)));
+            frame->data[static_cast<size_t>(y) * 240 + x] = static_cast<uint8_t>(std::clamp(std::lround(value), 0L, 255L));
+        }
+    return frame;
+}
+
 } // namespace
 
 // Feature-8 Part A: the lock, its refusals, the drift estimate, and the lost-lock rule.
@@ -1246,6 +1270,156 @@ private slots:
         const LockMatch mCloudy = lock->find(*cloudy, 0.0, 0.0, LockTracker::kTrackRadius);
         QVERIFY(!mCloudy.valid);
         QVERIFY2(mCloudy.reason.find("area") != std::string::npos, mCloudy.reason.c_str());
+    }
+
+    // Feature-141: short and long exposures take turns. The lock follows the burnt-out disk,
+    // and still rejects a cloud and a disk that is cut off.
+    void aPlanetStaysLockedThroughOtherExposures()
+    {
+        constexpr double longer = 20;
+        LockTracker tracker;
+        double now = 0;
+        uint64_t index = 0;
+        QVERIFY(tracker.lock(*exposedPlanet(120, 90, 1, now, ++index), {70, 40, 100, 100}));
+        QCOMPARE(tracker.status().method, LockMethod::DiskCentroid);
+        const auto step = [&](double x, double y, double times, double covered = 0) {
+            now += times > 1 ? 0.9 : 0.25;
+            QVERIFY(tracker.step(*exposedPlanet(x, y, times, now, ++index, covered)));
+        };
+        // Without the announcement, the larger disk does not count as the planet.
+        step(120, 90, longer);
+        QVERIFY(!tracker.status().lastMatch->valid);
+        QVERIFY(tracker.status().lastMatch->reason.find("area") != std::string::npos);
+
+        double x = 120, y = 90;
+        for (int pair = 0; pair < 4; ++pair)
+            for (const double times : {1.0, longer})
+            {
+                if (pair > 0 || times > 1)
+                {
+                    tracker.exposureChanged(times);
+                    QVERIFY(!tracker.status().estimateValid);
+                    now += 3.7; // Longer than a lock may go without a match.
+                }
+                for (int i = 0; i < 6; ++i)
+                {
+                    x += 0.05;
+                    y -= 0.03;
+                    step(x, y, times);
+                    QCOMPARE(tracker.status().state, LockState::Locked);
+                    const LockMatch& match = *tracker.status().lastMatch;
+                    QVERIFY2(match.valid, match.reason.c_str());
+                    QVERIFY2(std::hypot(match.dx - (x - 120), match.dy - (y - 90)) < 0.1,
+                        qPrintable(QString("%1 times: %2, %3").arg(times).arg(match.dx - (x - 120)).arg(match.dy - (y - 90))));
+                }
+                QVERIFY(tracker.status().estimateValid);
+                step(x, y, times, 0.98);
+                QVERIFY(!tracker.status().lastMatch->valid);
+            }
+
+        // A cloud hides half of the planet when the long exposure begins, and then goes away.
+        tracker.exposureChanged(1);
+        now += 3.7;
+        step(x, y, 1);
+        tracker.exposureChanged(longer);
+        now += 3.7;
+        for (const double covered : {0.999, 0.999, 0.0, 0.0})
+        {
+            step(x, y, longer, covered);
+            QCOMPARE(tracker.status().state, LockState::Locked);
+        }
+        QVERIFY2(tracker.status().lastMatch->valid, tracker.status().lastMatch->reason.c_str());
+
+        // The observer may also lock during a long exposure.
+        LockTracker late;
+        QVERIFY(late.lock(*exposedPlanet(120, 90, longer, now, ++index), {70, 40, 100, 100}));
+        for (const double times : {1.0, longer, 1.0})
+        {
+            late.exposureChanged(times / longer);
+            now += 3.7;
+            for (int i = 0; i < 4; ++i)
+            {
+                now += 0.9;
+                QVERIFY(late.step(*exposedPlanet(121, 89, times, now, ++index)));
+                QVERIFY2(late.status().lastMatch->valid, late.status().lastMatch->reason.c_str());
+                QVERIFY(std::hypot(late.status().foundDx - 1, late.status().foundDy + 1) < 0.1);
+            }
+        }
+
+        // At the edge of the picture.
+        LockTracker edge;
+        QVERIFY(edge.lock(*exposedPlanet(30, 90, 1, now, ++index), {4, 60, 60, 60}));
+        edge.exposureChanged(longer);
+        now += 3.7;
+        QVERIFY(edge.step(*exposedPlanet(9, 90, longer, now, ++index)));
+        QVERIFY(!edge.status().lastMatch->valid);
+    }
+
+    // While the camera changes its exposure, the guider looks at no frame and sends no pulse.
+    // It neither calls the frames stale nor loses the lock, and then goes on by itself.
+    void guiderWaitsWhileTheExposureChanges()
+    {
+        QTemporaryDir directory;
+        QObject context;
+        EventWriter writer(&context, directory.path(), size_t{1} << 20, {});
+        Guider guider(writer, {});
+        guider.setLiveExposure(0.02);
+        const auto pointing = std::make_shared<SimulatedPointing>(SimulatedPointing::Settings{});
+        guider.requestConnect([pointing] { return std::make_unique<SimulatedMount>(pointing); });
+        QTRY_VERIFY_WITH_TIMEOUT(guider.status().guide.mountConnected, 3000);
+        const Canvas canvas;
+        const auto started = std::chrono::steady_clock::now();
+        const auto elapsed = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(); };
+        uint64_t index = 0;
+        const auto offer = [&] { guider.offer(canvas.frame(0, 0, elapsed(), ++index), true); };
+        guider.requestLock({100, 70, 24, 24});
+        offer();
+        QTRY_COMPARE_WITH_TIMEOUT(guider.status().lock.state, LockState::Locked, 3000);
+        guider.requestCalibration();
+        QTRY_COMPARE_WITH_TIMEOUT(guider.status().guide.mode, GuideMode::Calibrating, 3000);
+        while (guider.status().guide.pulses == 0 && elapsed() < 18)
+        {
+            offer();
+            QTest::qWait(50);
+        }
+        QCOMPARE(guider.status().guide.pulses, 1);
+
+        // The same exposure again, as after a change of the gain: nothing waits.
+        guider.exposureChanged(0.02, std::chrono::seconds{30});
+        QTest::qWait(250);
+        offer();
+        QTRY_COMPARE_WITH_TIMEOUT(guider.status().lock.frameIndex, index, 1000);
+
+        // Longer than the frames may otherwise fail to come (2.7 s for 0.9 s).
+        guider.exposureChanged(0.9, std::chrono::seconds{4});
+        QTest::qWait(50);
+        const uint64_t last = guider.status().lock.frameIndex;
+        const double until = elapsed() + 3.8;
+        while (elapsed() < until)
+        {
+            offer();
+            QTest::qWait(50);
+            const GuiderStatus status = guider.status();
+            QCOMPARE(status.lock.frameIndex, last);
+            QCOMPARE(status.lock.state, LockState::Locked);
+            QCOMPARE(status.guide.pulses, 1);
+            QVERIFY(!status.guide.framesStale);
+            QCOMPARE(status.guide.mode, GuideMode::Calibrating);
+        }
+        const double limit = elapsed() + 10;
+        while (guider.status().guide.pulses == 1 && elapsed() < limit)
+        {
+            offer();
+            QTest::qWait(50);
+        }
+        QCOMPARE(guider.status().lock.state, LockState::Locked);
+        QVERIFY(guider.status().guide.pulses > 1);
+        guider.shutdown();
+        writer.shutdown();
+        QFile log(QDir(directory.path()).filePath("guiding.txt"));
+        QVERIFY(log.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QByteArray lines = log.readAll();
+        QVERIFY2(!lines.contains("stale") && !lines.contains("searching"), lines);
     }
 
     // Feature-140: a search area of more than 640 pixels counts every second pixel only. The
