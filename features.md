@@ -12,7 +12,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Keep the Moon in the picture on alt-azimuth mounts with small, checked GoTos of at most 2 arc-minutes. Waiting for a tester; the first step measures how precisely such a mount moves. |
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Built with [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch): the prompt for a question. Proposal: commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
 | Future enhancements | [Feature-136 — Export a flash candidate for the LIF website](#feature-136--export-a-flash-candidate-for-the-lif-website) | **Proposed.** Review one candidate in SeleneWatch and save its original frames, pictures, analysis and LIF form data in a ZIP for manual upload. Confirm the import rules with LIF. |
-| Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Part A is built, for planets only:** a smooth picture of a planet and its moons in **Process time-lapse**. Part B is designed: a second, longer exposure for the moons in each interval. [Two decisions are open for part B](#open-decisions). |
+| Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Part A is built, for planets only:** a smooth picture of a planet and its moons in **Process time-lapse**. **Part B is being built:** a second, longer exposure for the moons in each interval. [What is done and what comes next](#work-plan-for-part-b). |
 | Future enhancements | [Feature-143 — Go to the Moon and the planets](#feature-143--go-to-the-moon-and-the-planets) | **Built, waiting for a real mount.** One button for the Moon, Jupiter, Saturn, Uranus and Neptune: solve, one Sync, slew, and correct until the target is near the middle. |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
@@ -1083,7 +1083,7 @@ Read structured values from saved records for both the report and the exporter. 
 
 ## Feature-141 — HDR time-lapse of a planet and its moons
 
-**Status: part A is built, on 31 December 2026. Part B is designed and not built.** Proposed on 30 December 2026, designed again on 31 December 2026. Raised by the maintainer: show a bright planet and its much fainter moons, such as Uranus and its satellites, in one smooth time-lapse.
+**Status: part A is built, on 31 December 2026. Part B is decided and being built, see the [work plan](#work-plan-for-part-b).** Proposed on 30 December 2026, designed again on 31 December 2026. Raised by the maintainer: show a bright planet and its much fainter moons, such as Uranus and its satellites, in one smooth time-lapse.
 
 **Decided by the maintainer on 30 December 2026:**
 
@@ -1094,8 +1094,9 @@ Read structured values from saved records for both the report and the exporter. 
 
 - **The planet is captured as usual,** with high gain and a very short exposure, also Uranus. The second exposure is for the moons.
 - **Part A is built first, part B after it.** Part B uses the same gain for both exposures, and at most 0.9 s for the long one.
-
-**Wishes of the maintainer for part B, 31 December 2026:** short and long exposures take turns in each interval, guiding pauses while the exposure changes, a helper measures whether the planet and a chosen moon are well exposed, and detail on a moon is kept where there is any.
+- **One short and one long burst in each interval.** Guiding pauses while the exposure changes, and goes on by itself.
+- **A helper measures whether the planet and a chosen moon are well exposed.** It only shows, and changes the camera only when a button is pressed, as **Get ready** does.
+- **Detail on a moon is kept** where there is any.
 
 **The plan in short.** Two parts. The first is useful by itself.
 
@@ -1121,7 +1122,7 @@ Read structured values from saved records for both the report and the exporter. 
 | Modes and watches | Time-lapse with the **Planet** preset only. **Moon** and **Fixed camera** stay as they are, also in **Dual-region**: there, the light outside can be the earthshine. **B** cannot be used together with **Also watch for transits**. `SeleneWatchCli` captures no time-lapses. |
 | Place | Everything belongs to the planet in the aligned stacks. Hot pixels stay with the camera, see [Limits](#limits). |
 | Colour | Mono, Bayer and RGB. The glow is measured for each colour. A pixel counts as burnt out when any of its colours is. 8 bits work too: in long frames the noise is larger than one step. |
-| Frame path | The source thread only asks for the exposure and goes on. The camera's worker applies it between two frames, as it does in Preview. |
+| Frame path | The source thread only asks for the exposure and goes on. The camera applies it between two frames, as it does in Preview. |
 | Window | All of it runs in the workers that process stacks today, with progress and **Cancel**. |
 | Memory and disk | **B:** each burst is charged to the **RAM ceiling** and **Disk reserve** is checked before each stack, as today. Twice as many stacks are saved. |
 | Ending | The exposure goes back to the observer's own after the last burst, after **Stop** and after an error. When the camera is closed, the next start sets it anyway. |
@@ -1220,17 +1221,19 @@ Each interval has two time slots with a wait after each:
 
 ```text
 short burst   wait   long burst    wait    …   next interval
-   15 s      2.8 s      20 s      2.8 s
+   15 s      3.7 s      20 s      3.7 s
 ```
 
 1. The first slot is the burst of today, with the observer's own exposure.
-2. The time-lapse asks for the long exposure, and leaves out all frames for twice that exposure plus 1 s. The camera adapters already use this estimate, because the cameras do not say which exposure a frame had. Frames that still do not fit their burst in brightness are left out and counted in the log.
+2. The time-lapse asks for the long exposure. The camera reports the change, and then all frames are left out for twice the long exposure plus 1 s. The camera adapters already use this estimate, because the cameras do not say which exposure a frame had. Frames that still do not fit their burst in brightness are left out and counted in the log.
 3. The long burst keeps all its frames, up to 200. The sharpness of a burnt-out disk says little.
 4. The time-lapse asks for the short exposure again.
 
-**One pair of bursts in each interval.** Each change of the exposure costs a wait. With the times above, one pair takes 41 s, of which 6 s are waits. Three shorter pairs with the same light take 52 s, of which 17 s are waits. An observer who wants more pairs chooses a shorter interval. With a long exposure of 30 ms for Jupiter, bursts of 10 s and 5 s fit into 18 s.
+The plan allows **three times the long exposure plus 1 s** for each wait, because a long exposure that is running has to end first. That is 3.7 s for 0.9 s, and 1.1 s for 30 ms. A camera that needs longer shortens the burst after it, and the plan stays the same.
 
-Only two new controls: **Long exposure** and its **Capture window**. The panel shows the shortest possible interval, here 41 s. Short stacks stay in `stacks/`, long ones go to `stacks_long/`, and `timelapse.txt` names the exposure of each. The gain is the same for both. The best long exposure depends on the planet: 0.9 s for Uranus, less for Saturn.
+**One pair of bursts in each interval.** Each change of the exposure costs a wait. With the times above, one pair takes 42.4 s, of which 7.4 s are waits. Three shorter pairs with the same light take 57 s, of which 22 s are waits. An observer who wants more pairs chooses a shorter interval. With a long exposure of 30 ms for Jupiter, bursts of 10 s and 5 s fit into 18 s.
+
+Only two new controls: **Long exposure** and its **Capture window**. The panel shows the shortest possible interval, here 42.4 s. Short stacks stay in `stacks/`, long ones go to `stacks_long/`, and `timelapse.txt` names the exposure of each. The gain is the same for both. The best long exposure depends on the planet: 0.9 s for Uranus, less for Saturn.
 
 **The long exposure is limited to 0.9 s.** For the moons of Uranus this gives about a third less than 2 s on an ASI120MM, and it avoids three problems: QHY cameras restart their video from 1 s on, the search for a lost lock starts after 2 s without a match, and guiding needs three measurements within 3 s.
 
@@ -1306,17 +1309,93 @@ A lock on surface detail, such as a box drawn on a part of a planet, does not su
 ### Order of work
 
 1. **Part A.** Built on 31 December 2026.
-2. **Part B, the capture and guiding.** The simulated camera has no planets. With a short focal length its Moon is a disk of less than 600 pixels, which guiding treats like a planet, and it burns out as a real one does. So the change of exposure and the guiding can be tried without hardware.
-3. **Part B, combining,** first with drawn planets, then with a first real evening on Saturn or Uranus.
+2. **Part B,** in the steps of the [work plan](#work-plan-for-part-b): the capture and guiding, combining, then the helper. The simulated camera has no planets. With a short focal length its Moon is a disk of less than 600 pixels, which guiding treats like a planet, and it burns out as a real one does. So the change of exposure and the guiding can be tried without hardware.
+3. **A first real evening** on Saturn or Uranus.
 
 **Real data can be captured before anything is built:** a time-lapse as usual, and right after it a second one of about ten minutes with the same gain, 0.9 s, **Keep best** 100% and **Max frames/period** 200. The planet burns out in the second one, as intended.
 
-### Open decisions
+### Work plan for part B
 
-These are recommendations until the maintainer decides them. They concern part B only.
+This is written so that another agent can take over after any step. Each step is one commit on `main`, with its tests and its part of the manual. The program works after every step. Whoever finishes a step marks it here and writes down what turned out differently.
 
-1. **Does the helper only show, and change the camera only when a button is pressed?** Recommended: yes, as in **Get ready**.
-2. **Is there one pair of bursts in each interval?** Recommended: yes.
+| Step | State |
+| --- | --- |
+| [1. Ask a camera for an exposure](#step-1--ask-a-camera-for-an-exposure) | Open |
+| [2. Guiding through a change of the exposure](#step-2--guiding-through-a-change-of-the-exposure) | Open |
+| [3. Two bursts in one interval](#step-3--two-bursts-in-one-interval) | Open |
+| [4. The panel, the agent and the manual](#step-4--the-panel-the-agent-and-the-manual) | Open. After this step, both exposures can be captured. |
+| [5. Combine the two exposures](#step-5--combine-the-two-exposures) | Open. After this step, the video can be made. |
+| [6. The helper](#step-6--the-helper) | Open |
+| 7. The whole way with the simulated camera, all test suites, and a check of the list at the top of `AGENTS.md` | Open |
+| 8. A real evening, by the maintainer | Open |
+
+#### Step 1 — Ask a camera for an exposure
+
+**Now:** each camera family has `requestLiveControls()` and `applyLiveControls()` in `src/cameras/*_source.cpp`. The camera's worker applies a request between two frames, asks `FrameSourceListener::cameraSettingsEditable()` first, and reports the new values with `onSettingsChanged(info, 2 × longest exposure + 1 s)`. The window's `requestExposure()` in `src/ui/cameras/*_panel.cpp` builds such a request.
+
+**New in `src/sources/frame_source.h`:**
+
+- `FrameSource::acceptsExposure(double seconds)`: false for everything but a live camera whose range contains it.
+- `FrameSource::requestExposure(double seconds)`: a request that changes the exposure and nothing else. The panels use it too, so that there is one implementation.
+- `FrameSourceListener::exposureEditable(double seconds)`: asked instead of `cameraSettingsEditable()` when a request holds only the exposure. By default it returns the same.
+
+**In `Session`:** `exposureEditable()` also allows exactly the exposure that the time-lapse has asked for. `cameraSettingsEditable()` stays as it is, because the window uses it to lock its controls.
+
+**Tests:** `zwo_tests`, `qhy_tests`, `playerone_tests` and `touptek_tests` with their fake cameras: a request in range is applied and reported, one outside the range is refused, and a request with a second control is still refused when only the exposure is allowed.
+
+#### Step 2 — Guiding through a change of the exposure
+
+It is the same for every change of the exposure of a live camera, also in Preview. A change of other controls does nothing new.
+
+- `Session::onSettingsChanged()` calls `Guider::exposureChanged(seconds, settling)` instead of `setLiveExposure()`. If the exposure is really another one, the guider takes no frame until the settling time is over, forgets the frame that is waiting, and gives no correction for a measurement made before. `freshFrames()` counts from the end of the pause, so the frames are not called stale.
+- `LockTracker::exposureChanged(bool asAtLock)`: at the next frame, the time since the last valid match starts again, and the estimate starts afresh. The lock, its place and the drift stay.
+- `FeatureLock` keeps the area at the lock and gets a second one for the present exposure. After a change to another exposure, the first valid disk near the last place sets it. After a longer exposure it must be at least 80% of the area at the lock, after a shorter one at most 125%. It is learned again after each change, so one cloud cannot spoil the whole night. Back at the exposure of the lock, the first area counts again.
+- While the lock is searched for, no area is learned.
+
+**Tests in `guiding_tests`,** with a drawn disk that burns out 20 times and a scripted mount: the lock stays through several changes, no pulse is sent during a pause, the place is right within 0.1 px, a cloud and a clipped disk are still rejected in the long exposure, and a change of the gain alone does not pause.
+
+#### Step 3 — Two bursts in one interval
+
+**Settings,** `src/timelapse/timelapse_settings.{h,cpp}`: `longExposureSeconds` (0 means one exposure) and `longWindowSeconds`. `twoExposures()` and `shortestInterval()`. `valid()` allows two exposures only for the **Planet** preset, up to 0.9 s, without transits and raw SER bursts, and with an interval that is long enough.
+
+**Times:** a pure function gives each burst its place, `BurstSlot{period, longExposure, start, end}` for the slot with a given number. With one exposure there is one slot in each interval, at the times of today. `TimelapseSession` counts slots instead of periods. Everything that is done once for a period now (missed window, overload, memory, log line) is done for a slot.
+
+**The change of the exposure in `TimelapseSession`:**
+
+1. When a slot has ended or was skipped, the exposure of the next slot is asked for, through `Config::requestExposure`, on the source thread. If the camera has not reported it 10 s later, it is asked for again.
+2. `exposureChanged(seconds, settling)` is called by `Session::onSettingsChanged()`. It stores the exposure the camera really has and the time from which its frames count.
+3. A slot starts when it is due, the camera has the right exposure and the settling time is over. It ends at its planned end. If that comes first, it is logged as skipped, with the reason `exposure change not finished`.
+4. Frames that do not fit: for each frame, the light of the bright area above the background is measured. A frame of a burst that is closer to the typical value of the other exposure than to that of its own burst is left out, and `wrong_exposure=` in the log counts them.
+
+**What is saved:** short stacks in `stacks/`, long ones in `stacks_long/`, each with its own numbers from 1. `EXPTIME` is the exposure that the camera reported for that burst. `timelapse.txt` gets `long_exposure_seconds:` and `long_window_seconds:`, and `exposure=short` or `exposure=long` in each line about a stack or a skipped burst. A pair is a short and a long stack with the same `period=`. With one exposure, no file and no line changes.
+
+**Registration:** both kinds are put onto a short stack, never onto a long one, unless there is no short one yet. Then the first short stack takes over as the reference. A long stack is not used to judge clouds.
+
+**Counting:** the number of stacks in the panel, and **Stop after** a number of stacks, count the short ones. The time-lapse ends after the long burst of the last pair.
+
+**In `Session`:** `startTimeLapse()` refuses two exposures if the source does not accept the long one, if it is not longer than the present one, or if guiding is on with a lock on surface detail. The exposure goes back when the time-lapse is no longer active, whatever ended it: the source thread asks for it at the next frame or idle call. Until then no other time-lapse starts. If the stream is closed first, the next start sets the exposure from the camera panel, which never shows the long one.
+
+**Tests in `timelapse_tests`** (session with frames that are made in the test) and in `zwo_tests` or `simulated_camera_tests` (the whole way through `Session`): the points of the [acceptance list](#acceptance) that concern the capture.
+
+#### Step 4 — The panel, the agent and the manual
+
+- `src/ui/timelapse_panel.*`: **Long exposure** in milliseconds, with **Off** as its lowest value, and its **Capture window**. Both are shown for the **Planet** preset only. With a recording, **Long exposure** is grey and says why. Both are saved with the other settings. A change of any time that needs a longer interval raises the interval. The line with the estimates names the shortest interval and counts both stacks. **Also watch for transits** and **Save raw SER bursts** are off while two exposures are on, and say why.
+- `src/ui/live_agent_commands.cpp`: `longExposureMs` and `longBurstSeconds` for the observer's agent.
+- MANUAL chapter 3 with its table of controls, the list of saved files and the agent's settings, README if it lists the features, and `AGENTS.md` (the line under "Decisions that stand" and the picture of the modes).
+
+#### Step 5 — Combine the two exposures
+
+- New files `src/timelapse/combine_exposures.{h,cpp}`, called from `ResharpenDialog` like `rebuildStacksFromRaw()`: a worker thread, progress and **Cancel**, a new session folder beside the old one, which is only read.
+- The part of `raw_rebuild.cpp` that reads `timelapse.txt` moves to a file of its own, so that both use it. **Rebuild stacks from raw SER…** leaves lines with `exposure=long` out.
+- The calculation is the one [below](#combining). Burnt out means that the long stack, lightly blurred, reaches 90% of the range in any colour. The sky of each stack and colour is the median of its border, without the areas that not every stack covers.
+- The header of a combined stack takes times, exposure and gain from the short one, and adds the file names, times and exposures of both. Its line in the new `timelapse.txt` does the same. A period without both stacks is listed with the reason.
+- **Tests in `alignment_tests`,** with drawn pairs: a moon has the right brightness against the planet, the sky has no step at the seam, a burnt-out moon comes from the short stack, a missing partner is left out and named, and the old folder is unchanged.
+
+#### Step 6 — The helper
+
+- The measurements are pure functions in `src/autotune/`, beside `areaHistogram()`: the planet (largest bright area, its brightest part, the exposure for 70%), and a spot in an average of several frames (light above the ring around it, its noise, burnt out or not).
+- A spot is **clear** from a signal-to-noise of 10 in the stack that the settings would give, **too faint** below it, and **burnt out** when its brightest pixels reach the end of the range. The exposure to try is calculated from the measured light. For a spot that is too faint, it is never more than 0.9 s.
+- The window collects the frames of Preview, only while the helper is open. The exposure is asked for through step 1. When the helper is closed, the observer's own exposure comes back.
 
 ### Acceptance
 
