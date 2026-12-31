@@ -253,6 +253,9 @@ private slots:
     void aScheduledRecordingTakesEveryFrameInItsSpan();
     void aStoppedScheduledRecordingStaysStopped_data();
     void aStoppedScheduledRecordingStaysStopped();
+    void aRunningRecordingKeepsItsEnd_data();
+    void aRunningRecordingKeepsItsEnd();
+    void aScheduleCanBelongToPreview();
     void aRecordingStartedByTheObserverIsComplete();
     void finalizingSessionBlocksTheNextStart();
     void aSlowDiskStopsTheRecordingWithoutLosingFrames();
@@ -552,6 +555,72 @@ void SessionRecordTest::aStoppedScheduledRecordingStaysStopped_data()
     QTest::addColumn<bool>("lowDiskSpace");
     QTest::newRow("recording Stop button") << false;
     QTest::newRow("disk reserve") << true;
+}
+
+// Feature-144: clearing or replacing the schedule does not touch the recording that it started.
+void SessionRecordTest::aRunningRecordingKeepsItsEnd_data()
+{
+    QTest::addColumn<bool>("replaced");
+    QTest::newRow("cleared") << false;
+    QTest::newRow("replaced") << true;
+}
+
+void SessionRecordTest::aRunningRecordingKeepsItsEnd()
+{
+    QFETCH(bool, replaced);
+    QTemporaryDir directory;
+    const QString input = makeRecording(directory.path(), 120, -1);
+    const QString output = directory.filePath("events");
+    QObject context;
+    Session session(&context, output, {});
+    session.setSource(std::make_unique<RecordingSource>(std::filesystem::path(input.toStdWString())));
+    session.scheduleRecording({timeOf(1), timeOf(30)});
+    QString error;
+    QVERIFY2(session.start(error, Session::Mode::Monitoring), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(session.recordingStatus().frames >= 4, 3000);
+    if (replaced) session.scheduleRecording({timeOf(100), timeOf(110)});
+    else session.cancelSchedule();
+    QTRY_COMPARE_WITH_TIMEOUT(session.recordingStatus().endReason, std::string("the scheduled end"), 5000);
+    const auto status = session.recordingStatus();
+    QCOMPARE(status.frames, uint64_t{29});
+    QVERIFY(status.firstTime == timeOf(1) && status.lastTime == timeOf(29));
+    QCOMPARE(status.missing, uint64_t{0});
+    QCOMPARE(session.schedule().has_value(), replaced); // The next one still waits.
+    if (replaced)
+    {
+        QTRY_VERIFY_WITH_TIMEOUT(session.recordingStatus().firstTime == timeOf(100) && !session.recordingStatus().active, 8000);
+        QVERIFY(session.recordingStatus().lastTime == timeOf(109));
+    }
+    session.stop();
+}
+
+void SessionRecordTest::aScheduleCanBelongToPreview()
+{
+    QTemporaryDir directory;
+    const QString input = makeRecording(directory.path(), 120, -1);
+    QObject context;
+    Session session(&context, directory.filePath("root"), {});
+    session.setSource(std::make_unique<RecordingSource>(std::filesystem::path(input.toStdWString())));
+    QString error;
+    QVERIFY2(session.start(error, Session::Mode::Preview), qPrintable(error));
+    session.scheduleRecording({timeOf(20), timeOf(50), true});
+    QVERIFY(session.cameraSettingsEditable()); // Free until it starts.
+    QVERIFY(!session.requestMonitoring(true));
+    QVERIFY(!session.startTimeLapse(defaultTimelapseSettings(TimelapsePreset::Moon), error));
+    QVERIFY2(error.contains("waits for its time"), qPrintable(error));
+    QTRY_COMPARE_WITH_TIMEOUT(session.recordingStatus().endReason, std::string("the scheduled end"), 6000);
+    QCOMPARE(session.recordingStatus().frames, uint64_t{30});
+    QCOMPARE(session.recordingStatus().sessionMode, std::string("preview"));
+    QVERIFY(!session.schedule());
+    // It ends with its Preview; one for Monitoring stays.
+    session.scheduleRecording({timeOf(500), timeOf(600), true});
+    session.stop();
+    QVERIFY(!session.schedule());
+    session.scheduleRecording({timeOf(500), timeOf(600)});
+    QTRY_VERIFY_WITH_TIMEOUT(session.finishingWork().isEmpty(), 5000);
+    QVERIFY2(session.start(error, Session::Mode::Preview), qPrintable(error));
+    session.stop();
+    QVERIFY(session.schedule().has_value());
 }
 
 void SessionRecordTest::aStoppedScheduledRecordingStaysStopped()

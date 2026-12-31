@@ -5,6 +5,7 @@
 #include "core/observing_site.h"
 #include "core/stream_info.h"
 #include "display/lunar_atlas.h"
+#include "recording/frame_timing.h"
 
 #include <QtCore/QString>
 
@@ -81,6 +82,11 @@ public:
         bool lunarAtlasSaved{false};
         // Non-empty when Lunar Atlas export was intentionally skipped (e.g. telescope moved).
         std::string lunarAtlasSkipReason;
+        // The first and the last frame written, by their own times; empty when those are unknown.
+        std::optional<std::chrono::system_clock::time_point> firstTime, lastTime;
+        // After its end: frames missing by their numbers, and how evenly they came.
+        uint64_t missing{0};
+        FrameTiming timing;
         // Why the last recording ended; empty while one runs.
         std::string endReason;
         // The disk ended it: too slow, full, or an error while writing.

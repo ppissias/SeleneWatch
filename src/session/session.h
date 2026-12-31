@@ -247,6 +247,9 @@ public:
     // goes into the clips and recordings that follow, and into session_start.
     void setClockCheck(bool enabled, std::string ntpServer);
     [[nodiscard]] std::string clockRecord() const;
+    // Context thread. Compares the clock with this time server now, whatever the setting for a Start is.
+    // clockCheckBusy() and then clockRecord() give the result. False while a check runs.
+    bool checkClock(const std::string& server);
     // Feature-79: how wide a point of light is tonight, for the flash clips
     // that follow. Any thread.
     void setPointWidth(const PointWidth& width);
@@ -278,11 +281,15 @@ public:
     void clearRecordingLunarAtlas(std::string reason);
     // A scheduled recording: from start, for seconds, by frame time. It runs
     // while Monitoring. Stopping it explicitly or by writer failure clears
-    // the schedule that started it. A new schedule replaces the last.
+    // the schedule that started it. A new schedule replaces the last. A running
+    // recording keeps its own end, also when its schedule is cleared or replaced.
     struct Schedule
     {
         std::chrono::system_clock::time_point start{};
         std::chrono::system_clock::time_point end{};
+        // Feature-144: runs in Preview instead, waits for a settled camera, and is
+        // cleared when that Preview stops. Monitoring and a time-lapse are refused meanwhile.
+        bool inPreview{false};
     };
     void scheduleRecording(Schedule schedule);
     void cancelSchedule();
@@ -551,6 +558,7 @@ private:
     std::chrono::nanoseconds lastFrameTime_{}; // intervalTime() of the newest frame.
     bool recording_{false};
     std::optional<uint64_t> recordingScheduleRevision_; // Schedule that started the recording.
+    std::optional<Schedule> recordingSchedule_;         // As it was then: the recording keeps its end.
     std::string recordingName_;
     uint64_t recordingFirstIndex_{0}, recordingLastIndex_{0};
     uint64_t recordingFrames_{0}, recordingMaxFrames_{0};

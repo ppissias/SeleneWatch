@@ -108,6 +108,7 @@ struct RecordingWriter::Open
     std::chrono::system_clock::time_point lastTime{};
     bool lastTimestampKnown{true};
     std::chrono::nanoseconds firstInterval{}, lastInterval{};
+    std::optional<std::chrono::system_clock::time_point> firstTime;
     uint64_t gaps{0}, missing{0}, bytes{0};
     double writeSeconds{0};
     std::chrono::steady_clock::time_point nextUpdate{};
@@ -344,6 +345,10 @@ void RecordingWriter::run(std::stop_token stopToken)
                 ended.bytes = open->bytes;
                 ended.streamSeconds = std::chrono::duration<double>(open->lastInterval - open->firstInterval).count();
                 ended.frameLimit = open->start.maxFrames;
+                ended.firstTime = open->firstTime;
+                if (open->firstTime && open->lastTimestampKnown) ended.lastTime = open->lastTime;
+                ended.missing = open->missing;
+                ended.timing = open->timing.result();
                 ended.megabytesPerSecond = open->writeSeconds > 0 ? static_cast<double>(open->bytes) / open->writeSeconds / 1e6 : 0;
                 if (generation_ == open->generation) status_ = ended;
             }
@@ -459,11 +464,16 @@ void RecordingWriter::run(std::stop_token stopToken)
             out.flush();
             open->noteFile.flush();
             open->firstInterval = first.intervalTime();
+            if (first.timestampKnown) open->firstTime = first.timestamp;
             open->lastTimestampKnown = first.timestampKnown;
             open->nextUpdate = std::chrono::steady_clock::now() + kUpdateInterval;
             {
                 std::lock_guard lock(mutex_);
-                if (generation_ == open->generation) status_.name = dir.dirName();
+                if (generation_ == open->generation)
+                {
+                    status_.name = dir.dirName();
+                    status_.firstTime = open->firstTime;
+                }
             }
         }
         if (!open || open->failed) continue;
@@ -497,6 +507,9 @@ void RecordingWriter::run(std::stop_token stopToken)
             lines << open->position << " " << frame.frameIndex << " unknown"
                   << " relative_s=" << sourceOffsetText(frame.timestamp);
         }
+        // The PC's own steady clock since the first frame: it shows a jump of the UTC clock, or a pause.
+        if (!frame.replayed && frame.steadyTimestamp != std::chrono::steady_clock::time_point{})
+            lines << " steady_s=" << QString::number(std::chrono::duration<double>(frame.intervalTime() - open->firstInterval).count(), 'f', 6);
         if (frame.fallbackTiming) lines << " timing_estimated=yes";
         if (frame.blip) lines << " test_blip=" << frame.blip->firstFrameIndex << " blip_frame=" << frame.blip->frameNumber;
         if (frame.syntheticFlash) lines << " synthetic_flash";

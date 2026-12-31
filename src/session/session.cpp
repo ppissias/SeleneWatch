@@ -595,7 +595,12 @@ void Session::startClockCheck()
         if (!clockCheck_) return;
         server = ntpServer_;
     }
-    if (clockBusy_.exchange(true)) return;
+    checkClock(server);
+}
+
+bool Session::checkClock(const std::string& server)
+{
+    if (clockBusy_.exchange(true)) return false;
     if (clockThread_.joinable()) clockThread_.join();
     clockThread_ = std::jthread([this, server] {
         const std::string windows = timeServiceStatus(windowsTimeStatus());
@@ -608,6 +613,7 @@ void Session::startClockCheck()
         }
         clockBusy_.store(false);
     });
+    return true;
 }
 
 bool Session::requestRecording(bool record, uint64_t maxFrames,
@@ -798,17 +804,17 @@ void Session::updateRecording(const FramePtr& frame)
     const bool monitoring = mode_.load() == Mode::Monitoring;
     if (recording_)
     {
-        if (recordingScheduleRevision_ && !monitoring) endRecording("monitoring stopped");
+        if (recordingSchedule_ && !recordingSchedule_->inPreview && !monitoring) endRecording("monitoring stopped");
         else if (request && !*request)
         {
             if (recordingScheduleRevision_ == scheduleRevision) schedule.reset();
             endRecording("stopped by the observer", true);
         }
-        else if (recordingScheduleRevision_ && schedule && frame->timestampKnown && frame->timestamp >= schedule->end)
+        else if (recordingSchedule_ && frame->timestampKnown && frame->timestamp >= recordingSchedule_->end)
         {
-            endRecording("the scheduled end");
-            clearScheduleIfCurrent(scheduleRevision);
-            schedule.reset();
+            // Another schedule may have been set meanwhile.
+            if (recordingScheduleRevision_ == scheduleRevision) schedule.reset();
+            endRecording("the scheduled end", true);
         }
     }
     if (recording_)
@@ -835,18 +841,23 @@ void Session::updateRecording(const FramePtr& frame)
         { std::lock_guard lock(requestMutex_); recordStarting_ = false; }
         return;
     }
-    if (!monitoring) return;
-    if (schedule && frame->timestampKnown && frame->timestamp >= schedule->start)
+    if (!schedule || (schedule->inPreview ? mode_.load() != Mode::Preview : !monitoring)) return;
+    if (frame->timestampKnown && frame->timestamp >= schedule->start)
     {
+        if (schedule->inPreview && std::chrono::steady_clock::now() < settlingUntil_ && frame->timestamp < schedule->end) return;
         if (frame->timestamp < schedule->end)
         {
             beginRecording(frame, std::format("a schedule from {} for {:.1f} s", utcText(schedule->start).toStdString(),
                 std::chrono::duration<double>(schedule->end - schedule->start).count()));
-            if (recording_) recordingScheduleRevision_ = scheduleRevision;
+            if (recording_)
+            {
+                recordingScheduleRevision_ = scheduleRevision;
+                recordingSchedule_ = schedule;
+            }
         }
         else
         {
-            // Its end passed while not Monitoring.
+            // Its end passed while it could not run.
             clearScheduleIfCurrent(scheduleRevision);
             post(notifications_.recordingChanged);
         }
@@ -902,6 +913,7 @@ void Session::endRecording(const std::string& reason, bool discardSchedule)
         clearScheduleIfCurrent(*recordingScheduleRevision_);
     recording_ = false;
     recordingScheduleRevision_.reset();
+    recordingSchedule_.reset();
 }
 
 void Session::setSource(std::unique_ptr<FrameSource> source)
@@ -1087,6 +1099,7 @@ void Session::stop(std::string reason, bool resumeWatch)
         previewWatchRequest_.reset();
         recordRequest_.reset();
         recordStarting_ = false;
+        if (schedule_ && schedule_->inPreview) schedule_.reset();
     }
     if (!unusedFolder.isEmpty()) QDir().rmdir(unusedFolder);
 }
@@ -1097,7 +1110,8 @@ bool Session::requestMonitoring(bool monitoring)
     std::unique_lock lock(requestMutex_);
     if (!running_ || sourceFinished_.load() || monitoringRequest_ || previewWatchRequest_
         || mode_.load() == Mode::TimeLapse) return false;
-    if (monitoring && (cameraTuned_ || recordStarting_ || recordRequest_.value_or(false) || recorder_.status().active)) return false;
+    if (monitoring && (cameraTuned_ || recordStarting_ || recordRequest_.value_or(false) || recorder_.status().active
+        || (schedule_ && schedule_->inPreview))) return false;
 
     QString folder;
     if (monitoring && mode_.load() == Mode::Preview)
@@ -1400,6 +1414,11 @@ bool Session::startTimeLapse(const TimelapseSettings& settings, QString& error,
         || (running_ && sourceFinished()))
     {
         error = "stop Monitoring and recording before starting a time-lapse";
+        return false;
+    }
+    if (const auto waiting = schedule(); waiting && waiting->inPreview)
+    {
+        error = "a recording waits for its time in Preview; cancel it first";
         return false;
     }
     if (settings.watchTransits)
