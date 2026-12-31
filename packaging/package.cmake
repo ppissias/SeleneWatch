@@ -49,6 +49,8 @@ install(FILES "${SELENEWATCH_QT_LICENSE_FILE}" DESTINATION licenses RENAME Qt-LI
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/Qt-third-party-notices.txt" DESTINATION licenses)
 # Feature-47: Project Nayuki's QR code generator (MIT), compiled into SeleneWatch.exe.
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/qrcodegen/LICENSE.txt" DESTINATION licenses RENAME QR-Code-generator-LICENSE.txt)
+# Feature-143: the numbers of the planets' orbits come from ERFA (BSD-3-Clause).
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/ERFA-LICENSE.txt" DESTINATION licenses)
 
 if(SELENEWATCH_ZWO_SDK_DIR)
     install(FILES "${SELENEWATCH_ZWO_SDK_DIR}/lib/x64/ASICamera2.dll" DESTINATION .)

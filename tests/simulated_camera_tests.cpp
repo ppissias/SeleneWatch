@@ -598,7 +598,8 @@ void SimulatedCameraTest::guidingFindsTheCameraAndHoldsTheMoon()
     guider.requestGuiding(true);
     QTRY_VERIFY2_WITH_TIMEOUT(guider.status().guide.mode == GuideMode::Guiding, guider.status().guide.message.c_str(), 5000);
     // The Moon drifted away during the calibration, by 60 pixels and more. It is held where it is now.
-    QVERIFY(std::hypot(guider.status().lock.foundDx, guider.status().lock.foundDy) < 8);
+    const LockStatus held = guider.status().lock;
+    QVERIFY2(std::hypot(held.foundDx, held.foundDy) < 8, qPrintable(QString("%1 %2").arg(held.foundDx).arg(held.foundDy)));
     // The tolerance is 8. A pulse that reverses in declination waits until twice of that.
     // One axis is corrected at a time: beside the ASCOM simulator the Moon goes on by about
     // 1.2 pixels a second in right ascension while a pulse in declination runs and settles.

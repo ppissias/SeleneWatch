@@ -361,30 +361,34 @@ The picture stands still until the next solve. If no suitable star was found, us
 
 **How much to trust a correction.** The rating under **Turn per step** shows how much a 1′ error in the middle view could shift the result. Wider turns usually help. Model RMS estimates typical error for an assumed 1″ scatter in each coordinate of each solve. The window hides small directions within twice that estimate or 1′, whichever is larger, allowing for latitude in azimuth. Three views cannot measure systematic errors. Check again with different fields if you can.
 
-#### Go to the Moon
+#### Go to the Moon or a planet
 
 **Still under test, and switched off in this release** for real mounts, like the polar alignment. You can [practise it](#practise-a-polar-alignment) with drawn stars and a mount simulator.
 
-**Go to the Moon** in the **Tools** bar, or **Session → Go to the Moon…**, turns the telescope to the Moon. First it takes a picture of the stars where the telescope looks now, and so finds out how far off the mount is. It takes this error into account for the slew.
+**Go to…** in the **Tools** bar, or **Session → Go to…**, turns the telescope to the Moon, Jupiter, Saturn, Uranus or Neptune. First it takes a picture of the stars where the telescope looks now, and so finds out how far off the mount is. It tells the mount, slews, and takes pictures again until the target is near the middle of the picture. SeleneWatch calculates the positions itself, without the internet.
 
-**What you need:** night, the Moon at least 10° high, live **Preview**, a [plate solver](#plate-solve-a-star-field), your place in **Settings → Site and instrument…**, and an equatorial mount with an ASCOM driver. Connect it under **Guiding**, unpark it and switch its tracking on.
+**What you need:** night, the target at least 10° high, live **Preview**, a [plate solver](#plate-solve-a-star-field), your place in **Settings → Site and instrument…**, and an equatorial mount with an ASCOM driver. Connect it under **Guiding**, unpark it and switch its tracking on.
 
-1. Point the telescope at a clear part of the sky and focus on the stars.
-2. Press **Go to the Moon** and then **Solve the stars here**. The telescope does not move for this.
-3. **Read the warning.** The window shows where the Moon is, how far the mount is off, how far the telescope will travel, and whether the mount will **turn over to its other side of the pier**. Some drivers do not say this; then expect that it does.
-4. Look at the whole way of the tube, the counterweight and the cables. Then tick the box and press **Slew to the Moon**.
+1. Point the telescope at a clear part of the sky and focus on the stars. It may look anywhere: near its home position, or where you moved it with the mount's own controls.
+2. Press **Go to…**, choose the target and press **Solve the stars here**. The telescope does not move for this.
+3. **Read the warning.** The window shows where the target is, how far the mount is off, how far the telescope will travel, on which **side of the pier** the mount believes the tube to be, and whether it will **turn over to its other side**. Some drivers do not say this; then expect that it does.
+4. Compare the side of the pier with the real mount. Only at the home position there is nothing to compare, because the tube is above the pier. Look at the whole way of the tube, the counterweight and the cables. Then tick the box and press **Go to Saturn**, or whatever you chose.
 5. **Stay beside the mount and watch it.** The large red **STOP** works at any time. While the telescope moves, the space bar and **Esc** stop it too. If it does not stop, switch the mount off.
-6. When **The slew has finished**, close the window and look at the picture. If the Moon is not in it, open the window again or press **Solve again here**. Beside the Moon the stars show the way exactly, and a second, short slew corrects the rest.
+6. After the slew SeleneWatch solves the stars again and corrects by itself, up to three times. It asks you again before a correction that is longer than 8° or that may change the side of the pier.
+7. When the window says **The telescope looks at Saturn**, close it and set the exposure for the planet.
 
-![The window before the slew, with the warning about the pier](docs/images/manual-go-to-the-moon.png)
+**For the Moon** the last stars are solved 5° beside it, because its light hides the stars around it. From there one short slew goes to the Moon itself. Then close the window, shorten the exposure and look for it. If it is not in the picture, press **Solve again here**.
 
-*Simulated: the mount simulator stands at pole home, 1.3° off, and will turn over to reach the Moon.*
+![The window before the slew, with the warning about the pier](docs/images/manual-go-to.png)
+
+*Simulated: the mount simulator stands at pole home, on a mount that is 1.3° crooked, and will turn over to reach the planet.*
 
 - **SeleneWatch does not know which way the mount turns.** It knows only where the telescope ends. It cannot see the tripod, the pier, a wall or a cable.
 - **Not while the Sun is up.** The telescope could pass the Sun on its way.
-- **Nothing is changed in the mount.** There is no Sync and no new alignment, so its own display stays as wrong as it was.
-- **A mount that is more than 10° off is refused.** Then its place, its time or its home position is wrong, and its own limits would be wrong too.
-- **Each slew needs a new picture and a new approval.** After **STOP** nothing starts again by itself.
+- **The mount is told where it really looks: a Sync, once in each run.** Close to the pole this waits until after the first slew, because there it could turn the mount's right ascension wrong. A driver without a Sync is slewed with the error taken into account.
+- **The mount decides whether it accepts the Sync.** SeleneWatch has no limit of its own, but it warns when the mount is more than 10° off. That happens when the tube was moved by hand while the mount was off. If the mount refuses, the telescope does not move. Then switch the mount off, move the tube to about its home position, switch it on again and start anew. The limits of the mount are right again after that, too.
+- **EQMOD keeps each Sync as an alignment point.** If its positions become strange after many runs, clear the alignment points in EQMOD.
+- **After STOP nothing starts again by itself.** Each run needs a new picture and a new approval.
 - **Motion unknown** means that SeleneWatch could not see the mount stand still. Stop it at the mount. **STOP** then sends the command once more. Disconnect and connect the mount before the next slew.
 - **Calibrate the guiding afterwards.** A slew clears the guide calibration and the lock.
 - **It works only in Preview.** Your phone, your AI agent and the command line cannot start it.
@@ -1848,7 +1852,7 @@ With the simulated stars and a mount simulator you can go through the whole [pol
 - **To practise the two steps** of a [very crooked mount](#if-the-mount-is-more-than-5-off-two-steps), set for example 300′ too high and 600′ too far east. The simulated knobs then turn the whole tripod. After step 1 press **Measure again**, and **Prepare the simulator** in the run window.
 - **To see a failed solve,** tick **Hide the stars, as clouds would**, in the run or beside the knobs. Clear it, and retry.
 - **For a new run,** press **Measure again** and there **Prepare the simulator**.
-- **To practise Go to the Moon,** press it in the **Tools** bar with the same preparations, connect the simulator under **Guiding** first, and press **Prepare the simulator** in the window. It works by day too, but the Moon must be at least 10° high at your place. The drawn sky has no Moon: press **Solve again here** after the slew to see how far the middle of the picture is from it.
+- **To practise [Go to…](#go-to-the-moon-or-a-planet),** press it in the **Tools** bar with the same preparations, connect the simulator under **Guiding** first, and press **Prepare the simulator** in the window. It works by day too, but the target must be at least 10° high at your place. The drawn sky has no Moon and no planets. For a planet the window says at the end how far the middle of the picture is from it. For the Moon press **Solve again here** after the last slew.
 - **To practise guiding afterwards,** first point the simulator away from the pole. There a pulse in right ascension hardly moves the picture, so **Calibrate** says that the mount does not respond.
 - **The button stays grey** without the testing tools, with **Picture: Moon**, with a real camera, or when a real mount or SeleneWatch's own **Simulated mount** is chosen. Its tooltip says what is missing.
 - **It cannot show** how a real mount, its driver, its cables and its knobs behave. The assistant for real mounts therefore stays switched off.
@@ -1892,7 +1896,7 @@ Every file made with this camera says that it is test data.
 | **Watch lunar flashes together (experimental)** | Go server conformance tests (7 golden vectors, stale-notice quota isolation, TTL clamping, `410 Gone` cursor expiry, revocation, unpruned audit export), local 6-node `SeleneWatchTestNode.exe` simulator fleet, live notice-burst simulation, C++ `collab_cache/` scratch disk-hold & 4-guard recovery check on synthetic drifting frames (raw SER round-trip, faint Gaussian recovery, quiet negative, 1-px cosmic-ray and hot-pixel rejection), and end-to-end Host/Client/nightly report generation with zero leaked bearer tokens. **Waiting for a real multi-site night at separate telescopes** |
 | **Lunar Atlas** | Automated tests of offline NASA LRO/LOLA plate solving, libration/ephemeris projection, phase-correlation live drift tracking, LOLA elevation profiles, camera-framing/guiding-lock integration, and packaged `--check-lunar-maps` verification; tested on real lunar recordings (a close-up of the Alps, full-disk lunar captures) |
 | **Polar alignment** | Automated tests of visibility planning, refraction, five-view checks, knob feedback, live preflight/checklists, mounts up to 15° off, slow serial preflight, and supervised moves with a scripted mount. Whole alignments with drawn stars, ASTAP and the ASCOM mount simulator, in both hemispheres and up to 14° off: every error that was set was found and corrected. **Switched off in this release: waiting for a physical mount** |
-| **Go to the Moon** | Automated tests with a scripted mount: errors of the mount, a change of the pier side, **STOP** at every moment, a lost stop command and wrong readings. Whole slews with drawn stars, ASTAP and the ASCOM mount simulator, from pole home and with a mount more than 1° crooked: the first slew ended about half a degree from the Moon, the second one within 6′. **Switched off in this release: waiting for a physical mount** |
+| **Go to… (Moon and planets)** | Automated tests with a scripted mount: a Sync that is taken, refused or ignored, a mount up to 40° off, a start at the pole and elsewhere, a change of the pier side, corrections, **STOP** in every step, a lost stop command and wrong readings. Whole runs with drawn stars, ASTAP and the mount simulators of ASCOM and EQMOD, from pole home and with a mount more than 1° crooked: after one approval they ended within 7′ of the Moon and within 2′ of the planets. The planets agree with NASA's JPL Horizons to 1.5′ on 24 test dates. **Switched off in this release: waiting for a physical mount** |
 | **Guiding** | Automated tests with a simulated mount, drift followed on lunar recordings, and the ASCOM simulator. **Waiting for a whole night of guiding under the Moon** |
 | **Cameras** | ZWO ASI120MM Mini on the bench (8 and 16 bit, half-hour runs) and outdoors; QHYCCD 5L-II colour and ToupTek cameras tested on hardware. Player One with automated tests and its library found on Windows; **waiting for a real camera** |
 | **Measure** | Automated tests with known pixel values, a recorded crescent and simulated lunar edges |

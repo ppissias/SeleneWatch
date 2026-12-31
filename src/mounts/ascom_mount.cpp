@@ -301,6 +301,15 @@ struct AscomMount::Driver final : SetupMotion
     }
 
     void abortSlew() override { telescope.call(L"AbortSlew",{}); }
+
+    bool canSync() override { return telescope.getBool(L"CanSync"); }
+
+    void sync(double raDeg, double decDeg) override
+    {
+        if (!(raDeg >= 0 && raDeg < 360 && std::abs(decDeg) <= 90))
+            throw std::runtime_error("Invalid equatorial position.");
+        telescope.call(L"SyncToCoordinates",{doubleVariant(raDeg/15),doubleVariant(decDeg)});
+    }
 };
 
 AscomMount::AscomMount(std::string progId)
@@ -462,6 +471,7 @@ AscomSimulator::Position AscomSimulator::read()
     if (reader_->hasPier)
         try { position.beyondPole = telescope.getInt(L"SideOfPier") == 1; }
         catch (const std::runtime_error&) { reader_->hasPier = false; }
+    position.slewing = telescope.getBool(L"Slewing"); // After the place, so that a slew never looks like a Sync.
     return position;
 }
 

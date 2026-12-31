@@ -6,6 +6,7 @@
 // of the polar alignment gives the simulator an invented place, and puts its own back.
 
 #include "simulation/star_direction.h"
+#include "sky/target_aim.h"
 #include "simulator_place.h"
 #include "sky/moon_position.h"
 #include "ui/cameras/camera_settings_editor.h"
@@ -287,8 +288,8 @@ private slots:
     void anotherExposureAndGain();
     void endsWhenSomethingGoesWrong_data();
     void endsWhenSomethingGoesWrong();
-    void goesToTheMoon_data();
-    void goesToTheMoon();
+    void goesToTheTarget_data();
+    void goesToTheTarget();
 };
 
 void SimulatedSkyUiTest::thePictureIsKeptAndTheMoonsControlsRest()
@@ -448,10 +449,10 @@ void SimulatedSkyUiTest::theAssistantOpensOnlyForPractice()
         const Dome dome(mount);
         QVERIFY(!dome.assistant()->isEnabled());
         QVERIFY(!dome.window->findChild<QAction*>("polarAlignmentAction")->isEnabled());
-        const auto* moon = dome.window->findChild<QToolButton*>("toolMoonButton");
-        QCOMPARE(moon->isEnabled(), kMoonSlewEnabled);
-        QCOMPARE(dome.window->findChild<QAction*>("goToMoonAction")->isEnabled(), kMoonSlewEnabled);
-        QCOMPARE(moon->toolTip().contains("still under test"), !kMoonSlewEnabled);
+        const auto* moon = dome.window->findChild<QToolButton*>("toolGoToButton");
+        QCOMPARE(moon->isEnabled(), kGoToEnabled);
+        QCOMPARE(dome.window->findChild<QAction*>("goToAction")->isEnabled(), kGoToEnabled);
+        QCOMPARE(moon->toolTip().contains("still under test"), !kGoToEnabled);
         QVERIFY2(moon->toolTip().contains("To practise it"), qPrintable(moon->toolTip()));
         QCOMPARE(dome.assistant()->whatsThis(), dome.assistant()->toolTip());
         QVERIFY2(dome.assistant()->toolTip().contains("still under test") && dome.assistant()->toolTip().contains("To practise it"), qPrintable(dome.assistant()->toolTip()));
@@ -463,7 +464,7 @@ void SimulatedSkyUiTest::theAssistantOpensOnlyForPractice()
 // With a real driver chosen the window is the one for real mounts, and the drawn stars start nothing in it.
 void SimulatedSkyUiTest::drawnStarsMoveNoRealMount()
 {
-    if (!kMoonSlewEnabled) QSKIP("Go to the Moon is switched off for real mounts");
+    if (!kGoToEnabled) QSKIP("Go to… is switched off for real mounts");
     const Dome dome("ASCOM.GS.Sky.Telescope");
     dome.look(0, 0);
     QString title, status;
@@ -471,16 +472,16 @@ void SimulatedSkyUiTest::drawnStarsMoveNoRealMount()
     QTimer::singleShot(500, this, [&] {
         auto* open = QApplication::activeModalWidget();
         if (!open) return;
-        title = open->findChild<QLabel*>("moonTitle")->text();
-        status = open->findChild<QLabel*>("moonStatus")->text();
-        started = open->findChild<QPushButton*>("moonAction")->isEnabled();
-        stop = open->findChild<QPushButton*>("moonStop")->isEnabled();
-        prepare = open->findChild<QPushButton*>("moonPrepare") != nullptr;
+        title = open->findChild<QLabel*>("goToTitle")->text();
+        status = open->findChild<QLabel*>("goToStatus")->text();
+        started = open->findChild<QPushButton*>("goToAction")->isEnabled();
+        stop = open->findChild<QPushButton*>("goToStop")->isEnabled();
+        prepare = open->findChild<QPushButton*>("goToPrepare") != nullptr;
         if (const QString folder = qEnvironmentVariable("SELENEWATCH_SIMULATED_PICTURES"); !folder.isEmpty())
-            open->grab().save(folder + "/moon-real-mount.png");
+            open->grab().save(folder + "/goto-real-mount.png");
         open->close();
     });
-    dome.window->findChild<QToolButton*>("toolMoonButton")->click();
+    dome.window->findChild<QToolButton*>("toolGoToButton")->click();
     QCOMPARE(title, QString("The telescope will move by itself"));
     QVERIFY2(status.contains("Use live Preview"), qPrintable(status));
     QVERIFY(!started && stop && !prepare);
@@ -674,21 +675,31 @@ void SimulatedSkyUiTest::endsWhenSomethingGoesWrong()
     QVERIFY(std::hypot(std::remainder(now.raDeg - then.raDeg, 360.0) * std::cos(now.decDeg * std::numbers::pi / 180), now.decDeg - then.decDeg) < 0.01);
 }
 
-void SimulatedSkyUiTest::goesToTheMoon_data()
+void SimulatedSkyUiTest::goesToTheTarget_data()
 {
+    QTest::addColumn<int>("target");
+    QTest::addColumn<int>("next"); // Afterwards from there, in the same window. -1: nothing.
     QTest::addColumn<double>("latitude");
-    QTest::addColumn<double>("past"); // How far the Moon has passed the meridian, in degrees.
+    QTest::addColumn<double>("past"); // How far the target is past the meridian.
     QTest::addColumn<bool>("stop");
-    QTest::newRow("north, the Moon in the south-west") << 30.0 << 35.0 << false;
-    QTest::newRow("south, the Moon in the east") << -25.0 << -40.0 << false;
-    QTest::newRow("STOP during the slew") << 30.0 << 35.0 << true;
+    const auto row = [](const char* name, SkyTarget target, int next, double latitude, double past, bool stop = false) {
+        QTest::newRow(name) << static_cast<int>(target) << next << latitude << past << stop;
+    };
+    row("the Moon, north, in the west", SkyTarget::Moon, -1, 30, 35);
+    row("the Moon, south, in the east", SkyTarget::Moon, -1, -30, -40);
+    row("Saturn and then Neptune, north, in the east", SkyTarget::Saturn, static_cast<int>(SkyTarget::Neptune), 40, -40);
+    row("Jupiter, south, in the west", SkyTarget::Jupiter, -1, -30, 35);
+    row("STOP during the slew", SkyTarget::Uranus, -1, 30, 35, true);
 }
 
-// Feature-129, as an observer does it: prepare the simulator at pole home, solve, read the
-// warning, approve, and once more beside the Moon. The mount stands more than a degree
-// crooked. At the end the solver itself finds the stars around the place of the Moon.
-void SimulatedSkyUiTest::goesToTheMoon()
+// Features 129 and 143, as an observer does it: prepare the simulator at pole home, choose,
+// solve, read the warning and approve. The mount stands more than a degree crooked. The
+// Sync and the corrections come by themselves, and at the end the solver finds the stars
+// around the target.
+void SimulatedSkyUiTest::goesToTheTarget()
 {
+    QFETCH(int, target);
+    QFETCH(int, next);
     QFETCH(double, latitude);
     QFETCH(double, past);
     QFETCH(bool, stop);
@@ -696,66 +707,80 @@ void SimulatedSkyUiTest::goesToTheMoon()
     if (simulator.isEmpty() || astap().isEmpty()) QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM, and install ASTAP with D50");
     const SimulatorPlace putBack(simulator);
     const auto now = std::chrono::system_clock::now();
-    const double longitude = std::remainder(topocentricMoon(geocentricMoon(now), latitude, 0).rightAscensionDeg + past - greenwichSiderealDeg(now), 360.0);
+    const double ra = targetPlace(static_cast<SkyTarget>(target), {latitude, 0, true}, now).j2000.raDeg;
+    const double longitude = std::remainder(ra + past - greenwichSiderealDeg(now), 360.0);
     const Dome dome(simulator, latitude, longitude);
     dome.look(55, -70);
-    auto* tool = dome.window->findChild<QToolButton*>("toolMoonButton");
+    auto* tool = dome.window->findChild<QToolButton*>("toolGoToButton");
     QTRY_VERIFY(tool->isEnabled());
     dome.window->findChild<QPushButton*>("connectMountButton")->click();
     QTRY_VERIFY_WITH_TIMEOUT(dome.window->findChild<QPushButton*>("disconnectMountButton")->isEnabled(), 10000);
 
-    QStringList story, before; // What the window said, and how far the Moon was before each slew.
+    // As a mount that was just switched on. The window has to notice when it tracks.
+    AscomMount(simulator.toStdString()).stopTracking();
+    QTest::qWait(1500);
+
+    QStringList story, syncs, ends; // What the window said.
     QDeadlineTimer limit(std::chrono::seconds(150)), prepared;
-    bool ready = false, stopped = false, warned = false, there = false;
-    int slews = 0;
+    bool ready = false, stopped = false, asked = false;
+    int approvals = 0;
     QTimer observer;
     connect(&observer, &QTimer::timeout, this, [&] {
         auto* open = qobject_cast<QDialog*>(QApplication::activeModalWidget());
         if (!open) return;
         const auto text = [&](const char* name) { return open->findChild<QLabel*>(name)->text(); };
         const auto say = [&](const QString& line) { if (story.isEmpty() || story.last() != line) story << line; };
-        say(text("moonBanner") + " | " + text("moonStatus") + " | " + text("moonSide"));
+        say(text("goToBanner") + " | " + text("goToStatus") + " | " + text("goToSync") + " | " + text("goToSide"));
         if (const QString folder = qEnvironmentVariable("SELENEWATCH_SIMULATED_PICTURES"); !folder.isEmpty())
-            open->grab().save(folder + QString("/moon-%1-").arg(slews) + text("moonBanner").left(18).remove(',').simplified().replace(' ', '-') + ".png");
-        auto* action = open->findChild<QPushButton*>("moonAction");
-        auto* confirm = open->findChild<QCheckBox*>("moonConfirm");
-        auto* halt = open->findChild<QPushButton*>("moonStop");
+            open->grab().save(folder + QString("/goto-%1-").arg(approvals) + text("goToBanner").left(18).remove(',').simplified().replace(' ', '-') + ".png");
+        auto* action = open->findChild<QPushButton*>("goToAction");
+        auto* confirm = open->findChild<QCheckBox*>("goToConfirm");
+        auto* halt = open->findChild<QPushButton*>("goToStop");
+        auto* choice = open->findChild<QComboBox*>("goToTarget");
         if (!halt->isEnabled() || !halt->isVisible()) limit = QDeadlineTimer(0); // It must be there the whole time.
         if (limit.hasExpired()) return open->reject();
         if (!ready)
         {
-            open->findChild<QPushButton*>("moonPrepare")->click();
+            open->findChild<QPushButton*>("goToPrepare")->click();
+            choice->setCurrentIndex(choice->findData(target));
             prepared.setRemainingTime(6000); // It can seem to be home before it starts to move.
             ready = true;
             return;
         }
         if (!prepared.hasExpired()) return;
-        const QString banner = text("moonBanner");
-        if (stop && banner == "The telescope moves" && !stopped && text("moonMount").contains("moving"))
+        const QString banner = text("goToBanner");
+        // One that was only just started is asked again.
+        if (!approvals && text("goToStatus").startsWith("Start sidereal tracking")) ready = false;
+        if (stop && banner == "The telescope moves" && !stopped && text("goToMount").contains("moving"))
         {
             stopped = true;
             return halt->click();
         }
         if (stopped && banner == "The telescope stands still") return open->reject();
-        there = banner == "The telescope looks at the Moon";
-        if (there) return open->reject();
+        if (banner.startsWith("The telescope looks at") && !asked)
+        {
+            ends << banner;
+            if (next < 0 || ends.size() > 1) return open->reject();
+            choice->setCurrentIndex(choice->findData(next));
+        }
         if (!action->isEnabled())
         {
             if (confirm->isEnabled() && !confirm->isChecked())
             {
-                before << text("moonStatus");
-                warned = warned || text("moonSide").contains("other side of the pier");
+                syncs << text("goToSync");
                 confirm->setChecked(true);
             }
             return;
         }
-        if (action->text() == "Slew to the Moon") ++slews;
+        if (action->text().startsWith("Go to")) ++approvals;
+        asked = true;
         action->click();
+        asked = false;
     });
     observer.start(100);
     tool->click(); // Returns when the window is closed.
     observer.stop();
-    qInfo().noquote() << slews << "slews." << before.join(" ") << (warned ? "Another side of the pier." : "");
+    qInfo().noquote() << approvals << "approvals. Sync:" << syncs.join(" / ") << "\n" << story.join("\n");
     QVERIFY2(!limit.hasExpired(), qPrintable(story.join("\n")));
     if (stop)
     {
@@ -767,8 +792,11 @@ void SimulatedSkyUiTest::goesToTheMoon()
         QVERIFY(std::hypot(std::remainder(later.raDeg - then.raDeg, 360.0) * std::cos(later.decDeg * std::numbers::pi / 180), later.decDeg - then.decDeg) < 0.01);
         return;
     }
-    QVERIFY2(there, qPrintable(story.join("\n")));
-    QVERIFY(slews == 2 || slews == 3);
+    QStringList wanted{"The telescope looks at " + targetName(static_cast<SkyTarget>(target))};
+    if (next >= 0) wanted << "The telescope looks at " + targetName(static_cast<SkyTarget>(next));
+    QCOMPARE(ends, wanted);
+    QCOMPARE(approvals, static_cast<int>(wanted.size())); // The corrections did not ask.
+    QVERIFY2(syncs.first().startsWith("After the first slew"), qPrintable(syncs.join("\n")));
 }
 
 int main(int argc, char** argv)

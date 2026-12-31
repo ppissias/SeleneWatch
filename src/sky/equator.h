@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sky/plate_solve.h"
+#include "sky/sky_schedule.h"
 
 #include <chrono>
 
@@ -18,3 +19,9 @@ struct Precession
 
 [[nodiscard]] StarPosition equatorOfDate(StarPosition j2000, std::chrono::system_clock::time_point utc);
 [[nodiscard]] StarPosition equatorOf2000(StarPosition ofDate, std::chrono::system_clock::time_point utc);
+
+// The right ascension over Greenwich, equator of date (Meeus, equation 12.4). The simulated
+// sky has a calculation of its own on purpose, see simulation/star_direction.h.
+[[nodiscard]] double siderealOverGreenwich(std::chrono::system_clock::time_point utc);
+// Where a place among the stars stands in the sky. Without refraction.
+[[nodiscard]] SkyDirection directionOf(StarPosition ofDate, double latitudeDeg, double longitudeDeg, std::chrono::system_clock::time_point utc);

@@ -334,9 +334,9 @@ void PlateSolveDialog::preview(const FramePtr& frame, bool settling)
             return;
         }
         sample_ = {{},frame->timestamp,frame->steadyTimestamp,trial_.seconds};
+        input_.polar->native = QSize(frame->width,frame->height);
         if (input_.polar->wantImage)
         {
-            input_.polar->native = QSize(frame->width,frame->height);
             input_.polar->preview = frameToPreviewImage(*frame,{DisplayMode::Auto})
                 .scaled(800,600,Qt::KeepAspectRatio,Qt::SmoothTransformation);
         }

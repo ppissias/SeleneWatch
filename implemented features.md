@@ -9554,7 +9554,7 @@ The other rows do not apply.
 
 ### What was built for Feature-129
 
-- **The window** [moon_slew_dialog](src/ui/moon_slew_dialog.cpp), the steps [MoonSlew](src/session/moon_slew.h), the target [moon_aim](src/sky/moon_aim.h), and `Guider::requestSlew` with [GotoWatch](src/mounts/slew_watch.h). The conditions of the polar alignment are shared now (`MountRun`).
+- **The window** [moon_slew_dialog](src/ui/goto_dialog.cpp), the steps [MoonSlew](src/session/goto_run.h), the target [moon_aim](src/sky/target_aim.h), and `Guider::requestSlew` with [GotoWatch](src/mounts/slew_watch.h). The conditions of the polar alignment are shared now (`MountRun`).
 - **The error of the mount** is the smallest turn from its reading to the solved place. It works from pole home too. Far from the solved place the Moon can be missed by up to twice the error, so step 4 stays: solve again beside the Moon.
 - **Chosen while building:** a mount more than 10° off is refused; a slew may take five minutes; a reading below the horizon stops the slew; a driver that does not predict the side of the pier is allowed, and the warning says "Expect that it turns over"; after a stop that could not be confirmed, **STOP** sends the command again.
 - **Found by the practice:** **STOP** in the second before the mount starts showed a technical sentence. It now says that the telescope did not move.

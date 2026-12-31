@@ -1,5 +1,5 @@
 // What moves the telescope from the main window, apart from guiding: the entries of the
-// polar alignment and of Go to the Moon (Feature-129), and the conditions they share.
+// polar alignment and of Go to… (Features 129 and 143), and the conditions they share.
 
 #include "ui/mainwindow.h"
 
@@ -7,7 +7,7 @@
 #include "ui/cameras/camera_settings_editor.h"
 #include "ui/cameras/simulated_camera_panel.h"
 #include "ui/guiding_panel.h"
-#include "ui/moon_slew_dialog.h"
+#include "ui/goto_dialog.h"
 #include "ui/plate_solve_settings_dialog.h"
 
 #include <QtCore/QTimer>
@@ -22,7 +22,7 @@
 namespace {
 
 // A crescent inside the corners of a camera's field.
-QIcon moonMark()
+QIcon goToMark()
 {
     QPixmap mark(64, 64);
     mark.fill(Qt::transparent);
@@ -48,7 +48,7 @@ QIcon moonMark()
 
 void MainWindow::updateMountTools()
 {
-    if (!toolPolarButton_ || !polarAction_ || !toolMoonButton_ || !moonAction_) return; // The window is still being built.
+    if (!toolPolarButton_ || !polarAction_ || !toolGoToButton_ || !goToAction_) return; // The window is still being built.
     const bool practice = polarPractice();
     const auto offer = [](QToolButton* button, QAction* action, bool enabled, const QString& tip) {
         button->setToolTip(tip);
@@ -65,17 +65,17 @@ void MainWindow::updateMountTools()
             : kPolarAlignmentEnabled ? "Polar alignment assistant: check the camera, plate solver and mount, mark obstructions, "
               "plan three views and turn the knobs until the mount's axis points at the pole."
             : kPolarAlignmentDisabledTip) + how);
-    offer(toolMoonButton_, moonAction_, kMoonSlewEnabled || practice,
-        (practice ? "Practise a slew to the Moon with the simulated stars and the mount simulator. No real mount moves."
-            : kMoonSlewEnabled ? "Go to the Moon: solves the stars where the telescope looks now, warns, and slews to the Moon after "
-              "your approval. Needs Preview, a plate solver and an equatorial ASCOM mount."
-            : kMoonSlewDisabledTip) + how);
+    offer(toolGoToButton_, goToAction_, kGoToEnabled || practice,
+        (practice ? "Practise a slew to the Moon or a planet with the simulated stars and the mount simulator. No real mount moves."
+            : kGoToEnabled ? "Go to the Moon, Jupiter, Saturn, Uranus or Neptune: solves the stars where the telescope looks now, tells the mount, "
+              "and after your approval slews and corrects. Needs Preview, a plate solver and an equatorial ASCOM mount."
+            : kGoToDisabledTip) + how);
 }
 
 void MainWindow::updateMountMarks()
 {
-    if (toolMoonButton_) toolMoonButton_->setIcon(moonMark());
-    if (moonAction_) moonAction_->setIcon(moonMark());
+    if (toolGoToButton_) toolGoToButton_->setIcon(goToMark());
+    if (goToAction_) goToAction_->setIcon(goToMark());
 }
 
 MainWindow::MountRun MainWindow::mountRun(bool simulated, bool enabled) const
@@ -143,7 +143,8 @@ PolarAlignmentDialog::Input MainWindow::mountRunInput(const MountRun& run)
     if (run.simulated)
         input.simulation = PolarAlignmentDialog::Simulation{
             [this](double up, double east) { simulatedCamera_->turnKnobs(up, east); },
-            [this](bool hidden) { simulatedCamera_->sky().hideStars(hidden); }, [this] { simulatorToPoleHome(); }};
+            [this](bool hidden) { simulatedCamera_->sky().hideStars(hidden); }, [this] { simulatorToPoleHome(); },
+            [this] { return simulatorHomeProblem(); }};
     return input;
 }
 
@@ -156,17 +157,17 @@ std::function<QString()> MainWindow::mountRunWatch(const MountRun& run) const
     };
 }
 
-void MainWindow::openMoonSlew()
+void MainWindow::openGoTo()
 {
     const bool practice = polarPractice();
-    if ((!kMoonSlewEnabled && !practice) || mountDialog_ || plateSolve_) return;
+    if ((!kGoToEnabled && !practice) || mountDialog_ || plateSolve_) return;
     if (!site_.hasPosition())
     {
-        QMessageBox::information(this, "Go to the Moon", "Enter your place first, in Settings → Site and instrument…. The position of the Moon depends on it.");
+        QMessageBox::information(this, "Go to…", "Enter your place first, in Settings → Site and instrument…. Where the Moon and the planets stand depends on it.");
         return;
     }
-    const MountRun run = mountRun(practice, kMoonSlewEnabled);
-    MoonSlewDialog dialog({*site_.latitudeDeg, *site_.longitudeDeg, practice}, session_->guider(), mountRunWatch(run), mountRunInput(run), this);
+    const MountRun run = mountRun(practice, kGoToEnabled);
+    GotoDialog dialog({*site_.latitudeDeg, *site_.longitudeDeg, practice}, session_->guider(), mountRunWatch(run), mountRunInput(run), this);
     mountDialog_ = &dialog;
     dialog.exec();
     mountDialog_ = nullptr;

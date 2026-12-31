@@ -220,6 +220,11 @@ std::future<SetupResult> Guider::requestSlew(MountPointing approved, SlewTarget 
     return submitSetup({approved,0,{},{},target,std::chrono::steady_clock::now(),{}});
 }
 
+std::future<SetupResult> Guider::requestSync(MountPointing approved, SlewTarget place)
+{
+    return submitSetup({approved,0,{},{},place,std::chrono::steady_clock::now(),{},true});
+}
+
 std::future<SetupResult> Guider::submitSetup(SetupRequest request)
 {
     auto reply = request.reply.get_future();
@@ -596,6 +601,48 @@ PierSide Guider::predictedSide(SetupMotion& motion, SlewTarget target)
     }
 }
 
+SetupResult Guider::performSync(const SetupRequest& request)
+{
+    using namespace std::chrono;
+    using State = SetupResult::State;
+    const MountPointing& approved = request.approved;
+    const SlewTarget place = *request.target;
+    if (!approved.setupConnection || approved.setupConnection != setupConnection_)
+        return {State::Refused,"The connection of the mount changed."};
+    auto* motion = mount_ ? mount_->liveMotion() : nullptr;
+    if (!motion || motionUnknown_ || mode_ != GuideMode::Idle || pulseInFlight_ || tracker_.active() || !mountError_.empty())
+        return {State::Refused,"Check the mount, release any guide lock and stop guiding."};
+    const auto apart = [](const MountPointing& p, double raDeg, double decDeg) { return mountDistance(p.raDeg,p.decDeg,raDeg,decDeg); };
+    try
+    {
+        const auto before = readPointing(true);
+        if (before.slewing || apart(before,approved.raDeg,approved.decDeg) > 0.02)
+            return {State::Refused,"The mount moved after the picture was taken."};
+        {
+            std::lock_guard lock(mutex_);
+            if (setupCancelled_ || shuttingDown_ || monitoring_.load() || steady_clock::now()-request.submitted > 10s)
+                return {State::Refused,"Cancelled before the Sync."};
+        }
+        calibration_.reset();
+        mountCall([&] { motion->sync(place.raDeg,place.decDeg); });
+        // Some drivers show the new position only after their next look at the mount.
+        double off = 0;
+        for (int i = 0; i < 6; ++i)
+        {
+            const auto after = readPointing(true);
+            off = apart(after,place.raDeg,place.decDeg);
+            if (!after.slewing && off <= 0.1) return {State::Arrived,"Synced.",after};
+            std::this_thread::sleep_for(500ms);
+        }
+        return {State::Refused,"The mount took the Sync, but it still gives a position "+QString::number(off,'f',1).toStdString()
+            +"° away. Clear the alignment points in its driver and try again."};
+    }
+    catch (const std::exception& error)
+    {
+        return {State::Refused,std::string("The mount refused the Sync: ")+error.what()};
+    }
+}
+
 SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_token shutdown)
 {
     using namespace std::chrono;
@@ -777,6 +824,8 @@ void Guider::handleMountRequests(Requests& requests, bool recording)
                 auto* motion = mount_->liveMotion();
                 if (!motion || motionUnknown_) throw std::runtime_error("This mount cannot slew now. Reconnect it if its motion was unknown.");
                 p.destination = predictedSide(*motion,*requests.destination);
+                try { p.canSync = mountCall([&] { return motion->canSync(); }); }
+                catch (const std::exception&) {} // An old driver. It is slewed without a Sync.
             }
             if (requests.prediction)
             {
@@ -1234,7 +1283,7 @@ void Guider::run(std::stop_token stopToken)
             {
                 SetupResult result{SetupResult::State::Refused,"Setup conflicts with another operation."};
                 if (!recording && !requests.conflictsWithSetup())
-                    result = performSetupTurn(*requests.setup,stopToken);
+                    result = requests.setup->sync ? performSync(*requests.setup) : performSetupTurn(*requests.setup,stopToken);
                 setupPosition_.reset();
                 if (result.state == SetupResult::State::Unknown) motionUnknown_ = true;
                 {

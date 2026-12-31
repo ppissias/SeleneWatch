@@ -13,7 +13,8 @@
 // the Moon in the picture. The place where it points at first counts as the Moon's.
 // From then on the picture follows guide pulses, slews and a tracking that is off,
 // and the Moon moves on among the stars. For a picture of the stars it says how the
-// mount stands (Feature-124).
+// mount stands (Feature-124). After a Sync the simulator gives another place, but its tube
+// stands still, and so does the picture (Feature-143).
 //
 // It connects beside the program's own mount connection. It only reads, except for
 // toPoleHome(), which the observer asks for. A simulator

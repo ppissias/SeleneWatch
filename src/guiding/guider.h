@@ -194,6 +194,10 @@ public:
     // Feature-129. One slew to any place. The mount may change its side of the pier, but
     // only as the approved reading said (MountPointing::destination).
     [[nodiscard]] std::future<SetupResult> requestSlew(MountPointing approved, SlewTarget target);
+    // Feature-143: tells the mount that it looks at that place, and reads its position back.
+    // Arrived with the new reading, or Refused. The mount decides how far it lets itself be
+    // corrected.
+    [[nodiscard]] std::future<SetupResult> requestSync(MountPointing approved, SlewTarget place);
     // Ends a requested slew. After a stop that could not be confirmed it sends the abort
     // once more, each time that it is called.
     void abortSetupTurn();
@@ -238,6 +242,7 @@ private:
         std::optional<SlewTarget> target; // Instead of a turn of the polar alignment.
         std::chrono::steady_clock::time_point submitted;
         std::promise<SetupResult> reply;
+        bool sync = false; // target is where the mount looks now.
     };
 
     struct Requests
@@ -273,6 +278,7 @@ private:
     std::future<MountPointing> submitPointing(std::optional<SetupPrediction> prediction, std::optional<SlewTarget> target);
     // Unknown when the driver does not say.
     [[nodiscard]] PierSide predictedSide(SetupMotion& motion, SlewTarget target);
+    [[nodiscard]] SetupResult performSync(const SetupRequest& request);
     [[nodiscard]] MountPointing readPointing(bool updateState = false);
     [[nodiscard]] SetupResult performSetupTurn(const SetupRequest& request, std::stop_token shutdown);
     void handleMountRequests(Requests& requests, bool recording);

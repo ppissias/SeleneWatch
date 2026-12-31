@@ -254,7 +254,7 @@ It was tested in software and with simulated stations, not yet with separate tel
 
 **Polar alignment assistant: still under test.** The **Polar alignment** button in the top **Tools** bar and **Session → Polar alignment…** are switched off in this release, because the assistant has not been tried on a real mount yet. It will solve star fields at three positions of the mount, find where the mount's axis points, and guide you while you turn the knobs. A mount that stands up to 15° off is no problem: then you turn the tripod first. The manual [describes it](MANUAL.md#polar-alignment-assistant), and how to [practise it indoors](MANUAL.md#practise-a-polar-alignment) with drawn stars and a mount simulator.
 
-**Go to the Moon: still under test.** This button solves the stars where the telescope looks, warns you, and then slews to the Moon, with a large **STOP** in reach the whole time. It too is switched off for real mounts until it has been tried on one, and it can be [practised indoors](MANUAL.md#go-to-the-moon).
+**Go to the Moon or a planet: still under test.** The button **Go to…** solves the stars where the telescope looks, warns you, tells the mount where it is, and slews to the Moon, Jupiter, Saturn, Uranus or Neptune. Then it solves again and corrects until the target is near the middle. A large **STOP** is in reach the whole time. It too is switched off for real mounts until it has been tried on one, and it can be [practised indoors](MANUAL.md#go-to-the-moon-or-a-planet).
 
 In **Settings → Configure plate solving…**, choose ASTAP or Watney and optionally let the other solver try if the first fails. [Test a star field](MANUAL.md#plate-solve-a-star-field) in Preview to check where the camera points. SeleneWatch can try different exposures and restore the original one. Click **ⓘ** in either window for help.
 
@@ -358,6 +358,8 @@ SeleneWatch is built with the following open-source libraries and components (li
 - Camera SDKs for **ZWO**, **QHYCCD**, **Player One** and **ToupTek** cameras, and the **[ASCOM Platform](https://ascom-standards.org/)** for mount guiding. SeleneWatch ships ZWO's library; the others are installed separately by the observer.
 - **[ASTAP](https://www.hnsky.org/astap.htm)** by Han Kleijn and **[Watney Astrometry](https://github.com/Jusas/WatneyAstrometry)** by Jussi Saarivirta — star-field plate solvers. Both are separate programs that the observer installs; SeleneWatch starts the one chosen in **Settings → Configure plate solving…**.
 - The stars of the simulated camera are read from the star database of ASTAP on the observer's PC, which was made from data of the European Space Agency (ESA) mission **[Gaia](https://www.cosmos.esa.int/gaia)**, processed by the Gaia Data Processing and Analysis Consortium (DPAC).
+- **[APT, Astro Photography Tool](https://www.astrophotography.app)** — the idea of repeating solve and slew until the target is close to the middle (**Go to…**) comes from GoTo++ in its PointCraft. No code of it was used.
+- **[ERFA](https://github.com/liberfa/erfa)** — the numbers for the orbits of the planets, under the BSD 3-Clause License.
 
 #### External Online Services
 
@@ -418,6 +420,7 @@ References for established methods, standards and interfaces implemented directl
 #### Sun, Moon positions & offline lunar shading
 
 - **Meeus (1998)** — [*Astronomical Algorithms*, 2nd ed.](https://shopatsky.com/products/astronomical-algorithms-2nd-edition), Willmann-Bell. Through NOAA's Solar Calculator ([calculation details](https://gml.noaa.gov/grad/solcalc/calcdetails.html)) for `sunAltitudeDegrees`; Greenwich Mean Sidereal Time (Ch. 12), solar longitude (Ch. 25), truncated ELP-2000/82 lunar coordinates and distance (Ch. 47) in `geocentricMoon` (`moon_position.cpp`), and lunar optical libration & selenographic solar coordinates (Ch. 53) in `computeLunarEphemeris` (`local_lunar_solver.cpp`).
+- **Simon, Bretagnon, Chapront, Chapront-Touzé, Francou & Laskar (1994)** — *Numerical expressions for precession formulae and mean elements for the Moon and the planets*, Astronomy & Astrophysics 282, 663–683. The positions of Jupiter, Saturn, Uranus and Neptune in `planet_position`, compared with JPL Horizons.
 - **Sæmundsson (1986)** — *Atmospheric Refraction*, Sky & Telescope 72, 70. The refraction in `refractionDegrees`, also used for how much the air flattens the Moon's disk in the reports.
 - **Lommel (1887)** — *Die Photometrie der diffusen Zurückwerfung*, Sitzungsber. K. Bayer. Akad. Wiss. 17, 95–132, & **Seeliger (1887)** — *Zur Theorie der Beleuchtung der grossen Planeten, insbesondere des Saturn*, Abh. K. Bayer. Akad. Wiss. 16(2), 405–516. Lommel–Seeliger lunar reflectance law (μ₀ / (μ₀ + μ)) blended with Lambertian shading over LOLA DEM slopes and LROC WAC albedo in `LocalLunarSolver` to synthesize phase- and libration-matched lunar reference templates and shaded feature close-ups.
 - **Snyder (1987)** — *Map Projections—A Working Manual*, [USGS Professional Paper 1395](https://doi.org/10.3133/pp1395). Forward and inverse spherical orthographic projection formulas used in `LunarView` and `LocalLunarSolver` to project selenographic coordinates onto the camera frame.
@@ -431,7 +434,7 @@ References for established methods, standards and interfaces implemented directl
 - **SER v3** — Heiko Wilkens & Grischa Hahn ([specification](https://www.grischa-hahn.homepage.t-online.de/astro/ser/SER%20Doc%20V3b.pdf)) Lossless astronomical video with 100-ns UTC frame timestamps, read and written by `SerReader` and `SerWriter`.
 - **AVI 1.0 (RIFF) & OpenDML AVI 2.0** — Microsoft RIFF AVI specification & OpenDML AVI M-JPEG File Format Subcommittee (*OpenDML AVI File Format Extensions, v1.02*). Uncompressed 8-bit/YUY2/RGB AVI and multi-part `AVIX`/`indx` index parsing implemented directly in `AviReader`.
 - **ITU-R BT.709-6** (06/2015) — *Parameter values for the HDTV standards for production and international programme exchange* ([itu.int](https://www.itu.int/rec/R-REC-BT.709)). The luminance weights 0.2126, 0.7152 and 0.0722 (item 3.2), applied to linear data to give the brightness of colour frames and stacks in `stack_processor`: frame ranking and alignment while stacking, re-alignment, brightness levelling, auto stretch, dual-region masks, **Sharpen brightness only** and **Measure on limb**.
-- **ASCOM Telescope interface** ([ascom-standards.org](https://ascom-standards.org/)). Late-bound COM calls in `ascom_mount` to read mount state and send guide pulses.
+- **ASCOM Telescope interface** ([ascom-standards.org](https://ascom-standards.org/)). Late-bound COM calls in `ascom_mount` to read mount state, send guide pulses and, in the supervised tools, slew and sync.
 - **FireCapture** `.txt` capture logs by Torsten Edelmann ([firecapture.de](https://www.firecapture.de/)). Parsed by `firecapture_log` during SER/AVI replay to recover camera settings and timestamps.
 
 #### Sample Astronomical Imagery & Data

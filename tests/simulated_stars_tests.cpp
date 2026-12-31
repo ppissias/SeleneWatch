@@ -1,6 +1,8 @@
+#include "mounts/ascom_mount.h"
 #include "simulation/simulated_sky.h"
 #include "simulation/star_catalogue.h"
 #include "simulation/telescope_follower.h"
+#include "simulator_place.h"
 #include "sky/plate_solve.h"
 #include "sky/polar_alignment.h"
 
@@ -608,6 +610,7 @@ void SimulatedStarsTest::followsATelescopeSimulator()
 {
     const QString simulator = qEnvironmentVariable("SELENEWATCH_TEST_ASCOM_SIM");
     if (simulator.isEmpty()) QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM to an ASCOM mount simulator that tracks");
+    const SimulatorPlace putBack(simulator);
     const TelescopeFollower follower(simulator.toStdString(), kLatitude, kLongitude);
     QTRY_VERIFY_WITH_TIMEOUT(follower.stance(), 15000);
     QTest::qWait(2000);
@@ -619,6 +622,30 @@ void SimulatedStarsTest::followsATelescopeSimulator()
     QVERIFY(first->since == later->since);
     QVERIFY(3600 * std::abs(std::remainder(later->raDeg - first->raDeg, 360.0)) < 1);
     QVERIFY(3600 * std::abs(std::remainder(later->longitudeDeg - first->longitudeDeg, 360.0)) < 1);
+    // A Sync changes what the mount says. The tube stands still, and so does the picture.
+    // Far from the pole, where an hour angle means something.
+    AscomMount mount(simulator.toStdString());
+    mount.connect();
+    QVERIFY(mount.state().connected && mount.liveMotion() && mount.liveMotion()->canSync());
+    auto said = mount.pointing();
+    QVERIFY(said && said->hourAngleDeg);
+    mount.liveMotion()->slewAsync(std::fmod(said->raDeg + *said->hourAngleDeg + 330, 360), std::copysign(40, said->latitude));
+    QTest::qWait(1000);
+    QTRY_VERIFY_WITH_TIMEOUT(!mount.state().slewing, 60000);
+    QTest::qWait(500);
+    said = mount.pointing();
+    const auto before = follower.stance();
+    QVERIFY(said && before && std::abs(before->decDeg - said->decDeg) < 0.02);
+    const double dec = said->decDeg - std::copysign(1, said->decDeg);
+    mount.liveMotion()->sync(std::fmod(said->raDeg + 1.5, 360), dec);
+    QTest::qWait(1500);
+    QVERIFY(std::abs(mount.pointing()->decDeg - dec) < 0.05);
+    const auto after = follower.stance();
+    QVERIFY(after && after->since == before->since);
+    QVERIFY2(std::abs(std::remainder(after->raDeg - before->raDeg, 360.0)) < 0.02 && std::abs(after->decDeg - before->decDeg) < 0.02,
+        qPrintable(QString("%1 %2, before %3 %4").arg(after->raDeg).arg(after->decDeg).arg(before->raDeg).arg(before->decDeg)));
+    mount.liveMotion()->sync(said->raDeg, said->decDeg); // As it was.
+    QTest::qWait(500);
     // No place on Earth: the simulator refuses it, says so, and is still followed.
     TelescopeFollower refused(simulator.toStdString(), 200, kLongitude);
     QCOMPARE(refused.homeProblem(), std::string());

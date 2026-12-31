@@ -53,6 +53,7 @@ try {
         'docs\images\flash-faint-check.png', 'docs\images\manual-flash-panel.png',
         'docs\images\manual-flash-report.png', 'docs\images\manual-flash-page-top.png',
         'licenses\Qt-LICENSE.txt', 'licenses\Qt-third-party-notices.txt', 'licenses\QR-Code-generator-LICENSE.txt',
+        'licenses\ERFA-LICENSE.txt',
         'licenses\OpenCV-LICENSE.txt', 'licenses\OpenCV-third-party\libtiff-LICENSE.md',
         'licenses\OpenCV-third-party\libjpeg-turbo-LICENSE.md', 'licenses\OpenCV-third-party\libpng-LICENSE',
         'licenses\OpenCV-third-party\ippicv-EULA.rtf', 'licenses\OpenCV-third-party\zlib-LICENSE',

@@ -104,11 +104,11 @@ inline constexpr bool kPolarAlignmentEnabled = true;
 inline constexpr const char* kPolarAlignmentDisabledTip =
     "The polar alignment assistant is still under test and is switched off in this release.";
 
-// Feature-129, the same for Go to the Moon: true lets its Tools button and Session →
-// Go to the Moon… open it for a real mount. On for the same reason.
-inline constexpr bool kMoonSlewEnabled = true;
-inline constexpr const char* kMoonSlewDisabledTip =
-    "Go to the Moon is still under test and is switched off in this release.";
+// Features 129 and 143, the same for Go to…: true lets its Tools button and Session →
+// Go to… open it for a real mount. On for the same reason.
+inline constexpr bool kGoToEnabled = true;
+inline constexpr const char* kGoToDisabledTip =
+    "Go to… is still under test and is switched off in this release.";
 
 // Feature-124: both of them with drawn stars and a mount simulator, beside the
 // testing tools. False takes this practice out of a release.
@@ -303,7 +303,7 @@ private:
     void followMountInSimulation();
     void forgetTelescopeSimulator();
     [[nodiscard]] QString starNote() const;
-    // Feature-124: whether the polar alignment assistant and Go to the Moon open as practice. They need the
+    // Feature-124: whether the polar alignment assistant and Go to… open as practice. They need the
     // testing tools, the simulated camera with the stars, and a mount simulator.
     [[nodiscard]] bool polarPractice() const;
     void simulatorToPoleHome();
@@ -329,7 +329,7 @@ private:
     // The callbacks for the windows. They are used only while the window is open.
     [[nodiscard]] PolarAlignmentDialog::Input mountRunInput(const MountRun& run);
     [[nodiscard]] std::function<QString()> mountRunWatch(const MountRun& run) const;
-    void openMoonSlew();
+    void openGoTo();
     // Feature-119, in mainwindow_agent.cpp.
     void setupAgent(QHBoxLayout* row);
     void askMyAgent();
@@ -834,8 +834,8 @@ private:
     QToolButton* toolGuidingButton_{nullptr};
     QToolButton* toolPolarButton_{nullptr};
     QAction* polarAction_{nullptr};
-    QToolButton* toolMoonButton_{nullptr};
-    QAction* moonAction_{nullptr};
+    QToolButton* toolGoToButton_{nullptr};
+    QAction* goToAction_{nullptr};
     QToolButton* toolDisplayButton_{nullptr};
     QWidget* tlViewGroup_{nullptr};
     QToolButton* tlViewLiveButton_{nullptr};

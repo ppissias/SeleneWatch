@@ -53,3 +53,20 @@ StarPosition equatorOf2000(StarPosition ofDate, std::chrono::system_clock::time_
 {
     return turned(ofDate, toDate(utc).t());
 }
+
+double siderealOverGreenwich(std::chrono::system_clock::time_point utc)
+{
+    // UTC is within a second of the turning Earth: 15 arcseconds.
+    const double days = std::chrono::duration<double>(utc.time_since_epoch()).count() / 86400 - 10957.5, t = days / 36525;
+    return std::fmod(std::fmod(280.46061837 + 360.98564736629 * days + t * t * (0.000387933 - t / 38710000), 360.0) + 360, 360);
+}
+
+SkyDirection directionOf(StarPosition ofDate, double latitudeDeg, double longitudeDeg, std::chrono::system_clock::time_point utc)
+{
+    const double hour = (siderealOverGreenwich(utc) + longitudeDeg - ofDate.raDeg) * kDegree;
+    const double dec = ofDate.decDeg * kDegree, lat = latitudeDeg * kDegree;
+    const double east = -std::cos(dec) * std::sin(hour);
+    const double north = std::sin(dec) * std::cos(lat) - std::cos(dec) * std::cos(hour) * std::sin(lat);
+    const double up = std::sin(lat) * std::sin(dec) + std::cos(lat) * std::cos(dec) * std::cos(hour);
+    return {std::fmod(std::atan2(east, north) / kDegree + 360, 360), std::asin(std::clamp(up, -1.0, 1.0)) / kDegree};
+}

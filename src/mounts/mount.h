@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
 
 // A guide pulse direction, as ASCOM numbers them.
@@ -82,9 +83,11 @@ struct MountPointing
     // Feature-129. Only in a reading for a slew: the side of the pier on which the driver
     // expects to arrive. Unknown when it does not say.
     std::optional<PierSide> destination{};
+    // Feature-143. In such a reading too: the driver can be told where the telescope looks.
+    bool canSync = false;
 };
 
-// Borrowed on the guide thread during supervised slews only: polar setup and Go to the Moon. Coordinates are
+// Borrowed on the guide thread during supervised slews only: polar setup and Go to…. Coordinates are
 // degrees in the driver's own equatorial system. Abort needs confirmation.
 class SetupMotion
 {
@@ -93,6 +96,9 @@ public:
     [[nodiscard]] virtual PierSide destinationSide(double raDeg, double decDeg) = 0;
     virtual void slewAsync(double raDeg, double decDeg) = 0;
     virtual void abortSlew() = 0;
+    // Feature-143: tells the mount that it looks at this place now. Nothing moves.
+    [[nodiscard]] virtual bool canSync() { return false; }
+    virtual void sync(double, double) { throw std::runtime_error("This mount has no Sync."); }
 };
 
 // A mount that can be connected, asked for its state, and sent guide pulses.

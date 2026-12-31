@@ -610,10 +610,10 @@ void MainWindow::arrangeTopControls()
     toolPolarButton_->setCheckable(false);
     toolPolarButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     connect(toolPolarButton_,&QToolButton::clicked,this,&MainWindow::openPolarAlignment);
-    toolMoonButton_ = makeToolBtn("Go to the Moon", "toolMoonButton", {});
-    toolMoonButton_->setCheckable(false);
-    toolMoonButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    connect(toolMoonButton_, &QToolButton::clicked, this, &MainWindow::openMoonSlew);
+    toolGoToButton_ = makeToolBtn("Go to…", "toolGoToButton", {});
+    toolGoToButton_->setCheckable(false);
+    toolGoToButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    connect(toolGoToButton_, &QToolButton::clicked, this, &MainWindow::openGoTo);
     toolDisplayButton_ = makeToolBtn("Display", "toolDisplayButton",
         "Open or hide the floating live Display stretch window (screen only; raw recordings and detection are unchanged).");
     toolCameraButton_->hide();
@@ -2636,9 +2636,9 @@ void MainWindow::setupSessionMenu()
     polarAction_ = sessionMenu->addAction(polarMark(),"Polar alignment…");
     polarAction_->setObjectName("polarAlignmentAction");
     connect(polarAction_,&QAction::triggered,this,&MainWindow::openPolarAlignment);
-    moonAction_ = sessionMenu->addAction("Go to the Moon…");
-    moonAction_->setObjectName("goToMoonAction");
-    connect(moonAction_, &QAction::triggered, this, &MainWindow::openMoonSlew);
+    goToAction_ = sessionMenu->addAction("Go to…");
+    goToAction_->setObjectName("goToAction");
+    connect(goToAction_, &QAction::triggered, this, &MainWindow::openGoTo);
     updateMountMarks();
     updateMountTools();
     auto* schedule = sessionMenu->addAction("Schedule a recording…");

@@ -27,6 +27,7 @@ public:
         std::function<void(double upArcmin, double eastArcmin)> turnKnobs;
         std::function<void(bool)> hideStars;
         std::function<void()> toPoleHome;
+        std::function<QString()> homeProblem; // Why that failed.
     };
     struct Input
     {
