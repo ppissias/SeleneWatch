@@ -1,12 +1,16 @@
+#include "autotune/planet_exposure.h"
 #include "cameras/zwo_source.h"
 #include "display/local_lunar_solver.h"
 #include "guiding/guider.h"
 #include "mounts/ascom_mount.h"
 #include "mounts/simulated_mount.h"
 #include "recording/event_writer.h"
+#include "session/session.h"
 #include "simulation/simulated_camera.h"
 #include "simulation/telescope_follower.h"
 #include "sky/moon_position.h"
+#include "timelapse/combine_exposures.h"
+#include "timelapse/fits_io.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
@@ -83,6 +87,7 @@ private slots:
     void refusesRealMounts();
     void guidingFindsTheCameraAndHoldsTheMoon_data();
     void guidingFindsTheCameraAndHoldsTheMoon();
+    void twoExposuresOfASmallDiskWhileGuiding();
 
 private:
     using Clock = SimulatedSky::Clock;
@@ -618,6 +623,138 @@ void SimulatedCameraTest::guidingFindsTheCameraAndHoldsTheMoon()
     QVERIFY(ra < raLimit && dec < decLimit);
     source.stop();
     guider.shutdown();
+}
+
+// Feature-141: a time-lapse with two exposures from the camera to the joined pictures, while
+// the mount drifts and is guided. At this focal length the full Moon is a disk of about 240
+// pixels, which SeleneWatch treats like a planet, and it burns out in the long exposure.
+void SimulatedCameraTest::twoExposuresOfASmallDiskWhileGuiding()
+{
+    auto shared = std::make_shared<SimulatedSky>(maps_);
+    SimulatedSkySettings settings;
+    settings.apertureMm = 16;
+    settings.focalLengthMm = 100;
+    settings.moonMoment = evening_.moonMoment;
+    settings.moonAgeDays = 14.7;
+    shared->setSettings(settings);
+    SimulatedPointing::Settings mount;
+    mount.guideRate = 100;
+    mount.driftDec = -8; // about a pixel a second, so that guiding has work to do
+    auto pointing = std::make_shared<SimulatedPointing>(mount);
+    shared->setPointing([pointing] {
+        const auto offset = pointing->skyOffset(Clock::now());
+        return MoonOffset{-offset.x, offset.y};
+    });
+    auto api = std::make_shared<SimulatedCameraApi>(shared);
+    const ZwoProfile profile = ZwoSource::inspect(api, 0);
+    ZwoSettings camera = profile.current;
+    constexpr double kOwn = 0.001, kLong = 0.06;
+    camera.controls = {{ZwoControl::Exposure, 1000}, {ZwoControl::Gain, 0}, {ZwoControl::Offset, 8}, {ZwoControl::Bandwidth, 100}};
+    camera.width = 640;
+    camera.height = 480;
+    camera.x = 320;
+    camera.y = 240;
+
+    QTemporaryDir directory;
+    QObject context;
+    std::optional<TimelapseFinishResult> finished;
+    Session::Notifications notices;
+    notices.timeLapseFinished = [&](const TimelapseFinishResult& result) { finished = result; };
+    Session session(&context, directory.path(), std::move(notices));
+    session.setSource(std::make_unique<ZwoSource>(api, profile, camera));
+    QString error;
+    QVERIFY2(session.start(error, Session::Mode::Preview), qPrintable(error));
+    // The helper finds the disk and says how well it is exposed.
+    std::optional<PlanetExposure> planet;
+    const auto look = [&] {
+        if (const FramePtr frame = session.takePreview().frame; frame && !planet) planet = measurePlanet(*frame, kOwn);
+        return planet.has_value();
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(look(), 20000);
+    qInfo("brightest part %.0f%% of the range, %.2f ms would give 70%%", 100 * planet->level, 1000 * planet->secondsForAim);
+    QVERIFY(!planet->burntOut && planet->level > 0.2);
+
+    Guider& guider = session.guider();
+    const auto guide = [&] { return guider.status().guide; };
+    guider.requestConnect([pointing] { return std::make_unique<SimulatedMount>(pointing); });
+    QTRY_VERIFY2_WITH_TIMEOUT(guide().mountConnected, guide().mountError.c_str(), 10000);
+    guider.requestLock({140, 60, 360, 360});
+    QTRY_VERIFY2_WITH_TIMEOUT(guider.status().lock.state == LockState::Locked, guider.status().lock.message.c_str(), 10000);
+    QCOMPARE(guider.status().lock.method, LockMethod::DiskCentroid);
+    guider.requestCalibration();
+    QTRY_VERIFY2_WITH_TIMEOUT(guide().mode == GuideMode::Calibrating, guide().message.c_str(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(guide().mode == GuideMode::Idle, 90000);
+    QVERIFY2(guide().calibration, guide().message.c_str());
+    guider.setTolerance(5);
+    guider.requestGuiding(true);
+    QTRY_VERIFY2_WITH_TIMEOUT(guide().mode == GuideMode::Guiding, guide().message.c_str(), 5000);
+
+    TimelapseSettings lapse = defaultTimelapseSettings(TimelapsePreset::Planet);
+    lapse.captureWindowSeconds = lapse.longWindowSeconds = 1.5;
+    lapse.longExposureSeconds = kLong;
+    lapse.intervalSeconds = std::ceil(lapse.shortestInterval() * 10) / 10;
+    lapse.stopKind = StopConditionKind::StackCount;
+    lapse.targetStacks = 4;
+    QVERIFY2(session.startTimeLapse(lapse, error), qPrintable(error));
+    const int pulsesBefore = guide().pulses;
+    double worst = 0;
+    bool sawLong = false;
+    QElapsedTimer took;
+    took.start();
+    while (!finished && took.elapsed() < 60000)
+    {
+        QTest::qWait(50);
+        if (finished) break;
+        const auto status = guider.status();
+        sawLong |= session.streamInfo().liveExposureSeconds > 0.9 * kLong;
+        QVERIFY2(status.guide.mode == GuideMode::Guiding && status.lock.state != LockState::Lost,
+            qPrintable(QString::fromStdString(status.guide.message + " / " + status.lock.message)));
+        worst = std::max(worst, std::hypot(status.guide.raErrorPixels, status.guide.decErrorPixels));
+    }
+    QVERIFY(finished && sawLong);
+    const int pulses = guide().pulses - pulsesBefore;
+    qInfo("four intervals in %.0f s, %d guide pulses, at most %.1f pixels from the place", took.elapsed() / 1000.0, pulses, worst);
+    // Without guiding, the drift would have moved the disk by about 20 pixels.
+    QVERIFY2(pulses >= 2 && worst < 12, qPrintable(QString("%1 pulses, %2 pixels").arg(pulses).arg(worst)));
+    QTRY_VERIFY_WITH_TIMEOUT(session.finishingWork().isEmpty(), 5000);
+    QCOMPARE(session.streamInfo().liveExposureSeconds, kOwn);
+    session.stop();
+
+    const CombineResult made = combineExposures(finished->sessionDir);
+    QVERIFY2(made.ok, qPrintable(made.error));
+    QVERIFY2(made.stacks == 4 && made.leftOut.isEmpty(), qPrintable(made.leftOut.join('\n')));
+    for (const QString& name : QDir(made.folder + "/stacks").entryList({"*.fits"}))
+    {
+        FitsImage joined, own;
+        QVERIFY2(readFitsFloat(made.folder + "/stacks/" + name, joined, error), qPrintable(error));
+        const QString number = name.left(4);
+        const QStringList from = QDir(finished->sessionDir + "/stacks").entryList({number + "*.fits"});
+        QCOMPARE(from.size(), 1);
+        QVERIFY2(readFitsFloat(finished->sessionDir + "/stacks/" + from.front(), own, error), qPrintable(error));
+        QCOMPARE(QSize(joined.width, joined.height), QSize(own.width, own.height));
+        const auto measure = [](const FitsImage& image, QRect area) {
+            double sum = 0, squares = 0;
+            for (int y = area.top(); y <= area.bottom(); ++y)
+                for (int x = area.left(); x <= area.right(); ++x)
+                {
+                    const double value = image.pixels[static_cast<size_t>(y) * image.width + x];
+                    sum += value;
+                    squares += value * value;
+                }
+            const double count = static_cast<double>(area.width()) * area.height();
+            return std::pair{sum / count, std::sqrt(std::max(0.0, squares / count - sum / count * sum / count))};
+        };
+        // The disk is that of the short exposure, and the sky beside it has less noise.
+        const QRect middle(joined.width / 2 - 20, joined.height / 2 - 20, 40, 40), sky(30, 30, 40, 40);
+        const auto [disk, structure] = measure(joined, middle);
+        const auto [ownDisk, ownStructure] = measure(own, middle);
+        const auto [level, noise] = measure(joined, sky);
+        const auto [ownLevel, ownNoise] = measure(own, sky);
+        qInfo("%s: disk %.4f and %.4f, sky %.5f and %.5f, its noise %.6f and %.6f", qPrintable(number), disk, ownDisk, level, ownLevel, noise, ownNoise);
+        QVERIFY(std::abs(disk - ownDisk) < 1e-6 && std::abs(structure - ownStructure) < 1e-6);
+        QVERIFY(std::abs(level - ownLevel) < 0.001);
+        QVERIFY(noise < 0.5 * ownNoise);
+    }
 }
 
 int main(int argc, char** argv)

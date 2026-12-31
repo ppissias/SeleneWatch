@@ -12,7 +12,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Keep the Moon in the picture on alt-azimuth mounts with small, checked GoTos of at most 2 arc-minutes. Waiting for a tester; the first step measures how precisely such a mount moves. |
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Built with [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch): the prompt for a question. Proposal: commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
 | Future enhancements | [Feature-136 — Export a flash candidate for the LIF website](#feature-136--export-a-flash-candidate-for-the-lif-website) | **Proposed.** Review one candidate in SeleneWatch and save its original frames, pictures, analysis and LIF form data in a ZIP for manual upload. Confirm the import rules with LIF. |
-| Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Part A is built, for planets only:** a smooth picture of a planet and its moons in **Process time-lapse**. **Part B is being built:** a second, longer exposure for the moons in each interval. [What is done and what comes next](#work-plan-for-part-b). |
+| Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Built, for planets only:** a smooth picture of a planet and its moons in **Process time-lapse**, a second, longer exposure for the moons in each interval, and a helper that finds the two exposures. **Open:** [an evening with a real planet](#work-plan-for-part-b). |
 | Future enhancements | [Feature-143 — Go to the Moon and the planets](#feature-143--go-to-the-moon-and-the-planets) | **Built, waiting for a real mount.** One button for the Moon, Jupiter, Saturn, Uranus and Neptune: solve, one Sync, slew, and correct until the target is near the middle. |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
@@ -1083,7 +1083,7 @@ Read structured values from saved records for both the report and the exporter. 
 
 ## Feature-141 — HDR time-lapse of a planet and its moons
 
-**Status: part A is built, on 31 December 2026. Part B is decided and being built, see the [work plan](#work-plan-for-part-b).** Proposed on 30 December 2026, designed again on 31 December 2026. Raised by the maintainer: show a bright planet and its much fainter moons, such as Uranus and its satellites, in one smooth time-lapse.
+**Status: built on 31 December 2026, part A and part B. A first evening with a real planet is open, see the [work plan](#work-plan-for-part-b).** Proposed on 30 December 2026, designed again on 31 December 2026. Raised by the maintainer: show a bright planet and its much fainter moons, such as Uranus and its satellites, in one smooth time-lapse.
 
 **Decided by the maintainer on 30 December 2026:**
 
@@ -1326,7 +1326,7 @@ This is written so that another agent can take over after any step. Each step is
 | [4. The panel, the agent and the manual](#step-4--the-panel-the-agent-and-the-manual) | Done, 31 December 2026. Both exposures can be captured. |
 | [5. Combine the two exposures](#step-5--combine-the-two-exposures) | Done, 31 December 2026. The video can be made. |
 | [6. The helper](#step-6--the-helper) | Done, 31 December 2026 |
-| 7. The whole way with the simulated camera, all test suites, and a check of the list at the top of `AGENTS.md` | Open |
+| [7. The whole way with the simulated camera](#step-7--the-whole-way-with-the-simulated-camera), all test suites, and a check of the list at the top of `AGENTS.md` | Done, 31 December 2026 |
 | 8. A real evening, by the maintainer | Open |
 
 #### Step 1 — Ask a camera for an exposure
@@ -1406,6 +1406,23 @@ It is the same for every change of the exposure of a live camera, also in Previe
 - The light of a spot that is barely visible is only known to about a fifth. The longer exposure is therefore chosen for a signal-to-noise of 12.5, not 10.
 - In 40 drawn spots around the limit, no spot well above it (13 or more) was called too faint, and none well below it (7.5 or less) clear.
 
+#### Step 7 — The whole way with the simulated camera
+
+`twoExposuresOfASmallDiskWhileGuiding` in `simulated_camera_tests` goes from the camera to the joined pictures. At a focal length of 100 mm, the simulated Moon is a disk of about 240 pixels, which SeleneWatch treats like a planet. The simulated mount drifts by about a pixel a second. The disk is found and measured as by the helper, locked, the mount calibrated and guided, and four pairs are captured with 1 ms and 60 ms, then combined.
+
+| Measured | Result |
+| --- | --- |
+| Guiding through all changes of the exposure | Never interrupted, no new lock. The disk stayed within 6 pixels of its place, with a tolerance of 5. |
+| The observer's exposure | Back at the end |
+| The disk in the joined pictures | The same pixels as in the short stacks |
+| The noise of the sky | About 17 times less than in the short stacks |
+
+`closingDuringALongBurst` in `ui_tests` closes the program while the camera has the long exposure.
+
+**Seen on the way, not part of this feature:** the calibration counts all north pulses until the picture has moved 4 pixels as slack of the declination gear, also the real movement. Guiding adds that time at each reversal. A mount without slack then goes 4 to 10 pixels too far. With the tolerance of 10 pixels from the start this has no effect, because small reversals are held back. With 2 pixels, the simulated Moon swung by 10 pixels to each side, with one exposure as with two. Nothing was changed; the maintainer decides.
+
+**Not tried:** a real camera, a real mount and a real planet, and a full disk during a long burst.
+
 ### Acceptance
 
 **Part A**
@@ -1427,7 +1444,7 @@ It is the same for every change of the exposure of a live camera, also in Previe
 - A drawn session: the combined stacks flicker no more than those of a camera in which nothing burns out, and the sky shows no step.
 - On a real camera of each family at hand: the time a change needs, and no frame of the wrong exposure in an hour.
 
-**Verification to date.** The code named above was read. The display, the levelling and the alignment of today were run in the program's own code, on drawn planets and, for the display, on three recordings of the maintainer. The signal of Titan and Dione was measured in a saved time-lapse of 9 December 2026. Part A was tried in the program's own code, on these recordings and on stacks of that time-lapse. No detail on a real moon was available. Everything for part B was tried only outside the program. No camera, mount or real pair of exposures was used.
+**Verification to date.** The code named above was read. The display, the levelling and the alignment of today were run in the program's own code, on drawn planets and, for the display, on three recordings of the maintainer. The signal of Titan and Dione was measured in a saved time-lapse of 9 December 2026. Part A was tried in the program's own code, on these recordings and on stacks of that time-lapse. No detail on a real moon was available. Part B was tried with drawn planets, fake cameras of all four families, and the simulated camera and mount. No real camera, mount or real pair of exposures was used.
 
 ## Feature-142 — Flash persistence, motion and the lunar limb
 

@@ -253,6 +253,7 @@ private slots:
     void theHelperFindsTheTwoExposures();
     void theHelperGivesTheExposureBack();
     void closingDuringTimelapseWaitsForTheCaptureLog();
+    void closingDuringALongBurst();
     void userManualAndStartupTipsWorkflow();
     void recreateFolderWhilePreviewRunningAndWheelGuard();
     void detectionProfilesSaveLoadAndOptionalMask();
@@ -5393,6 +5394,46 @@ void UiTest::closingDuringTimelapseWaitsForTheCaptureLog()
     QVERIFY(!QFileInfo::exists(QDir(sessionDir).filePath("timelapse.mp4")));
     QVERIFY(!QDir(QDir(sessionDir).filePath("stacks")).entryList({"*.fits"}, QDir::Files).isEmpty());
     QVERIFY(text(QDir(sessionDir).filePath("timelapse.txt")).contains("stop_reason: the program closed"));
+}
+
+// Feature-141: the program is closed while the camera has the long exposure. The stacks and
+// the log are kept, and the observer's exposure is neither lost in the camera nor in the panel.
+void UiTest::closingDuringALongBurst()
+{
+    QSettings().remove("timelapse");
+    QTemporaryDir dir;
+    auto api = std::make_shared<FakeZwoApi>();
+    const auto cameraUs = [api] { return std::ranges::find(api->caps, ZwoControl::Exposure, &ZwoControlInfo::kind)->value; };
+    api->light = [](double exposureUs, double) { return exposureUs < 30000 ? 40 : 200; };
+    MainWindow window(nullptr, dir.path(), api);
+    window.show();
+    chooseSource(window, "zwo");
+    // The panel makes its controls anew when the camera reports back.
+    const auto exposure = [&] { return window.findChild<CameraPanel*>()->findChild<QDoubleSpinBox*>("cameraControl0"); };
+    exposure()->setValue(10);
+    TimelapseSettings settings = defaultTimelapseSettings(TimelapsePreset::Planet);
+    settings.captureWindowSeconds = settings.longWindowSeconds = 0.4;
+    settings.longExposureSeconds = 0.06;
+    settings.intervalSeconds = 3.3;
+    auto* panel = window.findChild<TimelapsePanel*>("timelapsePanel");
+    panel->setSettings(settings);
+    auto* start = panel->findChild<QPushButton*>("timelapseStartButton");
+    window.findChild<QPushButton*>("startButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(start->isEnabled(), 5000);
+    start->click();
+    QTRY_VERIFY_WITH_TIMEOUT(cameraUs() == 60000, 8000);
+    window.close();
+    QVERIFY(window.isVisible());
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 20000);
+    QCOMPARE(cameraUs(), int64_t{10000});
+    QCOMPARE(exposure()->value(), 10.0);
+
+    const QDir root(timelapsesFolder(dir.path()));
+    const QStringList sessions = root.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    QCOMPARE(sessions.size(), 1);
+    const QString log = text(root.filePath(sessions.front() + "/timelapse.txt"));
+    QVERIFY2(log.contains("stop_reason: the program closed") && log.contains("exposure=short"), qPrintable(log));
+    QCOMPARE(QDir(root.filePath(sessions.front() + "/stacks")).entryList({"*.fits"}).size(), 1);
 }
 
 // Feature-32, Done-when 2, 5 and 6: with the simulated mount, a session
