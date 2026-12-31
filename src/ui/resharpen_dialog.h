@@ -302,6 +302,8 @@ private:
     QDoubleSpinBox* outerBlackOffset_{nullptr};
     QSlider* outerBlackSlider_{nullptr};
     QDoubleSpinBox* outerDenoise_{nullptr};
+    QCheckBox* removePlanetGlow_{nullptr}; // Planet only.
+    QWidget* removePlanetGlowRow_{nullptr};
     QSlider* outerDenoiseSlider_{nullptr};
     QCheckBox* showMaskOverlay_{nullptr};
     QComboBox* brightnessLevel_{nullptr};

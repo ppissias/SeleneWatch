@@ -260,6 +260,7 @@ VideoToneSettings defaultTimelapseTone(TimelapsePreset preset)
     if (preset == TimelapsePreset::Planet)
     {
         tone.brightnessMode = BrightnessLevellingMode::PlanetTarget;
+        tone.removePlanetGlow = true;
     }
     else if (preset == TimelapsePreset::FixedCamera)
     {
@@ -352,6 +353,7 @@ QJsonObject toJson(const VideoToneSettings& v)
     obj["outerGain"] = v.outerGain;
     obj["outerBlackOffset"] = v.outerBlackOffset;
     obj["outerDenoise"] = v.outerDenoise;
+    obj["removePlanetGlow"] = v.removePlanetGlow;
     obj["brightnessLevelling"] = (v.brightnessMode != BrightnessLevellingMode::Off);
     obj["brightnessMode"] = brightnessLevellingModeName(v.brightnessMode);
     obj["qualityFilterMode"] = qualityFilterModeName(v.qualityFilterMode);
@@ -469,6 +471,8 @@ VideoToneSettings videoFromJson(const QJsonObject& obj)
     v.outerGain = obj["outerGain"].toDouble(v.outerGain);
     v.outerBlackOffset = obj["outerBlackOffset"].toDouble(v.outerBlackOffset);
     v.outerDenoise = obj["outerDenoise"].toDouble(v.outerDenoise);
+    // A profile from before Feature-141 that uses a region keeps its picture.
+    v.removePlanetGlow = obj["removePlanetGlow"].toBool(v.regionMaskMode == RegionMaskMode::Off);
     if (obj.contains("brightnessMode") && obj["brightnessMode"].isString())
     {
         const QString mode = obj["brightnessMode"].toString();

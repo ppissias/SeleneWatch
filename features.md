@@ -12,7 +12,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Keep the Moon in the picture on alt-azimuth mounts with small, checked GoTos of at most 2 arc-minutes. Waiting for a tester; the first step measures how precisely such a mount moves. |
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Built with [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch): the prompt for a question. Proposal: commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
 | Future enhancements | [Feature-136 — Export a flash candidate for the LIF website](#feature-136--export-a-flash-candidate-for-the-lif-website) | **Proposed.** Review one candidate in SeleneWatch and save its original frames, pictures, analysis and LIF form data in a ZIP for manual upload. Confirm the import rules with LIF. |
-| Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Part A approved on 31 December 2026, for planets only.** First a smooth picture of a planet and its moons in **Process time-lapse**, then a second, longer exposure for the moons in each interval. Part A is decided. [Two decisions are open for part B](#open-decisions). |
+| Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Part A is built, for planets only:** a smooth picture of a planet and its moons in **Process time-lapse**. Part B is designed: a second, longer exposure for the moons in each interval. [Two decisions are open for part B](#open-decisions). |
 | Future enhancements | [Feature-143 — Go to the Moon and the planets](#feature-143--go-to-the-moon-and-the-planets) | **Built, waiting for a real mount.** One button for the Moon, Jupiter, Saturn, Uranus and Neptune: solve, one Sync, slew, and correct until the target is near the middle. |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
@@ -1083,7 +1083,7 @@ Read structured values from saved records for both the report and the exporter. 
 
 ## Feature-141 — HDR time-lapse of a planet and its moons
 
-**Status: proposed on 30 December 2026, designed again on 31 December 2026.** Raised by the maintainer: show a bright planet and its much fainter moons, such as Uranus and its satellites, in one smooth time-lapse. Nothing is built.
+**Status: part A is built, on 31 December 2026. Part B is designed and not built.** Proposed on 30 December 2026, designed again on 31 December 2026. Raised by the maintainer: show a bright planet and its much fainter moons, such as Uranus and its satellites, in one smooth time-lapse.
 
 **Decided by the maintainer on 30 December 2026:**
 
@@ -1135,23 +1135,25 @@ Read structured values from saved records for both the report and the exporter. 
 
 Joining two exposures is not what makes a picture look unnatural. The display of it is, and that is so with one exposure too.
 
-**1. No false ring.** **Dual-region** stretches the planet gently and everything outside strongly. The outside contains the planet's own glow. So the glow is lifted too, and the picture gets a dark ring around the planet and a bright one around that. With the start values it is hardly visible, but neither are faint moons.
+**1. No false ring.** *Built on 31 December 2026.* **Dual-region** stretches the planet gently and everything outside strongly. The outside contains the planet's own glow. So the glow is lifted too, and the picture gets a dark ring around the planet and a bright one around that. With the start values it is hardly visible, but neither are faint moons.
 
 *New:* the planet's own stretch is used for the whole picture. Outside the planet, only what stands above the glow is added, with the strong stretch. The glow is the median brightness of all pixels at the same distance from the planet's edge, so a moon does not change it. The program already calculates these distances for the soft edge.
 
-| Picture | False ring today, in % of white | New |
+| Picture | False ring before, in % of white | Now |
 | --- | ---: | ---: |
 | Jupiter, a recording of 2012 with two moons in the picture | 42 | 0 |
 | Jupiter, a recording of 2013 with a moon near the planet | 29 | 0 |
 | Saturn, a recording of 2018 | 27 | 0 |
 | Uranus, drawn | 22 | 0 |
 | Saturn, drawn | 25 | 0 |
+| Saturn, one stack of the time-lapse of 9 December 2026 | 4 | 0 |
+| Saturn, 30 of these stacks together | 15 | 0 |
 
-*How much brighter the picture becomes again, going outwards from the planet. "Today" is the program's own code with **Outer gain** 20 and **Outer asinh (moons)** 200. "New" is a trial outside the program with the same strength. The recordings are averages of 118 to 150 frames of the maintainer's.*
+*How much brighter the picture becomes again, going outwards from the planet. Both columns are the program's own code with **Outer gain** 20 and **Outer asinh (moons)** 200. The recordings are averages of 118 to 150 frames of the maintainer's.*
 
-**A bright moon keeps its detail.** The strong stretch would turn Ganymede into an even white dot. So a moon that is bright enough to be seen in the planet's own stretch is lifted as a whole, by one factor for the spot. On a drawn Ganymede with a dark side, the contrast in the stack was 34%. It stayed at 33%, and was 0% with the stretch for each pixel. Such a moon also looks smaller, so the brightness from which this begins is tuned on the recordings. Fainter moons are lifted for each pixel, as in the table.
+**A bright moon keeps its detail.** The strong stretch would turn Ganymede into an even white dot. So a moon that is bright enough to be seen in the planet's own stretch is lifted as a whole, by one factor for the spot. In a trial outside the program with a drawn Ganymede, the contrast between its dark and bright side was 34% in the stack, 33% with this rule and 0% without it. The change begins at 15% of the brightness of the planet and is complete at 40%. The moons in the recordings above are fainter and are lifted for each pixel, so they keep their size.
 
-In the window this is one checkbox in **Dual-region**, **Remove the planet's glow**, on for new **Planet** sessions.
+In the window this is one checkbox in **Dual-region**, **Remove the planet's glow**, on for new **Planet** sessions. A profile saved earlier that uses **Dual-region** starts with it off. **Moon** and **Fixed camera** do not offer it.
 
 **2. The brightness stays as it is.** The plan was to let **Match planet brightness** compare the total light of the planet instead of the median of its disk, because seeing hardly changes the total. It was built on 31 December 2026, measured and taken out again. The total is the better measurement, but not the better picture: the blurring itself then shows as flicker.
 
@@ -1303,7 +1305,7 @@ A lock on surface detail, such as a box drawn on a part of a planet, does not su
 
 ### Order of work
 
-1. **Part A,** each step in its own commit, tried on the maintainer's Saturn time-lapse and Jupiter recordings.
+1. **Part A.** Built on 31 December 2026.
 2. **Part B, the capture and guiding.** The simulated camera has no planets. With a short focal length its Moon is a disk of less than 600 pixels, which guiding treats like a planet, and it burns out as a real one does. So the change of exposure and the guiding can be tried without hardware.
 3. **Part B, combining,** first with drawn planets, then with a first real evening on Saturn or Uranus.
 
@@ -1337,7 +1339,7 @@ These are recommendations until the maintainer decides them. They concern part B
 - A drawn session: the combined stacks flicker no more than those of a camera in which nothing burns out, and the sky shows no step.
 - On a real camera of each family at hand: the time a change needs, and no frame of the wrong exposure in an hour.
 
-**Verification to date.** The code named above was read. The display, the levelling and the alignment of today were run in the program's own code, on drawn planets and, for the display, on three recordings of the maintainer. The signal of Titan and Dione was measured in a saved time-lapse of 9 December 2026. Everything new was tried only outside the program. No camera, mount or real pair of exposures was used.
+**Verification to date.** The code named above was read. The display, the levelling and the alignment of today were run in the program's own code, on drawn planets and, for the display, on three recordings of the maintainer. The signal of Titan and Dione was measured in a saved time-lapse of 9 December 2026. Part A was tried in the program's own code, on these recordings and on stacks of that time-lapse. No detail on a real moon was available. Everything for part B was tried only outside the program. No camera, mount or real pair of exposures was used.
 
 ## Feature-142 — Flash persistence, motion and the lunar limb
 

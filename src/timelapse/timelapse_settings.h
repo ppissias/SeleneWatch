@@ -202,6 +202,9 @@ struct VideoToneSettings
     double outerGain{2.0};          // Outer linear pre-gain before asinh [0.5, 50.0] to lift very faint moons
     double outerBlackOffset{0.0};   // Extra normalized black-point shift for outer sky
     double outerDenoise{0.0};       // Optional light edge-preserving sky denoise [0, 1]
+    // Feature-141, planets only: the outer stretch lifts what stands above the
+    // planet's own glow, not the glow. For the Moon, that light can be earthshine.
+    bool removePlanetGlow{false};
     BrightnessLevellingMode brightnessMode{BrightnessLevellingMode::Global};
     QualityFilterMode qualityFilterMode{QualityFilterMode::LocalMedian};
     double minQualityRatio{0.0}; // 0 keeps all stacks; >0 drops stacks below ratio * local/global median quality

@@ -1757,7 +1757,8 @@ cv::Mat recombineLuminance(const cv::Mat& colour, const cv::Mat& before, const c
 }
 
 // Forward declaration: defined below alongside luminance helpers.
-cv::Mat buildRegionMaskMat(const cv::Mat& linearMat, const VideoToneSettings& tone, const QRect& crop);
+cv::Mat buildRegionMaskMat(const cv::Mat& linearMat, const VideoToneSettings& tone, const QRect& crop,
+    cv::Mat* outDistance = nullptr);
 
 void blendWithMask(cv::Mat& dst, const cv::Mat& a, const cv::Mat& b, const cv::Mat& mask)
 {
@@ -2520,7 +2521,9 @@ cv::Mat prepareLevelledFitsMat(const FitsImage& image,
 // Builds a smooth [0, 1] Euclidean distance-feathered mask (1.0 inside target +
 // margin, cosine-ramping outward across maskFeatherPx to 0.0 outside) so bright
 // planet edges and rings never bleed into the stronger outer moon stretch.
-cv::Mat buildRegionMaskMat(const cv::Mat& linearMat, const VideoToneSettings& tone, const QRect& crop)
+// outDistance gets the distance of each pixel from the target, in pixels.
+cv::Mat buildRegionMaskMat(const cv::Mat& linearMat, const VideoToneSettings& tone, const QRect& crop,
+    cv::Mat* outDistance)
 {
     if (linearMat.empty() || tone.regionMaskMode == RegionMaskMode::Off)
         return {};
@@ -2573,6 +2576,7 @@ cv::Mat buildRegionMaskMat(const cv::Mat& linearMat, const VideoToneSettings& to
     cv::Mat outside = 255 - targetBin;
     cv::Mat dist;
     cv::distanceTransform(outside, dist, cv::DIST_L2, 5);
+    if (outDistance) *outDistance = dist;
 
     const float margin = static_cast<float>(std::clamp(tone.maskMarginPx, 0, 120));
     const float feather = static_cast<float>(std::clamp(tone.maskFeatherPx, 0, 120));
@@ -2754,6 +2758,133 @@ OuterSkyStats measureOuterSkyStats(const cv::Mat& src, const cv::Mat& mask, cons
     return out;
 }
 
+// How bright a pixel can be and still belong to the planet's glow: the median of
+// all pixels at the same distance from the planet plus three times their scatter,
+// for each colour. A moon is a small part of its ring and hardly changes it.
+cv::Mat planetGlowCeiling(const cv::Mat& src, const cv::Mat& distance, const cv::Mat& validMask)
+{
+    constexpr size_t kSamplesPerRing = 2000, kLeastSamples = 8;
+    double farthest = 0.0;
+    cv::minMaxLoc(distance, nullptr, &farthest);
+    const int rings = static_cast<int>(std::ceil(farthest)) + 2;
+    const int channels = src.channels();
+
+    // Ring 0 is the planet itself.
+    const auto ringOf = [&](int y, int x) {
+        return validMask.at<uint8_t>(y, x) ? cvRound(distance.at<float>(y, x)) : 0;
+    };
+    std::vector<size_t> counts(static_cast<size_t>(rings), 0);
+    for (int y = 0; y < src.rows; ++y)
+        for (int x = 0; x < src.cols; ++x) ++counts[static_cast<size_t>(ringOf(y, x))];
+
+    cv::Mat ceiling(1, rings, CV_MAKETYPE(CV_32F, channels), cv::Scalar::all(0));
+    std::vector<std::vector<float>> samples(static_cast<size_t>(rings));
+    for (int c = 0; c < channels; ++c)
+    {
+        std::vector<size_t> seen(static_cast<size_t>(rings), 0);
+        for (auto& ring : samples) ring.clear();
+        for (int y = 0; y < src.rows; ++y)
+        {
+            const float* row = src.ptr<float>(y);
+            for (int x = 0; x < src.cols; ++x)
+            {
+                const auto ring = static_cast<size_t>(ringOf(y, x));
+                if (ring == 0) continue;
+                const size_t step = std::max<size_t>(1, counts[ring] / kSamplesPerRing);
+                if (seen[ring]++ % step == 0) samples[ring].push_back(row[x * channels + c]);
+            }
+        }
+        float* out = ceiling.ptr<float>(0) + c;
+        const auto medianOf = [](std::vector<float>& v) {
+            const auto middle = v.begin() + static_cast<ptrdiff_t>(v.size() / 2);
+            std::nth_element(v.begin(), middle, v.end());
+            return *middle;
+        };
+        for (int k = 1; k < rings; ++k)
+        {
+            std::vector<float>& ring = samples[static_cast<size_t>(k)];
+            if (ring.size() < kLeastSamples)
+            {
+                out[k * channels] = out[(k - 1) * channels];
+                continue;
+            }
+            const float median = medianOf(ring);
+            for (float& v : ring) v = std::abs(v - median);
+            out[k * channels] = median + 3.0f * 1.4826f * medianOf(ring);
+        }
+        out[0] = out[channels];
+    }
+    cv::GaussianBlur(ceiling, ceiling, cv::Size(9, 1), 1.5, 1.5, cv::BORDER_REPLICATE);
+
+    cv::Mat map(src.size(), src.type());
+    const float* profile = ceiling.ptr<float>(0);
+    for (int y = 0; y < src.rows; ++y)
+    {
+        const float* dRow = distance.ptr<float>(y);
+        float* mRow = map.ptr<float>(y);
+        for (int x = 0; x < src.cols; ++x)
+        {
+            const int k = std::min(static_cast<int>(dRow[x]), rings - 2);
+            const float part = std::min(1.0f, dRow[x] - static_cast<float>(k));
+            for (int c = 0; c < channels; ++c)
+                mRow[x * channels + c] = (1.0f - part) * profile[k * channels + c] + part * profile[(k + 1) * channels + c];
+        }
+    }
+    return map;
+}
+
+// The moons for the outer region: what stands above the planet's glow, with the
+// outer stretch. light is that surplus as shares of the display range.
+cv::Mat stretchMoons(const cv::Mat& light, double asinhBeta, double gain)
+{
+    const float beta = static_cast<float>(std::clamp(asinhBeta, 0.0, 1000.0));
+    const float gainF = static_cast<float>(std::clamp(gain, 0.5, 50.0));
+    const auto stretched = [&](float v) {
+        return std::min(1.0f, beta <= 1e-4f ? gainF * v : std::asinh(beta * gainF * v) / std::asinh(beta));
+    };
+    const cv::Mat lum = matLuminance(light);
+
+    // This stretch turns a bright moon into an even white spot. A moon that shows
+    // in the planet's own stretch is lifted as a whole instead, by the factor of
+    // its brightest pixel, and keeps its detail. The change is gradual.
+    constexpr float kBrightFrom = 0.15f, kBrightFully = 0.40f;
+    constexpr int kMoonReach = 24; // Pixels: farther than the edge of any moon from its brightest pixel.
+    double brightest = 0.0;
+    cv::minMaxLoc(lum, nullptr, &brightest);
+    cv::Mat peaks;
+    if (brightest > kBrightFrom)
+    {
+        cv::dilate(lum, peaks, cv::getStructuringElement(cv::MORPH_RECT, cv::Size(2 * kMoonReach + 1, 2 * kMoonReach + 1)));
+        cv::GaussianBlur(peaks, peaks, cv::Size(), 5.0);
+    }
+
+    const int channels = light.channels();
+    cv::Mat out(light.size(), light.type());
+    for (int y = 0; y < light.rows; ++y)
+    {
+        const float* lightRow = light.ptr<float>(y);
+        const float* lumRow = lum.ptr<float>(y);
+        const float* peakRow = peaks.empty() ? nullptr : peaks.ptr<float>(y);
+        float* outRow = out.ptr<float>(y);
+        for (int x = 0; x < light.cols; ++x)
+        {
+            float factor = lumRow[x] > 1e-7f ? stretched(lumRow[x]) / lumRow[x] : 0.0f;
+            if (peakRow && peakRow[x] > kBrightFrom)
+            {
+                const float peak = std::max(peakRow[x], lumRow[x]);
+                const float t = std::min(1.0f, (peak - kBrightFrom) / (kBrightFully - kBrightFrom));
+                const float whole = t * t * (3.0f - 2.0f * t);
+                factor = (1.0f - whole) * factor + whole * stretched(peak) / peak;
+            }
+            float most = 0.0f;
+            for (int c = 0; c < channels; ++c) most = std::max(most, lightRow[x * channels + c] * factor);
+            if (most > 1.0f) factor /= most; // Keeps the colour.
+            for (int c = 0; c < channels; ++c) outRow[x * channels + c] = lightRow[x * channels + c] * factor;
+        }
+    }
+    return out;
+}
+
 cv::Mat applyToneMapping(const cv::Mat& linearMat, double black, double white, double gamma,
     const QRect& crop, const std::array<double, 3>* channelBlack, const VideoToneSettings* toneOpts)
 {
@@ -2763,7 +2894,8 @@ cv::Mat applyToneMapping(const cv::Mat& linearMat, double black, double white, d
     if (!toneOpts || toneOpts->regionMaskMode == RegionMaskMode::Off)
         return inner;
 
-    const cv::Mat mask = buildRegionMaskMat(linearMat, *toneOpts, crop);
+    cv::Mat distance;
+    const cv::Mat mask = buildRegionMaskMat(linearMat, *toneOpts, crop, &distance);
     if (mask.empty()) return inner;
 
     const cv::Mat lumMat = matLuminance(linearMat);
@@ -2790,6 +2922,24 @@ cv::Mat applyToneMapping(const cv::Mat& linearMat, double black, double white, d
     // its zero output to the exact brightness the inner curve assigns to the sky.
     const double span = std::max(1e-5, white - black);
     const double blackShift = std::clamp(toneOpts->outerBlackOffset, 0.0, 0.5) * span;
+
+    if (toneOpts->removePlanetGlow)
+    {
+        // The whole picture keeps the planet's own stretch, so nothing changes at
+        // the edge of the region. Only what stands above the glow is added.
+        cv::Mat surplus = outerSrc - planetGlowCeiling(outerSrc, distance, validMask) - cv::Scalar::all(blackShift);
+        cv::max(surplus, 0.0f, surplus);
+        surplus.setTo(cv::Scalar::all(0), mask >= 1.0f);
+        surplus.setTo(cv::Scalar::all(0), validMask == 0);
+        const cv::Mat glow = applyStretchCurve(linearMat - surplus, black, white, curve, gamma, asinhBeta, channelBlack);
+        const cv::Mat moons = stretchMoons(surplus / span, toneOpts->outerAsinhStretch, toneOpts->outerGain);
+        cv::Mat outer = glow + moons - glow.mul(moons);
+        cv::max(outer, inner, outer);
+        cv::Mat blended;
+        blendWithMask(blended, inner, outer, mask);
+        return blended;
+    }
+
     double outerBlack = std::min(white - 1e-4, black + blackShift);
     std::array<double, 3> outerChBlack{};
     const std::array<double, 3>* outerChPtr = nullptr;

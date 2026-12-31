@@ -1263,6 +1263,14 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         "stretching (0 = off). Automatically scales to the measured sky noise so read grain smooths cleanly while keeping "
         "point-like moons sharp.");
 
+    removePlanetGlowRow_ = new QWidget(regionControlsBox_);
+    removePlanetGlow_ = new QCheckBox("Remove the planet's glow", removePlanetGlowRow_);
+    removePlanetGlow_->setObjectName("resharpenRemovePlanetGlow");
+    removePlanetGlow_->setToolTip("The outer stretch then lifts only what stands above the planet's own glow, such as moons. "
+        "Without it, the glow is lifted too, which can draw a dark and a bright ring around the planet. "
+        "A bright moon such as Ganymede keeps its detail. Moons very close to the planet can stay hidden.");
+    removePlanetGlowRow_->setLayout(checkboxRowWithHelp(removePlanetGlow_, removePlanetGlowRow_));
+
     showMaskOverlay_ = new QCheckBox("Show mask boundary overlay", regionControlsBox_);
     showMaskOverlay_->setObjectName("resharpenShowMaskOverlay");
     showMaskOverlay_->setToolTip("Draws the inner target boundary (cyan) and outer feather boundary (amber) on the "
@@ -1273,6 +1281,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     regForm->addRow("Manual shape", manualMaskRow_);
     regForm->addRow("Transition", geomRow);
     regForm->addRow(sharpenRegionOnlyRow_);
+    regForm->addRow(removePlanetGlowRow_);
     regForm->addRow("Outer asinh (moons)", makeSliderRow(regionControlsBox_, outerAsinh_, outerAsinhSlider_, "resharpenOuterAsinhSlider", 0.0, 500.0, 10.0));
     regForm->addRow("Outer gain", makeSliderRow(regionControlsBox_, outerGain_, outerGainSlider_, "resharpenOuterGainSlider", 1.0, 25.0, 10.0));
     regForm->addRow("Outer black offset", makeSliderRow(regionControlsBox_, outerBlackOffset_, outerBlackSlider_, "resharpenOuterBlackSlider", 0.0, 0.200, 1000.0));
@@ -1709,6 +1718,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         if (!updating_) updatePreview();
     });
     connect(showMaskOverlay_, &QCheckBox::toggled, this, [this] { if (!updating_) updatePreview(); });
+    connect(removePlanetGlow_, &QCheckBox::toggled, this, [this] { if (!updating_) updatePreview(); });
     connect(autoStretch_, &QCheckBox::toggled, this, [this](bool on) {
         blackLevel_->setEnabled(!on);
         blackSlider_->setEnabled(!on);
@@ -2128,6 +2138,7 @@ void ResharpenDialog::setControlsFromSettings(const SharpeningSettings& sharp, c
     outerGain_->setValue(tone.outerGain);
     outerBlackOffset_->setValue(tone.outerBlackOffset);
     outerDenoise_->setValue(tone.outerDenoise);
+    removePlanetGlow_->setChecked(tone.removePlanetGlow);
     rebuildBrightnessOptions(tone.brightnessMode);
     if (tone.regionMaskMode != RegionMaskMode::Off && dualRegionSection_)
         dualRegionSection_->setExpanded(true);
@@ -2472,6 +2483,7 @@ VideoToneSettings ResharpenDialog::currentTone() const
     v.outerGain = outerGain_->value();
     v.outerBlackOffset = outerBlackOffset_->value();
     v.outerDenoise = outerDenoise_->value();
+    v.removePlanetGlow = workflow_ == TimelapsePreset::Planet && removePlanetGlow_->isChecked();
     v.brightnessMode = static_cast<BrightnessLevellingMode>(brightnessLevel_->currentData().toInt());
     const int qMode = qualityMode_->currentData().toInt();
     if (qMode < 0)
@@ -2993,6 +3005,7 @@ void ResharpenDialog::updateToneControls()
     {
         regForm->setRowVisible(autoMaskRow_, isAuto);
         regForm->setRowVisible(manualMaskRow_, isManual);
+        regForm->setRowVisible(removePlanetGlowRow_, workflow_ == TimelapsePreset::Planet);
     }
     if (!isManual && drawRegionBtn_->isChecked())
         drawRegionBtn_->setChecked(false);
@@ -3665,6 +3678,11 @@ void ResharpenDialog::setWorkflow(TimelapsePreset preset, bool fromUser, bool de
     }
     rebuildBrightnessOptions(prevBright);
 
+    if (fromUser && preset == TimelapsePreset::Planet)
+    {
+        const QSignalBlocker blocked(removePlanetGlow_);
+        removePlanetGlow_->setChecked(true);
+    }
     if (fromUser && currentRealignMode() == StackRealignMode::Off && correctRotation_)
     {
         const QSignalBlocker bc(correctRotation_);

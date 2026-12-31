@@ -7005,6 +7005,11 @@ void UiTest::resharpenWaveletsAsinhAndDualRegionControls()
                     img.pixels[n + idx] = g * 0.78f;
                     img.pixels[2 * n + idx] = g * 0.45f;
                 }
+                else // The light that a planet spreads around it.
+                {
+                    const float glow = static_cast<float>(0.02 / (r * r * r));
+                    for (size_t c = 0; c < 3; ++c) img.pixels[c * n + idx] += glow;
+                }
                 const double dm = std::hypot(x - 24.0, y - 60.0);
                 if (dm < 4.0)
                 {
@@ -7082,6 +7087,19 @@ void UiTest::resharpenWaveletsAsinhAndDualRegionControls()
     outerAsinh->setValue(200.0);
     showMask->setChecked(true);
     QApplication::processEvents();
+
+    // Feature-141: the glow control belongs to planets, is on for them, and changes the picture.
+    auto* removeGlow = dlg.findChild<QCheckBox*>("resharpenRemovePlanetGlow");
+    QVERIFY(removeGlow && removeGlow->isVisible() && removeGlow->isChecked());
+    const QImage withoutGlow = afterView->image();
+    removeGlow->setChecked(false);
+    QTRY_VERIFY(afterView->image() != withoutGlow);
+    wfMoon->click();
+    QApplication::processEvents();
+    QVERIFY(!removeGlow->isVisible());
+    wfPlanet->click();
+    QApplication::processEvents();
+    QVERIFY(removeGlow->isVisible() && removeGlow->isChecked());
 
     // Draw a Planet FeatureBox for Re-align: legend label must say "Planet feature box"
     // (not "Lunar anchor"), and manual region drag must lock to the re-aligned After pane.

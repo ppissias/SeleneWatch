@@ -414,6 +414,9 @@ private slots:
     void twoPassPhaseCorrelationAndSigmaClipping();
     void planetCentroidAndMoonAnchorAlignment();
     void aBrightMoonDoesNotPullThePlanet();
+    void theGlowOfAPlanetIsNotLifted();
+    void aBrightMoonKeepsItsDetail();
+    void olderProfilesKeepTheirDualRegionPicture();
     void fixedCameraPreservesSceneMovementAndBrightness();
     void croppedVideoKeepsFullFrameToneAndEvidence();
     void linearSharpeningPreservesLinearity();
@@ -1126,6 +1129,133 @@ void TimelapseTests::aBrightMoonDoesNotPullThePlanet()
     const SessionAlignResult res = alignStackToReference(burntOut, shortStack, TimelapsePreset::Planet);
     const double error = std::hypot(res.shiftX + 3.4, res.shiftY - 2.3);
     QVERIFY2(error < 0.1, qPrintable(QString("the planet is %1 px off").arg(error)));
+}
+
+namespace {
+
+VideoToneSettings strongMoonTone(bool removeGlow)
+{
+    VideoToneSettings tone = defaultTimelapseTone(TimelapsePreset::Planet);
+    tone.regionMaskMode = RegionMaskMode::AutoBrightTarget;
+    tone.maskMarginPx = 4;
+    tone.maskFeatherPx = 12;
+    tone.outerAsinhStretch = 200.0;
+    tone.outerGain = 20.0;
+    tone.removePlanetGlow = removeGlow;
+    return tone;
+}
+
+QImage shownWith(const FitsImage& stack, const VideoToneSettings& tone)
+{
+    double black = 0, white = 1;
+    std::array<double, 3> channelBlack{};
+    const bool perChannel = resolveStretchLevels(stack, tone, {}, black, white, channelBlack);
+    return toneMapFitsToImage(stack, black, white, tone.gamma, 1.0, {}, 0, nullptr, BrightnessLevellingMode::Off, true,
+        perChannel ? &channelBlack : nullptr, &tone);
+}
+
+// How much brighter the picture becomes again on the way outwards from the
+// planet, in shares of white: the false ring.
+double falseRing(const QImage& shown, double cx, double cy, double from, double to)
+{
+    double darkest = 1.0, ring = 0.0;
+    for (double r = from; r <= to; r += 1.0)
+    {
+        std::vector<int> levels;
+        for (int k = 0; k < 90; ++k)
+            levels.push_back(shown.pixelColor(static_cast<int>(std::lround(cx + r * std::cos(k * 0.0698))),
+                static_cast<int>(std::lround(cy + r * std::sin(k * 0.0698)))).green());
+        std::nth_element(levels.begin(), levels.begin() + 45, levels.end());
+        const double level = levels[45] / 255.0;
+        darkest = std::min(darkest, level);
+        ring = std::max(ring, level - darkest);
+    }
+    return ring;
+}
+
+} // namespace
+
+// Feature-141: the outer stretch of Dual-region lifts the moons, not the light
+// that the planet itself spreads around it.
+void TimelapseTests::theGlowOfAPlanetIsNotLifted()
+{
+    const FitsImage mono = drawnPlanet(240, 120.0, 118.0, 26.0, 6.0, 0.7, {{74.0, 12.0, 0.25}, {-20.0, -58.0, 0.25}});
+    FitsImage colour = mono;
+    colour.channels = 3;
+    colour.pixels.clear();
+    for (const float share : {1.0f, 0.8f, 0.5f})
+        for (const float v : mono.pixels) colour.pixels.push_back(v * share);
+
+    for (const FitsImage* stack : {&mono, static_cast<const FitsImage*>(&colour)})
+    {
+        const QImage before = shownWith(*stack, strongMoonTone(false)), now = shownWith(*stack, strongMoonTone(true));
+        QVERIFY(!now.isNull());
+        const double ringBefore = falseRing(before, 120, 118, 26, 60), ringNow = falseRing(now, 120, 118, 26, 60);
+        QVERIFY2(ringBefore > 0.10, qPrintable(QString("the test shows no ring to remove: %1").arg(ringBefore)));
+        QVERIFY2(ringNow < 0.02, qPrintable(QString("a ring of %1% of white is left").arg(100 * ringNow, 0, 'f', 1)));
+        for (const QPoint moon : {QPoint(194, 130), QPoint(100, 60)})
+            QVERIFY2(now.pixelColor(moon).red() > 90, qPrintable(QString("moon at %1, %2 shows only %3")
+                .arg(moon.x()).arg(moon.y()).arg(now.pixelColor(moon).red())));
+        // The planet looks as it does without a region, and the far sky stays dark.
+        VideoToneSettings plain = strongMoonTone(true);
+        plain.regionMaskMode = RegionMaskMode::Off;
+        const QImage own = shownWith(*stack, plain);
+        for (const QPoint p : {QPoint(120, 118), QPoint(135, 110), QPoint(120, 143)}) QCOMPARE(now.pixel(p), own.pixel(p));
+        double sky = 0;
+        for (int y = 200; y < 230; ++y)
+            for (int x = 10; x < 40; ++x) sky += now.pixelColor(x, y).green() / 900.0;
+        QVERIFY2(sky < 8, qPrintable(QString("sky at %1").arg(sky)));
+    }
+}
+
+// Feature-141: a moon as bright as Ganymede beside Jupiter keeps its dark side.
+void TimelapseTests::aBrightMoonKeepsItsDetail()
+{
+    std::vector<DrawnMoon> parts;
+    for (int y = -7; y <= 7; ++y)
+        for (int x = -7; x <= 7; ++x)
+            if (std::hypot(x, y) <= 7.0) parts.push_back({75.0 + x, 10.0 + y, x < 0 ? 0.33 : 0.53});
+    const FitsImage stack = drawnPlanet(240, 100.0, 118.0, 26.0, 4.0, 0.7, parts);
+    const QImage now = shownWith(stack, strongMoonTone(true));
+    const auto contrast = [](double dark, double bright) { return 1 - dark / bright; };
+    const auto inStack = [&](int x) { return stack.pixels[static_cast<size_t>(128) * 240 + x] - 0.02; };
+    const auto inPicture = [&](int x) { return now.pixelColor(x, 128).red() / 255.0; };
+    const double real = contrast(inStack(171), inStack(179)), shown = contrast(inPicture(171), inPicture(179));
+    QVERIFY2(real > 0.25 && shown > 0.85 * real, qPrintable(QString("contrast %1 in the stack, %2 in the picture").arg(real).arg(shown)));
+    QVERIFY2(inPicture(179) > 0.8, qPrintable(QString("the moon shows only %1").arg(inPicture(179))));
+    QVERIFY2(falseRing(now, 175, 128, 7, 40) < 0.03, "a ring around the moon");
+}
+
+void TimelapseTests::olderProfilesKeepTheirDualRegionPicture()
+{
+    QVERIFY(defaultTimelapseTone(TimelapsePreset::Planet).removePlanetGlow);
+    QVERIFY(!defaultTimelapseTone(TimelapsePreset::Moon).removePlanetGlow);
+    QTemporaryDir tmp;
+    const QString path = tmp.filePath("profile.json");
+    for (const bool region : {false, true})
+        for (const bool glow : {false, true})
+        {
+            VideoToneSettings tone = strongMoonTone(glow), read;
+            if (!region) tone.regionMaskMode = RegionMaskMode::Off;
+            SharpeningSettings sharp;
+            QString error;
+            QVERIFY2(saveProfileJson(path, sharp, tone, error), qPrintable(error));
+            QVERIFY2(loadProfileJson(path, sharp, read, error), qPrintable(error));
+            QCOMPARE(read.removePlanetGlow, glow);
+
+            // The same file as an earlier version wrote it.
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QByteArray text = file.readAll();
+            file.close();
+            const QByteArray line = QByteArray("\"removePlanetGlow\": ") + (glow ? "true" : "false");
+            QVERIFY(text.contains(line));
+            text.replace(line, "\"unknown\": 0");
+            QVERIFY(file.open(QIODevice::WriteOnly) && file.write(text) == text.size());
+            file.close();
+            QVERIFY2(loadProfileJson(path, sharp, read, error), qPrintable(error));
+            QCOMPARE(read.removePlanetGlow, !region);
+        }
 }
 
 void TimelapseTests::planetCentroidAndMoonAnchorAlignment()
