@@ -4762,6 +4762,35 @@ The ten other clips had already lost their video during the watch. The one likel
 
 **Checked.** The retention test has 13 cases. Six are new or changed, and the old filter fails all six.
 
+### Meteors beside other lights and at the edge of the picture (31 December 2026)
+
+**Why.** The maintainer asked whether the first night with the rule above had missed a real meteor. The small pictures of all clips were searched for streaks. Three of about 855 clips, whose video had been removed, showed a clear one. Eleven clips had kept their video. The three videos cannot be restored.
+
+**What was wrong.** A meteor's streak moves by about its own length from frame to frame. The detector then gives each frame's streak a new track ID, and the filter could not join them when another light was in the same clip. It compared a streak with the frames beside it only when the clip held nothing else. Close to the edge of the picture it did not compare at all.
+
+**What was built**
+
+- Every streak that was detected on a single frame is compared with the raw frames before and after it, whatever else the clip holds. More than 32 of them in one clip count as "could not be checked", and the video stays. The busiest clip of that night had 8.
+- The same is done at the edge of the picture, with the part that is inside, and at the start and the end of a clip, with the frames that exist.
+- **A light that stays is no meteor.** The place of the streak must be dark three frames earlier and later, and the light on the next frame must have left it. Otherwise a blinking aircraft looked like a streak that goes on.
+
+**Measured** on copies of the videos that were kept, 1280 × 960 at 30 frames a second. Test clips were made from them by changing only the list of detected lights:
+
+| | Filter before | Filter now |
+| --- | ---: | ---: |
+| Clips with a kept video, as they are | 14 of 14 likely | 14 of 14 likely |
+| One step of a real meteor beside another light | 0 of 71 found | 70 of 71 found |
+| Noise that looks like a streak, two in each clip | not run | 0 of 1,736 likely |
+| Two real aircraft, one flash at a time | not run | 0 of 108 likely |
+
+Without the rule about the dark place, the aircraft gave four false meteors. The rule costs the one step in 71. The other seven steps of that meteor are found.
+
+One aircraft of that night still keeps its video, as a fast track within a mixed clip. That is another part of the filter, and it was not changed.
+
+**What can still be lost.** A meteor on a single frame, and one too faint to stand out on the frames beside it.
+
+**Checked.** The retention test has 18 cases. Five are new. The filter before fails the three with meteors, and the aircraft case fails without the rule about the dark place.
+
 ## Feature-81 — Faint light around lunar flash triggers
 
 Approved 15 December 2026 after a second pass of a crescent watch. The observer asked to inspect two frames on either side for a weak bump, compare the images and highlight promising flashes after recording. A single exposure can contain a real flash. Keep the assessment reversible and retain every video, including moving objects.

@@ -11,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 
 namespace {
 using Decision = MeteorReview::Decision;
@@ -97,6 +98,8 @@ bool slowCrossing(const std::vector<TriggerPoint>& triggers, const std::vector<P
 // is held at a time. Background is estimated on both sides of the event.
 constexpr int radius = 64;
 constexpr int side = 2 * radius + 1;
+// Each one reads five frames. The busiest of 855 clips of a noisy night had 8.
+constexpr size_t kMostHits = 32;
 struct Tile
 {
     std::vector<float> data = std::vector<float>(side * side);
@@ -112,14 +115,22 @@ double median(std::vector<float>& values)
 }
 
 // Normalize against local residual noise, robust to stars and the streak.
-void normalize(Tile& tile, const Tile& background)
+// What lies outside the picture stays zero: no light and no noise. Returns
+// the noise in ADU.
+double normalize(Tile& tile, const Tile& background, const QRect& inPicture)
 {
-    for (size_t i = 0; i < tile.data.size(); ++i) tile.data[i] -= background.data[i];
-    auto residual = tile.data;
+    std::vector<float> residual;
+    residual.reserve(tile.data.size());
+    const auto each = [&](const auto& change) {
+        for (int y = inPicture.top(); y <= inPicture.bottom(); ++y)
+            for (int x = inPicture.left(); x <= inPicture.right(); ++x) change(tile.at(x, y), background.at(x, y));
+    };
+    each([&](float& value, float base) { residual.push_back(value -= base); });
     const double centre = median(residual);
     for (float& value : residual) value = static_cast<float>(std::abs(value - centre));
     const double noise = std::max(1.0, 1.4826 * median(residual));
-    for (float& value : tile.data) value = static_cast<float>((value - centre) / noise);
+    each([&](float& value, float) { value = static_cast<float>((value - centre) / noise); });
+    return noise;
 }
 
 // Estimate the undirected streak axis from the positive difference image.
@@ -173,55 +184,106 @@ double lineScore(const Tile& tile, QPointF axis, int start, int end)
     return best;
 }
 
-MeteorReview checkNeighbours(const QDir& dir, const EventMetadata::Clip& clip, const PatchPoint& patch,
+bool isStreak(const PatchPoint& patch) { return patch.elongation >= 1.6 && patch.length >= 4; }
+
+// A star that twinkles and an aircraft's light stay where they are. A streak
+// that goes on in the next frame has left its place.
+bool staysInPlace(const Tile& neighbour)
+{
+    double sum = 0;
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x) sum += std::min(5.0f, neighbour.at(x, y));
+    return sum >= 2 * 9;
+}
+
+// Three frames earlier and later a meteor's place is as dark as the sky around
+// it. A star or an aircraft is still there, perhaps one pixel further on.
+bool litThreeFramesAway(const Tile& background, double noise, const QRect& inPicture)
+{
+    std::vector<float> around;
+    for (int y = -12; y <= 12; ++y)
+        for (int x = -12; x <= 12; ++x)
+            if (std::max(std::abs(x), std::abs(y)) >= 9 && inPicture.contains(x, y)) around.push_back(background.at(x, y));
+    if (around.empty()) return false;
+    const double sky = median(around);
+    for (int cy = -1; cy <= 1; ++cy)
+        for (int cx = -1; cx <= 1; ++cx)
+        {
+            double sum = 0;
+            for (int y = -1; y <= 1; ++y)
+                for (int x = -1; x <= 1; ++x) sum += background.at(cx + x, cy + y);
+            if (sum / 9 - sky > noise) return true;
+        }
+    return false;
+}
+
+// The clip's video, opened once for all of its lights.
+bool openVideo(SerReader& reader, const QDir& dir, const std::vector<uint64_t>& ledger)
+{
+    std::string error;
+    return reader.open(std::filesystem::path(dir.filePath("event.ser").toStdWString()), 30, error)
+        && reader.frameCount() == static_cast<int>(ledger.size()) && reader.headerFrameCount() == reader.frameCount()
+        && reader.hasFrameTimes() && reader.frameBytes() <= 64 * 1024 * 1024;
+}
+
+// A light that was detected on one frame only: does it go on as a streak on
+// the frame before or after?
+MeteorReview checkNeighbours(SerReader& reader, const std::vector<uint64_t>& ledger, const PatchPoint& patch,
     const SpeedLimits& limits, int width, int height, MemoryBudget budget)
 {
-    const auto& ledger = clip.frameIndices;
     const auto index = static_cast<int>(patch.frameIndex - ledger.front());
+    const auto exists = [&](int offset) { return index + offset >= 0 && index + offset < static_cast<int>(ledger.size()); };
     const QPoint centre = patch.box.center();
     const QRect area(centre.x() - radius, centre.y() - radius, side, side);
-    if (index < 3 || index + 3 >= static_cast<int>(ledger.size()) || !area.contains(patch.box) || patch.length > 32)
+    const QRect picture(0, 0, width, height);
+    // At the start or the end of a clip the frames on one side have to do.
+    const int bases = exists(-3) + exists(3);
+    if (!bases || !(exists(-1) || exists(1)) || !area.contains(patch.box) || patch.length > 32)
         return uncertain("Too few frames, or too long a streak, to check");
-    if (!QRect(0, 0, width, height).contains(area)) return {Decision::Reject, "Single hit at the edge of the picture"};
-    SerReader reader;
-    std::string error;
-    if (!reader.open(std::filesystem::path(dir.filePath("event.ser").toStdWString()), 30, error)
-        || reader.frameCount() != static_cast<int>(ledger.size()) || reader.headerFrameCount() != reader.frameCount()
-        || !reader.hasFrameTimes() || reader.frameBytes() > 64 * 1024 * 1024)
-        return uncertain("Incomplete video or missing timing");
-    const double before = std::chrono::duration<double>(reader.frameTime(index) - reader.frameTime(index - 1)).count();
-    const double after = std::chrono::duration<double>(reader.frameTime(index + 1) - reader.frameTime(index)).count();
-    const double dt = std::max(before, after);
-    if (std::min(before, after) <= 0 || dt > 1.5 * std::min(before, after) || dt > 0.2 || limits.fast * dt > 30)
+    double shortest = std::numeric_limits<double>::max(), dt = 0;
+    for (const int offset : {-1, 0})
+    {
+        if (!exists(offset) || !exists(offset + 1)) continue;
+        const double step = std::chrono::duration<double>(reader.frameTime(index + offset + 1) - reader.frameTime(index + offset)).count();
+        shortest = std::min(shortest, step);
+        dt = std::max(dt, step);
+    }
+    if (shortest <= 0 || dt > 1.5 * shortest || dt > 0.2 || limits.fast * dt > 30)
         return uncertain("Uncertain frame cadence");
+    const QRect inPicture = area.intersected(picture).translated(-centre);
+    std::string error;
     Frame frame(budget);
     frame.data.resize(reader.frameBytes());
     Tile background;
     std::array<Tile, 3> samples;
+    double noise = 1;
     for (int offset : {-3, 3, -1, 0, 1})
     {
+        if (!exists(offset)) continue;
         if (!reader.readFrame(index + offset, frame, error) || frame.width != width || frame.height != height)
             return uncertain("Could not read surrounding frames");
         const bool base = std::abs(offset) == 3;
         Tile& tile = base ? background : samples[offset + 1];
-        for (int y = -radius; y <= radius; ++y)
-            for (int x = -radius; x <= radius; ++x)
-                tile.at(x, y) += frameIntensity(frame, centre.x() + x, centre.y() + y) * (base ? 0.5f : 1.0f);
-        if (!base) normalize(tile, background);
+        for (int y = inPicture.top(); y <= inPicture.bottom(); ++y)
+            for (int x = inPicture.left(); x <= inPicture.right(); ++x)
+                tile.at(x, y) += frameIntensity(frame, centre.x() + x, centre.y() + y) * (base ? 1.0f / bases : 1.0f);
+        if (!base) noise = normalize(tile, background, inPicture);
     }
     const QRect box = patch.box.translated(-centre);
     const auto axis = streakAxis(samples[1], box);
     if (axis.isNull()) return uncertain("Trigger not found in video");
     const int start = std::max({3, static_cast<int>(std::ceil(limits.fast * dt)), static_cast<int>(patch.length / 2) + 1});
     const int end = std::clamp(static_cast<int>(3 * patch.length + 8), 36, 58);
+    const bool occupied = litThreeFramesAway(background, noise, inPicture);
     bool weak = false;
     for (const int which : {0, 2})
     {
+        if (!exists(which - 1)) continue;
         const auto& neighbour = samples[which];
-        if (patch.elongation >= 1.6 && patch.length >= 4)
+        if (isStreak(patch))
         {
             const double score = lineScore(neighbour, axis, start, end);
-            if (score >= 7) return {Decision::Likely, "Streak continues in an adjacent frame", true};
+            if (score >= 7 && !occupied && !staysInPlace(neighbour)) return {Decision::Likely, "Streak continues in an adjacent frame", true};
             weak |= score >= 5;
         }
         // A compact hit has no reliable slope. Look for a coherent nearby
@@ -237,6 +299,7 @@ MeteorReview checkNeighbours(const QDir& dir, const EventMetadata::Clip& clip, c
                 if (sum >= 16) { weak = true; break; }
             }
     }
+    if (!picture.contains(area)) return {Decision::Reject, "Single hit at the edge of the picture", true};
     if (weak) return {Decision::Reject, "Possible adjacent signal", true};
     return {Decision::Reject, "Isolated single-frame hit", true};
 }
@@ -297,9 +360,29 @@ MeteorReview classify(const QDir& dir, MemoryBudget budget)
     if (end != "post-event interval complete" && end != "maximum post-event interval")
         return uncertain("Capture ended early");
     if (slowCrossing(span.triggers, *patches, limits)) return {Decision::Reject, "Slow continuous path"};
-    if (patches->size() == 1 && span.triggers.size() == 1 && !span.cut)
-        return checkNeighbours(dir, clip, patches->front(), limits, width, height, budget);
-    return {Decision::Reject, "No fast motion found"};
+
+    // A meteor can be bright enough for the detector on one frame only, and its
+    // streaks on successive frames get separate track IDs. So every streak
+    // that was detected on one frame is compared with the frames beside it,
+    // whatever else the clip holds. A hit alone in its clip always is.
+    const bool alone = patches->size() == 1 && span.triggers.size() == 1 && !span.cut;
+    std::vector<const PatchPoint*> hits;
+    for (const auto& p : *patches)
+        if (alone || (isStreak(p) && std::count_if(patches->begin(), patches->end(), [&](const auto& other) { return other.track == p.track; }) == 1))
+            hits.push_back(&p);
+    MeteorReview result{Decision::Reject, "No fast motion found"};
+    if (hits.empty()) return result;
+    if (hits.size() > kMostHits) return uncertain("Too many separate streaks to check");
+    SerReader reader;
+    if (!openVideo(reader, dir, ledger)) return uncertain("Incomplete video or missing timing");
+    for (const PatchPoint* hit : hits)
+    {
+        const auto review = checkNeighbours(reader, ledger, *hit, limits, width, height, budget);
+        if (alone || review.decision == Decision::Likely) return review;
+        if (review.decision == Decision::Review) result = review;
+        result.examinedFrames = true;
+    }
+    return result;
 }
 } // namespace
 

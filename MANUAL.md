@@ -602,7 +602,7 @@ What both share:
 
 **Leave this off if you want every recording.** In **Fast sky events**, tick **Only keep meteors** before you start monitoring. The choice stays fixed while monitoring. It resets when you switch to another watch or restart SeleneWatch.
 
-SeleneWatch saves the clip first. It checks for rapid motion in at least two consecutive frames. A meteor can trigger the detector just once. For an isolated hit it also checks the raw frames immediately before and after, looking for faint light along the streak in either direction.
+SeleneWatch saves the clip first. It checks for rapid motion in at least two consecutive frames. A meteor can trigger the detector just once, or its streak can jump so far between two frames that it counts as several separate lights. So for every streak that was detected on a single frame, SeleneWatch also checks the raw frames immediately before and after. It looks for faint light along the streak in either direction. It does this too when a star or an aircraft shares the clip.
 
 **The filter permanently removes the clip's original SER video unless it finds a likely meteor.** Hits on a single frame, twinkling stars, slow crossings such as aircraft, and everything else without fast motion lose their video. The nightly report lists these clips and the reasons under **Filtered clips and reasons**. You still have the previews, measurements and candidate log. The previews cannot restore the original video.
 

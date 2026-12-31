@@ -1192,7 +1192,9 @@ void SkyExtrasTest::meteorRetention_data()
 {
     QTest::addColumn<QString>("scenario");
     for (const QString name : {"off", "isolated", "faint", "manual", "test", "gap", "partial",
-             "mixed", "noisy", "twinkle", "edge", "unrelated", "continued"})
+             "mixed", "noisy", "twinkle", "edge", "unrelated", "continued",
+             "faint beside others", "jumps beside others", "faint at the edge", "blinking beside others",
+             "aircraft beside others"})
         QTest::newRow(qPrintable(name)) << name;
 }
 
@@ -1235,6 +1237,23 @@ void SkyExtrasTest::meteorRetention()
                     if (scenario == "continued" && i >= 90 && i < 102 && inSquare(x, y, 150 + (i - 91) / 4, 140)) signal = 100;
                     if (scenario == "unrelated" && ((i == 90 && inSquare(x, y, 20, 10))
                         || (i > 90 && i < 102 && inSquare(x, y, 150 + (i - 91) / 4, 140)))) signal = 100;
+                }
+                else if (scenario.contains("beside others") || scenario == "faint at the edge")
+                {
+                    // A streak that moves by its own length from frame to frame. Most of them share
+                    // the clip with a star that flickers in one corner, or with a slow light.
+                    const int row = scenario == "faint at the edge" ? 20 : 80;
+                    const auto streak = [&](int from) { return x >= from && x < from + 13 && std::abs(y - row) <= 1; };
+                    if (i == 90 && streak(84)) signal = 100;
+                    if (scenario.startsWith("faint") && i == 91 && streak(99)) signal = 10; // Below the trigger threshold.
+                    if (scenario.startsWith("jumps") && i > 90 && i <= 92 && streak(84 + 15 * (i - 90))) signal = 100;
+                    // Another shows a steady light all the time, and a second one flashes just after the first.
+                    if (scenario.startsWith("aircraft") && ((i == 91 && streak(99)) || (std::abs(x - 90) <= 2 && std::abs(y - 80) <= 1))) signal += 10;
+                    // An aircraft's long light flashes and stays where it is. Its glow is longer than the flash.
+                    if (scenario.startsWith("blinking") && std::abs(i - 90) == 1 && x >= 74 && x <= 106 && std::abs(y - 80) <= 1) signal = 10;
+                    // The slow light beside the jumps is on more frames than they are, so it decides the fitted path.
+                    if (scenario.startsWith("jumps") && i >= 94 && i <= 101 && inSquare(x, y, 30 + (i - 94) / 4, 140)) signal = 100;
+                    else if (scenario != "faint at the edge" && i >= 94 && i <= 101 && i % 2 == 0 && inSquare(x, y, 30, 140)) signal = 100;
                 }
                 else if (i == 90 && x >= 84 && x <= 96 && std::abs(y - 80) <= 1) signal = 100;
                 // Single bright pixels near the hit: the overview counts them, the detector does not.
@@ -1282,7 +1301,8 @@ void SkyExtrasTest::meteorRetention()
     // Everything that was checked and shows no fast track is removed, with its reason in the report.
     const QMap<QString, QString> removed{{"isolated", "Isolated single-frame hit"}, {"noisy", "Isolated single-frame hit"},
         {"mixed", "No fast motion found"}, {"unrelated", "No fast motion found"}, {"continued", "No fast motion found"},
-        {"twinkle", "Possible adjacent signal"}, {"edge", "Single hit at the edge of the picture"}};
+        {"twinkle", "Possible adjacent signal"}, {"edge", "Single hit at the edge of the picture"},
+        {"blinking beside others", "No fast motion found"}, {"aircraft beside others", "No fast motion found"}};
     QVERIFY2(dir.exists("event.ser") != removed.contains(scenario), qPrintable(note));
     if (removed.contains(scenario))
     {
@@ -1290,7 +1310,7 @@ void SkyExtrasTest::meteorRetention()
         QVERIFY(textOf(report).contains(removed.value(scenario)));
         QVERIFY(dir.exists("00_overview.png"));
     }
-    else if (scenario == "faint") QVERIFY2(note.contains("decision: Likely meteor"), qPrintable(note));
+    else if (scenario.startsWith("faint") || scenario.startsWith("jumps")) QVERIFY2(note.contains("decision: Likely meteor"), qPrintable(note));
     else if (scenario == "off" || scenario == "manual" || scenario == "test") QVERIFY(!dir.exists("meteor.txt"));
     else QVERIFY2(note.contains("decision: Review"), qPrintable(note));
 }
