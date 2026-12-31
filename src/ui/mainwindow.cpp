@@ -1,4 +1,5 @@
 #include "ui/mainwindow.h"
+#include "ui/gaia_account_dialog.h"
 #include "ui_mainwindow.h"
 #include "ui/measure_panel.h"
 #include "ui/capture_storage_dialog.h"
@@ -2726,6 +2727,9 @@ void MainWindow::setupSessionMenu()
     auto* solve = settingsMenu->addAction("Configure plate solving…");
     solve->setObjectName("plateSolveAction");
     connect(solve, &QAction::triggered, this, [this] { configurePlateSolving(this); });
+    auto* gaia = settingsMenu->addAction("Gaia account…");
+    gaia->setObjectName("gaiaAccountAction");
+    connect(gaia, &QAction::triggered, this, [this] { GaiaAccountDialog(this).exec(); });
     auto* folder = settingsMenu->addAction("Output folder…");
     folder->setObjectName("outputFolderAction");
     connect(folder, &QAction::triggered, this, &MainWindow::onOutputFolder);

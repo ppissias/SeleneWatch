@@ -586,6 +586,28 @@ std::string Session::clockRecord() const
     return clockRecord_;
 }
 
+std::optional<NtpResult> Session::clockComparison() const
+{
+    std::lock_guard lock(requestMutex_);
+    return clockComparison_;
+}
+
+void Session::setOccultation(std::optional<OccultationNote> note)
+{
+    if (note) recorder_.setOccultation(*note); // Only the one with a note already takes it.
+    std::lock_guard lock(requestMutex_);
+    occultation_ = std::move(note);
+}
+
+void Session::completeOccultation(const RecordingWriter::Status& ended, OccultationNote note)
+{
+    if (ended.name.isEmpty()) return;
+    recorder_.afterQueued([folder = QDir(ended.parentFolder).filePath(ended.name), span = recordedSpan(ended), note = std::move(note)] {
+        QString problem;
+        (void)saveOccultation(folder, note, span, false, problem);
+    });
+}
+
 // Context thread, at Start. One check at a time; a Start during one keeps it.
 void Session::startClockCheck()
 {
@@ -610,6 +632,7 @@ bool Session::checkClock(const std::string& server)
         {
             std::lock_guard lock(requestMutex_);
             clockRecord_ = text;
+            clockComparison_ = ntp && ntp->answered ? ntp : std::nullopt;
         }
         clockBusy_.store(false);
     });
@@ -875,6 +898,12 @@ void Session::beginRecording(const FramePtr& first, const std::string& startedBy
         std::lock_guard lock(requestMutex_);
         start.site = site_;
         start.clockRecord = clockRecord_;
+        if (mode_.load() == Mode::Preview) start.occultation = occultation_;
+    }
+    if (start.occultation)
+    {
+        start.occultation->exposureSeconds = streamInfo_.liveExposureSeconds;
+        start.occultation->test = first->testSource;
     }
     start.target = captureSettings_.target;
     start.sessionMode = mode_.load() == Mode::Monitoring ? "monitoring" : "preview";
@@ -1148,7 +1177,8 @@ bool Session::modeChangePending() const
 bool Session::canChangePreviewWatchLocked() const
 {
     return running_ && mode_.load() == Mode::Preview && !sourceFinished_.load()
-        && !monitoringRequest_ && !previewWatchRequest_ && !recordRequest_ && !recordStarting_ && !recorder_.status().active;
+        && !monitoringRequest_ && !previewWatchRequest_ && !recordRequest_ && !recordStarting_ && !recorder_.status().active
+        && !(schedule_ && schedule_->inPreview); // Another watch has other camera settings.
 }
 
 bool Session::canChangePreviewWatch() const

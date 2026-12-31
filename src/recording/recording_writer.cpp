@@ -249,6 +249,19 @@ void RecordingWriter::setWriteDelay(std::chrono::milliseconds delay)
     delay_ = delay;
 }
 
+void RecordingWriter::setOccultation(OccultationNote note)
+{
+    {
+        std::lock_guard lock(mutex_);
+        if (!status_.active) return;
+        Job job;
+        job.generation = generation_;
+        job.occultation = std::make_shared<OccultationNote>(std::move(note));
+        queue_.push_back(std::move(job));
+    }
+    ready_.notify_one();
+}
+
 void RecordingWriter::afterQueued(std::function<void()> callback)
 {
     std::lock_guard lock(mutex_);
@@ -353,6 +366,13 @@ void RecordingWriter::run(std::stop_token stopToken)
                 if (generation_ == open->generation) status_ = ended;
             }
         }
+        if (open && open->start.occultation && !open->folder.isEmpty())
+        {
+            QString problem;
+            if (!saveOccultation(open->folder, *open->start.occultation, recordedSpan(ended), true, problem)) ended.occultationProblem = problem;
+            std::lock_guard lock(mutex_);
+            if (generation_ == open->generation) status_.occultationProblem = ended.occultationProblem;
+        }
         open.reset();
         if (ended_) ended_(ended);
     };
@@ -396,6 +416,17 @@ void RecordingWriter::run(std::stop_token stopToken)
         {
             if (open && open->generation == job.generation && open->start.lunarAtlasSkipReason.empty())
                 open->start.lunarAtlas = std::move(*job.lunarAtlas);
+            continue;
+        }
+        if (job.occultation)
+        {
+            if (open && open->generation == job.generation && open->start.occultation)
+            {
+                // What was true at the first frame stays.
+                job.occultation->exposureSeconds = open->start.occultation->exposureSeconds;
+                job.occultation->test = open->start.occultation->test;
+                open->start.occultation = std::move(*job.occultation);
+            }
             continue;
         }
         if (!job.guidingLines.isEmpty())
@@ -467,6 +498,12 @@ void RecordingWriter::run(std::stop_token stopToken)
             if (first.timestampKnown) open->firstTime = first.timestamp;
             open->lastTimestampKnown = first.timestampKnown;
             open->nextUpdate = std::chrono::steady_clock::now() + kUpdateInterval;
+            if (open->start.occultation)
+            {
+                // Already now, in case that the computer does not come to the end. The pictures take longer and follow then.
+                QString problem;
+                (void)saveOccultation(open->folder, *open->start.occultation, {open->firstTime}, false, problem);
+            }
             {
                 std::lock_guard lock(mutex_);
                 if (generation_ == open->generation)
@@ -554,4 +591,10 @@ void RecordingWriter::run(std::stop_token stopToken)
                     .arg(static_cast<double>(*free) / kGiB, 0, 'f', 1).arg(static_cast<double>(reserve) / kGiB, 0, 'f', 0).toStdString());
         }
     }
+}
+
+RecordedSpan recordedSpan(const RecordingWriter::Status& ended)
+{
+    return {ended.firstTime, ended.lastTime, ended.frames, ended.missing, ended.timing,
+        ended.endReason.empty() ? QString() : QString::fromStdString(ended.endReason)};
 }

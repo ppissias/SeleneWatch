@@ -1,7 +1,10 @@
+#include "settings/gaia_account.h"
 #include "sky/star_lookup.h"
 #include "ui/star_lookup_client.h"
 
 #include <QtCore/QElapsedTimer>
+#include <QtCore/QSettings>
+#include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
 #include <QtCore/QUrlQuery>
 #include <QtNetwork/QNetworkAccessManager>
@@ -124,6 +127,7 @@ private slots:
     void theNextCopyIsAskedWhenOneIsSlow();
     void withoutAnAnswerTheReasonIsShown();
     void aNewQuestionEndsTheOldOne();
+    void theGaiaAccountIsUsedForEsaOnly();
     void theRealCataloguesAnswer();
 };
 
@@ -356,6 +360,54 @@ void StarLookupTest::aNewQuestionEndsTheOldOne()
     QVERIFY(!client.busy());
     QTest::qWait(50);
     QCOMPARE(found.size() + failed.size(), 1);
+}
+
+void StarLookupTest::theGaiaAccountIsUsedForEsaOnly()
+{
+    Network network;
+    network.answers = {{"vizier", 200, kVizierUcac}, {"tap-server/login", 200, "ok"}, {"tap-server/logout", 200, "ok"}, {"tap-server/tap", 200, kGaia}};
+    StarLookupClient client(nullptr, &network);
+    client.setGaiaAccount({"an observer", "p&ss=wörd"});
+    QSignalSpy found(&client, &StarLookupClient::found), checked(&client, &StarLookupClient::accountChecked);
+    client.lookUp("UCAC4 380-168166");
+    QTRY_COMPARE_WITH_TIMEOUT(found.size(), 1, 2000);
+    QCOMPARE(found.back()[0].value<KnownStar>().source, std::string("ESA"));
+    QVERIFY(found.back()[1].toString().isEmpty());
+    // VizieR for the name, and then only ESA: in, the question, out.
+    QCOMPARE(network.asked.size(), 4);
+    QVERIFY(network.asked[1].endsWith("gea.esac.esa.int/tap-server/login") && network.asked[2].contains("/tap/sync") && network.asked[3].endsWith("/logout"));
+    QCOMPARE(network.forms[1], QByteArray("username=an%20observer&password=p%26ss%3Dw%C3%B6rd"));
+    for (const QString& address : network.asked) QVERIFY(address.startsWith("https://") && !address.contains("p%26ss") && !address.contains("observer"));
+    for (const int i : {0, 2, 3}) QVERIFY(!network.forms[i].contains("p%26ss"));
+
+    // Not accepted: the question is asked without the account, and the observer is told.
+    network.asked.clear();
+    network.answers[1].status = 401;
+    client.lookUp("UCAC4 380-168166");
+    QTRY_COMPARE_WITH_TIMEOUT(found.size(), 2, 2000);
+    QCOMPARE(found.back()[0].value<KnownStar>().source, std::string("ESA"));
+    QVERIFY(found.back()[1].toString().contains("did not accept your account"));
+    QCOMPARE(network.asked.filter("logout").size(), 0);
+
+    client.checkAccount({"a", "b"});
+    QTRY_COMPARE_WITH_TIMEOUT(checked.size(), 1, 1000);
+    QVERIFY(!checked.back()[0].toBool());
+    network.answers[1].status = 200;
+    client.checkAccount({"a", "b"});
+    QTRY_COMPARE_WITH_TIMEOUT(checked.size(), 2, 1000);
+    QVERIFY(checked.back()[0].toBool() && network.asked.back().endsWith("/logout"));
+
+    // Kept encrypted, and in the settings of the tests only.
+    QCoreApplication::setOrganizationName("SeleneWatchTests");
+    QCoreApplication::setApplicationName("StarLookup");
+    QTemporaryDir folder;
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, folder.path());
+    QVERIFY(saveGaiaAccount({"an observer", "p&ss=wörd"}));
+    QCOMPARE(savedGaiaAccount(), (GaiaAccount{"an observer", "p&ss=wörd"}));
+    const QByteArray kept = QSettings().value("gaiaArchive/password").toByteArray();
+    QVERIFY(!kept.isEmpty() && !kept.contains("p&ss") && !QByteArray::fromBase64(kept).contains("p&ss"));
+    QVERIFY(saveGaiaAccount({}) && savedGaiaAccount() == GaiaAccount{});
 }
 
 // Only when SELENEWATCH_TEST_STAR_CATALOGUES is set: asks the real ones for four public stars.

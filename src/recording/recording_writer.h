@@ -6,6 +6,7 @@
 #include "core/stream_info.h"
 #include "display/lunar_atlas.h"
 #include "recording/frame_timing.h"
+#include "recording/occultation_note.h"
 
 #include <QtCore/QString>
 
@@ -62,6 +63,8 @@ public:
         std::optional<LunarAtlasRecordingSnapshot> lunarAtlas;
         // Optional reason why Lunar Atlas export was already skipped at start (e.g. moving).
         std::string lunarAtlasSkipReason;
+        // Feature-144: occultation.txt and the pictures of the star beside the video.
+        std::optional<OccultationNote> occultation;
     };
 
     // Value snapshot of the writer thread's active recording progress and stats.
@@ -91,6 +94,8 @@ public:
         std::string endReason;
         // The disk ended it: too slow, full, or an error while writing.
         bool failed{false};
+        // Why occultation.txt or its pictures are missing.
+        QString occultationProblem;
     };
 
     using Ended = std::function<void(const Status& status)>;
@@ -116,6 +121,8 @@ public:
     // Any thread. Cancels Lunar Atlas sidecar export for the active recording
     // (e.g. when the telescope slewed or moved during capture) and records reason.
     void clearLunarAtlas(std::string reason);
+    // Any thread. What is known by now about the occultation that is being recorded.
+    void setOccultation(OccultationNote note);
     // Any thread. Lines about the guiding during a recording in Preview, for guiding.txt
     // beside the video. A watch has a guiding.txt of its own. Nothing happens when no
     // recording takes frames.
@@ -145,6 +152,7 @@ private:
         std::optional<LunarAtlasRecordingSnapshot> lunarAtlas;
         std::optional<std::string> lunarAtlasSkipReason;
         QString guidingLines;
+        std::shared_ptr<OccultationNote> occultation;
     };
     // Writer-thread state of the recording being written.
     struct Open;
@@ -169,3 +177,5 @@ private:
     std::chrono::milliseconds delay_{0};
     std::jthread thread_;
 };
+
+[[nodiscard]] RecordedSpan recordedSpan(const RecordingWriter::Status& ended);

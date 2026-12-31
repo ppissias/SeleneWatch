@@ -201,7 +201,28 @@ QString AcknowledgementsDialog::softwareUtilitiesHtml() const
         "      in a lunar flash candidate report (<code>flash-&lt;n&gt;.html</code>), to determine selenographic coordinates, "
         "      orientation and pixel scale. The default offline local solver runs entirely on bundled NASA LRO/LOLA maps.</li>"
         "</ul>"
-        "<h3>Development &amp; Packaging</h3>"
+        "<p>To find the star of an asteroid occultation by its name, SeleneWatch asks these services, only when the "
+        "observer looks for a star:</p>")
+        + logoCard(":/docs/images/logos/esa.png", 72, 28,
+            "<b>European Space Agency (ESA)</b> &mdash; <a href='https://www.cosmos.esa.int/web/gaia'>Gaia DR3</a>: "
+            "place, movement and brightness of the star and of its neighbours, from the "
+            "<a href='https://gea.esac.esa.int/archive/'>Gaia archive of ESA</a>, from VizieR and from "
+            "<a href='https://gaia.ari.uni-heidelberg.de/'>ARI Heidelberg</a>."
+            "<p class='muted'>Credit: ESA/Gaia/DPAC. Gaia data are processed by the "
+            "<a href='https://www.cosmos.esa.int/web/gaia/dpac/consortium'>Data Processing and Analysis Consortium</a>; "
+            "national institutions support DPAC through the Gaia Multilateral Agreement. Requested references: "
+            "<a href='https://doi.org/10.1051/0004-6361/201629272'>Gaia Collaboration (2016), mission paper</a>, and "
+            "<a href='https://doi.org/10.1051/0004-6361/202243940'>Gaia Collaboration (2023), DR3 release paper</a>. "
+            "<a href='https://gea.esac.esa.int/archive/documentation/GDR3/Miscellaneous/sec_credit_and_citation_instructions/'>"
+            "Gaia citation guidance</a>.</p>")
+        + logoCard(":/docs/images/logos/cds.png", 67, 40,
+            "<b>CDS (Centre de Donn&eacute;es astronomiques de Strasbourg)</b> &mdash; "
+            "<a href='https://simbad.cds.unistra.fr/simbad/'>SIMBAD</a> for the names of stars "
+            "(<a href='https://doi.org/10.1051/aas:2000332'>Wenger et al. 2000</a>) and "
+            "<a href='https://vizier.cds.unistra.fr/'>VizieR</a> for UCAC4, Tycho-2 and Gaia DR3 "
+            "(<a href='https://doi.org/10.1051/aas:2000169'>Ochsenbein, Bauer &amp; Marcout 2000</a>; "
+            "<a href='https://doi.org/10.26093/cds/vizier'>service DOI</a>), also from their copies in the USA and South Africa.")
+        + QString("<h3>Development &amp; Packaging</h3>"
         "<p><a href='https://cmake.org/'>CMake</a> and <a href='https://ninja-build.org/'>Ninja</a> build the "
         "application; <b>Qt Test</b> and <b>CTest</b> run the automated suites; CPack and "
         "<a href='https://wixtoolset.org/'>WiX Toolset 3</a> create the Windows <code>.msi</code> installer "

@@ -11,6 +11,17 @@ namespace {
 constexpr qint64 kMaxAnswerBytes = 1024 * 1024;
 // With the database of ASTAP at hand, nobody needs to wait longer for Gaia.
 constexpr int kGaiaWaitMs = 20000;
+constexpr const char* kEsaHost = "gea.esac.esa.int";
+
+QNetworkRequest requestTo(const QUrl& url)
+{
+    QNetworkRequest request(url);
+    request.setRawHeader("User-Agent", "SeleneWatch");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    return request;
+}
+
+int statusOf(const QNetworkReply* reply) { return reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(); }
 }
 
 StarLookupClient::StarLookupClient(QObject* parent, QNetworkAccessManager* network)
@@ -38,13 +49,15 @@ void StarLookupClient::setPatience(int nextMs, int giveUpMs)
 void StarLookupClient::cancel()
 {
     closeQuestion();
+    logOut();
     busy_ = false;
 }
 
 void StarLookupClient::fail(const QString& reason)
 {
     busy_ = false;
-    emit failed(reason);
+    logOut();
+    emit failed(accountProblem_.isEmpty() ? reason : reason + " " + accountProblem_);
 }
 
 void StarLookupClient::lookUp(const QString& written)
@@ -52,6 +65,7 @@ void StarLookupClient::lookUp(const QString& written)
     cancel();
     busy_ = true;
     ++run_;
+    accountProblem_.clear();
     const auto name = readStarName(written);
     if (!name)
     {
@@ -83,7 +97,7 @@ void StarLookupClient::lookUp(const QString& written)
         askGaia(*star);
         return true;
     };
-    ask(nameQuestions(name_), name_.text, [this, take, unknown, nobody](const auto& rows, const QString& who) {
+    ask(withAccount(nameQuestions(name_)), name_.text, [this, take, unknown, nobody](const auto& rows, const QString& who) {
         if (take(rows, who)) return;
         const auto second = secondNameQuestions(name_);
         if (second.empty()) return unknown();
@@ -94,7 +108,7 @@ void StarLookupClient::lookUp(const QString& written)
 void StarLookupClient::askGaia(KnownStar star)
 {
     const auto expected = placeOf(star, std::chrono::system_clock::time_point{std::chrono::seconds{1'451'606'400}}); // 2016, as in Gaia.
-    ask(gaiaQuestions(expected), "the stars around it", [this, star](const auto& rows, const QString& who) {
+    ask(withAccount(gaiaQuestions(expected)), "the stars around it", [this, star](const auto& rows, const QString& who) {
         KnownStar better = withGaia(star, rows);
         const bool known = better.catalogue.starts_with("Gaia");
         if (known) better.source = who.toStdString();
@@ -122,7 +136,8 @@ void StarLookupClient::askDatabase(const KnownStar& star)
 void StarLookupClient::finish(const KnownStar& star, const QString& remark)
 {
     busy_ = false;
-    emit found(star, remark);
+    logOut();
+    emit found(star, accountProblem_.isEmpty() ? remark : (remark + " " + accountProblem_).trimmed());
 }
 
 void StarLookupClient::ask(std::vector<StarQuestion> questions, const QString& what, Answered answered, std::function<void()> nobody)
@@ -140,9 +155,66 @@ void StarLookupClient::askNext()
 {
     if (asked_ >= questions_.size()) return;
     const StarQuestion question = questions_[asked_++];
-    QNetworkRequest request(question.url);
-    request.setRawHeader("User-Agent", "SeleneWatch");
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    if (asked_ < questions_.size()) next_.start(nextMs_);
+    emit progress(QString("Asking %1 for %2…").arg(question.who, what_));
+    if (question.url.host() != kEsaHost || !account_.complete() || loggedIn_ || !accountProblem_.isEmpty()) return send(question);
+    // First the login. Without it the question is asked all the same.
+    QNetworkReply* login = logIn(account_);
+    replies_.push_back(login);
+    connect(login, &QNetworkReply::finished, this, [this, login, question] {
+        login->deleteLater();
+        std::erase(replies_, login);
+        loggedIn_ = login->error() == QNetworkReply::NoError && statusOf(login) == 200;
+        if (const int status = statusOf(login); status == 401 || status == 403)
+            accountProblem_ = "The Gaia archive of ESA did not accept your account. Check it in Settings → Gaia account….";
+        send(question);
+    });
+}
+
+// The page of ESA wants name and password as a form, and answers with a cookie for the questions.
+QNetworkReply* StarLookupClient::logIn(const GaiaAccount& account)
+{
+    QNetworkRequest request = requestTo(QUrl(QString("https://%1/tap-server/login").arg(kEsaHost)));
+    // Never on to another address.
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
+    request.setTransferTimeout(15000);
+    return network_->post(request, "username=" + QUrl::toPercentEncoding(account.user) + "&password=" + QUrl::toPercentEncoding(account.password));
+}
+
+void StarLookupClient::logOut()
+{
+    if (!std::exchange(loggedIn_, false)) return;
+    QNetworkRequest request = requestTo(QUrl(QString("https://%1/tap-server/logout").arg(kEsaHost)));
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
+    request.setTransferTimeout(10000);
+    QNetworkReply* reply = network_->post(request, QByteArray());
+    connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+}
+
+void StarLookupClient::checkAccount(const GaiaAccount& account)
+{
+    QNetworkReply* login = logIn(account);
+    connect(login, &QNetworkReply::finished, this, [this, login] {
+        login->deleteLater();
+        const int status = statusOf(login);
+        const bool accepted = login->error() == QNetworkReply::NoError && status == 200;
+        if (accepted) { loggedIn_ = true; logOut(); }
+        emit accountChecked(accepted, accepted ? "The Gaia archive accepted this account."
+            : status == 401 || status == 403 ? "The Gaia archive did not accept this name and password."
+            : "The Gaia archive did not answer as expected. Try again later.");
+    });
+}
+
+std::vector<StarQuestion> StarLookupClient::withAccount(std::vector<StarQuestion> questions) const
+{
+    if (account_.complete()) std::ranges::stable_partition(questions, [](const StarQuestion& q) { return q.url.host() == kEsaHost; });
+    return questions;
+}
+
+void StarLookupClient::send(const StarQuestion& question)
+{
+    QNetworkRequest request = requestTo(question.url);
     QNetworkReply* reply = nullptr;
     if (question.form.isEmpty()) reply = network_->get(request);
     else
@@ -155,16 +227,13 @@ void StarLookupClient::askNext()
         if (reply->bytesAvailable() > kMaxAnswerBytes) reply->abort();
     });
     connect(reply, &QNetworkReply::finished, this, [this, reply, who = question.who] { replied(reply, who); });
-    if (asked_ < questions_.size()) next_.start(nextMs_);
-    emit progress(QString("Asking %1 for %2…").arg(question.who, what_));
 }
 
 void StarLookupClient::replied(QNetworkReply* reply, const QString& who)
 {
     reply->deleteLater();
     std::erase(replies_, reply);
-    const bool good = reply->error() == QNetworkReply::NoError
-        && reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200;
+    const bool good = reply->error() == QNetworkReply::NoError && statusOf(reply) == 200;
     if (const auto rows = good ? readStarTable(reply->readAll()) : std::nullopt)
     {
         const auto answered = answered_;

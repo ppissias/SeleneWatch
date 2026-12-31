@@ -2,6 +2,7 @@
 
 #include "autotune/auto_tune_watch.h"
 #include "session/blip_injector.h"
+#include "session/clock_check.h"
 #include "session/faint_flash_watch.h"
 #include "session/processing_monitor.h"
 #include "session/frame_stabilizer.h"
@@ -247,6 +248,8 @@ public:
     // goes into the clips and recordings that follow, and into session_start.
     void setClockCheck(bool enabled, std::string ntpServer);
     [[nodiscard]] std::string clockRecord() const;
+    // The comparison with the time server in it. Empty when none was made or none answered.
+    [[nodiscard]] std::optional<NtpResult> clockComparison() const;
     // Context thread. Compares the clock with this time server now, whatever the setting for a Start is.
     // clockCheckBusy() and then clockRecord() give the result. False while a check runs.
     bool checkClock(const std::string& server);
@@ -293,6 +296,10 @@ public:
     };
     void scheduleRecording(Schedule schedule);
     void cancelSchedule();
+    // Feature-144. Context thread. What the next recording in Preview, or the one that runs, is about. Empty: nothing special.
+    void setOccultation(std::optional<OccultationNote> note);
+    // Writes occultation.txt of a finished recording once more, for the clock check that came after it.
+    void completeOccultation(const RecordingWriter::Status& ended, OccultationNote note);
     [[nodiscard]] std::optional<Schedule> schedule() const;
     [[nodiscard]] RecordingWriter::Status recordingStatus() const;
     // Any thread. Lines for candidates.txt that are not about a clip, such as
@@ -539,6 +546,7 @@ private:
     std::atomic<uint64_t> stabilizerGeneration_{0};
     bool clockCheck_{false};
     std::string ntpServer_;
+    std::optional<NtpResult> clockComparison_;
     std::atomic<bool> clockBusy_{false};
     std::jthread clockThread_;
     std::optional<bool> recordRequest_;
@@ -547,6 +555,7 @@ private:
     std::optional<LunarAtlasRecordingSnapshot> recordLunarAtlas_;
     std::string recordLunarAtlasSkipReason_;
     std::optional<Schedule> schedule_;
+    std::optional<OccultationNote> occultation_; // Under requestMutex_.
     uint64_t scheduleRevision_{0}; // Under requestMutex_, changes on replacement.
     RecordingWriter recorder_;
     // Feature-36. After the recorder and the writer, which record its end;

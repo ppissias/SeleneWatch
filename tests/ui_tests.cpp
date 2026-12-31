@@ -24,6 +24,8 @@
 #include "ui/cameras/runtime_chooser.h"
 #include "ui/mainwindow.h"
 #include "ui/acknowledgements_dialog.h"
+#include "settings/gaia_account.h"
+#include "ui/gaia_account_dialog.h"
 #include "ui/manual_dialog.h"
 #include "ui/preview_widget.h"
 #include "ui/remote_status_dialog.h"
@@ -215,6 +217,7 @@ private slots:
     void lostGuidingEndsTheSession();
     void theEndsDialogShowsWhenEachConditionIsMet();
     void theReleaseIsShown();
+    void theGaiaAccountIsKept();
     void aNewReleaseAppearsAtTheTopRight();
     void aMaskShapeIsDrawnOnThePreview();
     void statusMessagesHaveTheirOwnLine();
@@ -3191,6 +3194,32 @@ void UiTest::watchTogetherWarnsThatItIsExperimental()
 
 // The release (year.month-number) is in the title and the About text, with
 // the source revision and the licenses.
+// Feature-144: the account is saved with Save only, the password is not shown, and an empty name forgets it.
+void UiTest::theGaiaAccountIsKept()
+{
+    const auto cleanup = qScopeGuard([] { saveGaiaAccount({}); });
+    QVERIFY(saveGaiaAccount({}));
+    {
+        GaiaAccountDialog dialog;
+        auto* user = dialog.findChild<QLineEdit*>("gaiaUser");
+        auto* password = dialog.findChild<QLineEdit*>("gaiaPassword");
+        QVERIFY(user && password && password->echoMode() == QLineEdit::Password);
+        user->setText("observer");
+        dialog.findChild<QPushButton*>("gaiaTest")->click(); // Without a password nothing is sent.
+        QVERIFY(dialog.findChild<QLabel*>("gaiaStatus")->text().contains("Enter the name and the password"));
+        password->setText("secret");
+        dialog.reject();
+        QCOMPARE(savedGaiaAccount(), GaiaAccount{});
+        dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+        QCOMPARE(savedGaiaAccount(), (GaiaAccount{"observer", "secret"}));
+    }
+    GaiaAccountDialog dialog;
+    QCOMPARE(dialog.findChild<QLineEdit*>("gaiaUser")->text(), QString("observer"));
+    dialog.findChild<QLineEdit*>("gaiaUser")->clear();
+    dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+    QCOMPARE(savedGaiaAccount(), GaiaAccount{});
+}
+
 void UiTest::theReleaseIsShown()
 {
     QTemporaryDir directory;
@@ -3228,7 +3257,7 @@ void UiTest::theReleaseIsShown()
         QStringList({"Open last nightly report", "Open output folder",
             "Process time-lapse…", "Batch scan recordings…"}));
     QCOMPARE(actionTexts(settingsMenu),
-        QStringList({"Site and instrument…", "Configure plate solving…", "Output folder…",
+        QStringList({"Site and instrument…", "Configure plate solving…", "Gaia account…", "Output folder…",
             "Capture && storage…", "Camera support…"}));
     // Help → Acknowledgements opens the tabbed Credits & Acknowledgements dialog,
     // and Help → About embeds the BSD 2-Clause LICENSE text.
@@ -3248,6 +3277,9 @@ void UiTest::theReleaseIsShown()
         && softwareText.contains("Gemini by Google") && softwareText.contains("DeepSeek by DeepSeek"));
     QVERIFY(QFile::exists(":/docs/images/logos/claude.png") && QFile::exists(":/docs/images/logos/openai.png")
         && QFile::exists(":/docs/images/logos/gemini.png"));
+    // Feature-144: who gives the places of the stars, in the words that ESA asks for.
+    QVERIFY(QFile::exists(":/docs/images/logos/esa.png") && QFile::exists(":/docs/images/logos/cds.png"));
+    QVERIFY(softwareText.contains("ESA/Gaia/DPAC") && softwareText.contains("SIMBAD") && softwareText.contains("VizieR"));
     QVERIFY(refsText.contains("Welford (1962)") && refsText.contains("Immerkær (1996)")
         && refsText.contains("Huber (1964)") && refsText.contains("Starck, Fadili & Murtagh (2007)")
         && refsText.contains("Donoho (1995)") && refsText.contains("Lupton, Blanton")

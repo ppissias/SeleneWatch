@@ -2107,6 +2107,7 @@ The maintainer agreed to the three small corrections. They help every watch, not
 | Part | What it does | Where |
 | --- | --- | --- |
 | Name to star | Understands UCAC4, TYC, HIP, HD and Gaia DR3 numbers, proper names, and coordinates in the usual ways of writing. Asks the catalogue copies in the decided order. When one does not answer within 4 seconds, the next one is asked as well, and the first good answer counts. When no copy of Gaia answers within 20 seconds, ASTAP's star database on this computer gives the brightness and the close stars. (On the evening of 31 December 2026 Strasbourg was down, ESA answered with an error and Harvard redirected in a circle.) | `sky/star_lookup` (names, questions, answers; no network), `ui/star_lookup_client` |
+| Gaia account | Optional, wish of the maintainer on 31 December 2026, as in SpacePixels: **Settings → Gaia account…** keeps the name and the password of the observer's free account at the Gaia archive of ESA. With it, this archive is asked first, logged in, and logged out afterwards. The password is encrypted by Windows, goes to ESA only and is written nowhere else. When ESA does not accept the account, the question is asked without it and the observer is told. | `settings/gaia_account`, `ui/gaia_account_dialog` |
 | Star database of ASTAP | Moves from `simulation/` to `sky/`, because it is no longer for the simulation only | `sky/star_catalogue` |
 | Stars in a frame | Finds stars and measures their light, their place and their brightest pixel, also overexposed ones and on raw Bayer. The place of a star in a solved picture, made exact with the stars of D50 around it. | `sky/star_finder` |
 | Which one is it | Compares place and brightness. The name is only given to a star that is there, alone and about as bright as expected. Otherwise the place is shown as calculated, with the reason. | `sky/star_finder` |
@@ -2142,7 +2143,7 @@ The maintainer agreed to the three small corrections. They help every watch, not
 | 3 | Name to star | built |
 | 4 | Stars in a frame, which one it is, the mark | built. In seven fields drawn from D50 and solved by ASTAP, north and south, turned and mirrored, all 28 tried stars got their name, at most 0.4 pixels from where they were drawn. Following takes about 0.7 ms a frame |
 | 5 | **Go to…** a star | built, tried with the simulated mount; the entry follows with the window |
-| 6 | The window, the run and the files; practice | |
+| 6 | The window, the run and the files; practice | the files, the delay of a camera and the Gaia account are built; the window, the run and practice follow |
 | 7 | Guide star | |
 | 8 | Manual and other documents, whole runs with drawn stars | |
 

@@ -249,6 +249,8 @@ private slots:
     void processingTracksFrameBudgetAndRecovery();
     void processingSeparatesCameraLossAndUnpacedPlayback();
     void aRecordingKeepsTheLinesAboutGuiding();
+    void anOccultationSaysWhatIsKnown();
+    void theTermsOfTheTimeStaySeparate();
     void consecutiveRecordingsKeepTheirOwnWatch();
     void aScheduledRecordingTakesEveryFrameInItsSpan();
     void aStoppedScheduledRecordingStaysStopped_data();
@@ -339,6 +341,128 @@ void SessionRecordTest::processingSeparatesCameraLossAndUnpacedPlayback()
     QCOMPARE(monitor.reading(now).recentDrops, uint64_t{0});
     QCOMPARE(monitor.totals().budgetMs, budget);
     QCOMPARE(monitor.reading(now).mean.total, 250.0);
+}
+
+namespace {
+OccultationNote exampleNote()
+{
+    using namespace std::chrono;
+    OccultationNote note;
+    note.star.name = "UCAC4 380-168166";
+    note.star.catalogue = "Gaia DR3 6825871562325364608";
+    note.star.source = "VizieR";
+    note.star.raDeg = 325.1;
+    note.star.decDeg = -14.1;
+    note.star.year = 2016;
+    note.star.magnitude = 12.25;
+    note.star.neighbours = {{6.5, 14.2}};
+    note.predicted = sys_days{year{2026} / 12 / 31} + hours{22};
+    note.from = *note.predicted - minutes{2};
+    note.until = *note.predicted + minutes{2};
+    note.exposureSeconds = 0.08;
+    note.settings = "gain 300, 640 x 480";
+    return note;
+}
+}
+
+// Feature-144: what is known about an occultation stands beside its video from the first frame on.
+void SessionRecordTest::anOccultationSaysWhatIsKnown()
+{
+    QTemporaryDir temp;
+    std::vector<RecordingWriter::Status> ended;
+    RecordingWriter writer([&](const RecordingWriter::Status& status) { ended.push_back(status); });
+    std::mt19937 random(7);
+    RecordingWriter::Start start;
+    start.folder = temp.path();
+    start.queueBytes = 1 << 20;
+    start.occultation = exampleNote();
+    start.occultation->test = true;
+    writer.setOccultation(exampleNote()); // Nothing runs: nothing happens.
+    QVERIFY(writer.start(start, makeFrame(1, random)));
+    writer.waitIdle();
+    QTRY_VERIFY(!writer.status().name.isEmpty());
+    const QDir folder(temp.filePath(writer.status().name));
+    QTRY_VERIFY(folder.exists("occultation.txt"));
+    const QString early = contents(folder.filePath("occultation.txt"));
+    QVERIFY(early.startsWith("test: ") && early.contains("star: UCAC4 380-168166") && early.contains("star_magnitude: 12.25"));
+    QVERIFY(early.contains("6.5 arcsec away, magnitude 14.2") && early.contains("the star was not looked for in the picture"));
+    QVERIFY(!early.contains("coverage:"));
+
+    // Marked during the recording, and still a test.
+    OccultationNote marked = exampleNote();
+    marked.field = makeFrame(2, random);
+    marked.solution = StarSolution{325.1, -14.1, 1.5, 90, false};
+    marked.solvedAt = *marked.predicted;
+    marked.solvedExposure = 1;
+    marked.place = {8, 6};
+    marked.identified = true;
+    marked.compared = 12;
+    marked.seen = {{2, {8, 6}, "the other stars"}};
+    marked.exposureSeconds = 99; // The recording keeps its own.
+    writer.setOccultation(marked);
+    QVERIFY(writer.push(makeFrame(2, random)));
+    writer.stop("the scheduled end");
+    writer.waitIdle();
+    QCOMPARE(ended.size(), size_t{1});
+    QVERIFY(ended[0].occultationProblem.isEmpty());
+    const QString text = contents(folder.filePath("occultation.txt"));
+    QVERIFY2(text.contains("mark: identified") && text.contains("stars_compared: 12") && text.contains("star_in_frame: 2 x 8.0 y 6.0"), qPrintable(text));
+    QVERIFY(text.startsWith("test: ") && text.contains("ended: the scheduled end") && text.contains("add_for_the_middle_of_the_exposure_ms: -40.0"));
+    const QImage plain(folder.filePath("star.png")), withMark(folder.filePath("star_marked.png"));
+    QVERIFY(!plain.isNull() && plain.size() == withMark.size());
+    QVERIFY(plain.convertToFormat(QImage::Format_RGB32) != withMark.convertToFormat(QImage::Format_RGB32));
+
+    // Without a note nothing is added, and a later note does not make one of it.
+    start.occultation.reset();
+    QVERIFY(writer.start(start, makeFrame(1, random)));
+    writer.setOccultation(exampleNote());
+    writer.stop("done");
+    writer.waitIdle();
+    QVERIFY(!QFile::exists(QDir(temp.filePath(ended[1].name)).filePath("occultation.txt")));
+
+    // The whole time, or not.
+    const OccultationNote note = exampleNote();
+    RecordedSpan span{*note.from, *note.until, 3000, 0, {}, "the scheduled end"};
+    span.timing.meanMs = 80;
+    span.timing.maxMs = 90;
+    QVERIFY2(coverageProblem(note, span).isEmpty(), qPrintable(coverageProblem(note, span)));
+    QVERIFY(occultationText(note, span).contains("coverage: the whole time that was asked for"));
+    span.last = *note.predicted - std::chrono::seconds(1);
+    QVERIFY(coverageProblem(note, span).contains("predicted time is not in the recording") && coverageProblem(note, span).contains("ended 121.0 s early"));
+    span.last = note.until;
+    span.missing = 3;
+    span.timing.maxMs = 900;
+    QVERIFY(coverageProblem(note, span).contains("3 frames are missing") && coverageProblem(note, span).contains("longest gap is 900 ms"));
+    QVERIFY(!coverageProblem(note, {}).isEmpty());
+    span.first.reset();
+    QVERIFY(coverageProblem(note, span).contains("not known"));
+}
+
+// The PC 10 ms behind the server, 15 ms from the end of the exposure to the time of the frame,
+// 80 ms exposure: the middle of the exposure is 45 ms before the time in the file.
+void SessionRecordTest::theTermsOfTheTimeStaySeparate()
+{
+    OccultationNote note = exampleNote();
+    QVERIFY(!timeTerms(note).sumMs());
+    QVERIFY(occultationText(note, {}).contains("sum_ms: unknown"));
+    note.before = {"before", 8.0, 20.0};
+    note.after = {"after", 12.0, 30.0};
+    QVERIFY(!timeTerms(note).sumMs()); // The delay is not known, and is not taken as zero.
+    note.delay = CameraDelay{15, 2, "the middle row", note.settings, "2026-12-30"};
+    const TimeTerms terms = timeTerms(note);
+    QCOMPARE(*terms.clockMs, 10.0);
+    QCOMPARE(*terms.delayMs, -15.0);
+    QCOMPARE(*terms.exposureMs, -40.0);
+    QCOMPARE(*terms.sumMs(), -45.0);
+    QCOMPARE(terms.uncertaintyMs, 15.0 + 2.0 + 2.0);
+    const RecordedSpan done{*note.from, *note.until, 3000, 0, {}, "the scheduled end"};
+    QString text = occultationText(note, done);
+    QVERIFY2(text.contains("sum_ms: -45.0 from") && text.contains("measured with the settings of this recording") && !text.contains("NOT measured"), qPrintable(text));
+    note.settings = "gain 100, 640 x 480";
+    text = occultationText(note, done);
+    QVERIFY(text.contains("NOT measured with the settings of this recording") && text.contains("if the delay is the same with these settings"));
+    note.exposureSeconds = 0;
+    QVERIFY(!timeTerms(note).sumMs());
 }
 
 // Feature-144: what guiding did during a recording in Preview stands beside its video.

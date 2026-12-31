@@ -65,7 +65,7 @@ add_library(selenewatch_core STATIC
     src/recording/event_metadata.cpp src/recording/meteor_filter.cpp
     src/recording/metadata_text.cpp src/recording/moon_report.cpp src/recording/output_paths.cpp src/recording/batch_summary.cpp src/recording/nightly_report.cpp src/recording/report_cards.cpp src/recording/ffmpeg_video.cpp
     src/recording/flash_photometry.cpp src/recording/flash_neighbours.cpp src/recording/flash_light_curve.cpp
-    src/recording/frame_timing.cpp src/recording/recording_writer.cpp src/recording/clip_groups.cpp src/recording/report_links.cpp src/recording/spot_checks.cpp
+    src/recording/frame_timing.cpp src/recording/recording_writer.cpp src/recording/occultation_note.cpp src/display/star_mark.cpp src/recording/clip_groups.cpp src/recording/report_links.cpp src/recording/spot_checks.cpp
     src/recording/collab_hold_store.h src/recording/collab_hold_store.cpp
     src/recording/collab_recovery_checker.h src/recording/collab_recovery_checker.cpp
     src/sky/moon_position.cpp src/sky/sky_schedule.cpp src/sky/sky_exposure.cpp src/sky/equator.cpp src/sky/planet_position.cpp src/sky/target_aim.cpp
@@ -83,7 +83,7 @@ add_library(selenewatch_core STATIC
     src/timelapse/moon_size.cpp src/timelapse/timelapse_report.cpp src/timelapse/video_exporter.cpp src/timelapse/timelapse_session.cpp src/timelapse/sky_timelapse.cpp
     src/timelapse/clip_gif.cpp src/timelapse/clip_avi.cpp src/timelapse/clip_ser.cpp
     src/settings/detection_profiles.cpp src/settings/watch_settings.cpp
-    src/settings/plate_solve_settings.cpp src/settings/site_settings.cpp
+    src/settings/plate_solve_settings.cpp src/settings/site_settings.cpp src/settings/camera_delay_settings.cpp src/settings/gaia_account.cpp
     src/session/processing_monitor.cpp src/session/polar_sequence.cpp src/session/goto_run.cpp
     src/session/session.cpp src/session/blip_injector.cpp src/session/clock_check.cpp src/session/session_end.cpp
     src/session/frame_stabilizer.cpp
@@ -103,7 +103,7 @@ target_link_libraries(selenewatch_core PUBLIC Qt6::Core Qt6::Gui)
 target_link_libraries(selenewatch_core PRIVATE opencv_world CFITSIO::cfitsio)
 add_dependencies(selenewatch_core selenewatch_version)
 if(WIN32)
-    target_link_libraries(selenewatch_core PRIVATE winmm ws2_32 version)
+    target_link_libraries(selenewatch_core PRIVATE winmm ws2_32 version crypt32)
     set(_timelapse_copy_cmds
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:opencv_world>" "${CMAKE_CURRENT_BINARY_DIR}"
     )
@@ -300,7 +300,7 @@ add_library(selenewatch_ui STATIC
     src/ui/batch_scan_dialog.h src/ui/batch_scan_dialog.cpp
     src/ui/display_panel.h src/ui/display_panel.cpp src/ui/guiding_panel.h src/ui/guiding_panel.cpp
     src/ui/histogram_panel.h src/ui/histogram_panel.cpp src/ui/histogram_plot.h src/ui/histogram_plot.cpp src/ui/timelapse_panel.h src/ui/timelapse_panel.cpp
-    src/ui/star_lookup_client.h src/ui/star_lookup_client.cpp
+    src/ui/star_lookup_client.h src/ui/star_lookup_client.cpp src/ui/gaia_account_dialog.h src/ui/gaia_account_dialog.cpp
     src/ui/lunar_atlas_client.h src/ui/lunar_atlas_client.cpp src/ui/lunar_atlas_panel.h src/ui/lunar_atlas_panel.cpp
     src/ui/preview_widget.h src/ui/preview_widget.cpp
     src/ui/session_end_dialog.h src/ui/session_end_dialog.cpp src/ui/site_dialog.h src/ui/site_dialog.cpp
@@ -352,7 +352,9 @@ qt_add_resources(selenewatch_ui "acknowledgements" PREFIX "/" FILES
     LICENSE
     docs/images/logos/claude.png
     docs/images/logos/openai.png
-    docs/images/logos/gemini.png)
+    docs/images/logos/gemini.png
+    docs/images/logos/esa.png
+    docs/images/logos/cds.png)
 qt_add_resources(selenewatch_ui "icons" PREFIX "/" FILES
     icons/selenewatch-16.png icons/selenewatch-32.png
     icons/selenewatch-48.png icons/selenewatch-256.png)
