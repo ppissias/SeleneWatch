@@ -12,7 +12,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Keep the Moon in the picture on alt-azimuth mounts with small, checked GoTos of at most 2 arc-minutes. Waiting for a tester; the first step measures how precisely such a mount moves. |
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Built with [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch): the prompt for a question. Proposal: commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
 | Future enhancements | [Feature-136 — Export a flash candidate for the LIF website](#feature-136--export-a-flash-candidate-for-the-lif-website) | **Proposed.** Review one candidate in SeleneWatch and save its original frames, pictures, analysis and LIF form data in a ZIP for manual upload. Confirm the import rules with LIF. |
-| Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Proposed, for planets only.** First a smooth picture of a planet and its moons in **Process time-lapse**, then a second, longer exposure for the moons in each interval. [Three decisions are open](#open-decisions). |
+| Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Part A approved on 31 December 2026, for planets only.** First a smooth picture of a planet and its moons in **Process time-lapse**, then a second, longer exposure for the moons in each interval. Part A is decided. [Two decisions are open for part B](#open-decisions). |
 | Future enhancements | [Feature-143 — Go to the Moon and the planets](#feature-143--go-to-the-moon-and-the-planets) | **Built, waiting for a real mount.** One button for the Moon, Jupiter, Saturn, Uranus and Neptune: solve, one Sync, slew, and correct until the target is near the middle. |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
@@ -1090,7 +1090,12 @@ Read structured values from saved records for both the report and the exporter. 
 - **For planets only,** to keep it simple. The Moon and its earthshine are not part of it.
 - **Guiding goes on during the long exposure,** on the middle of the overexposed disk.
 
-**The maintainer's view on 31 December 2026:** planets are captured with high gain and very short exposures, also Uranus. On Saturn and Jupiter this leaves the moons barely visible, so a second exposure is worth trying.
+**Decided by the maintainer on 31 December 2026:**
+
+- **The planet is captured as usual,** with high gain and a very short exposure, also Uranus. The second exposure is for the moons.
+- **Part A is built first, part B after it.** Part B uses the same gain for both exposures, and at most 0.9 s for the long one.
+
+**Wishes of the maintainer for part B, 31 December 2026:** short and long exposures take turns in each interval, guiding pauses while the exposure changes, a helper measures whether the planet and a chosen moon are well exposed, and detail on a moon is kept where there is any.
 
 **The plan in short.** Two parts. The first is useful by itself.
 
@@ -1144,6 +1149,8 @@ Joining two exposures is not what makes a picture look unnatural. The display of
 
 *How much brighter the picture becomes again, going outwards from the planet. "Today" is the program's own code with **Outer gain** 20 and **Outer asinh (moons)** 200. "New" is a trial outside the program with the same strength. The recordings are averages of 118 to 150 frames of the maintainer's.*
 
+**A bright moon keeps its detail.** The strong stretch would turn Ganymede into an even white dot. So a moon that is bright enough to be seen in the planet's own stretch is lifted as a whole, by one factor for the spot. On a drawn Ganymede with a dark side, the contrast in the stack was 34%. It stayed at 33%, and was 0% with the stretch for each pixel. Such a moon also looks smaller, so the brightness from which this begins is tuned on the recordings. Fainter moons are lifted for each pixel, as in the table.
+
 In the window this is one checkbox in **Dual-region**, **Remove the planet's glow**, on for new **Planet** sessions.
 
 **2. No flicker from the seeing.** **Match planet brightness** compares the median brightness of the disk. Seeing spreads the light of a small disk and lowers this value, so a sharp and a blurred stack get different factors, and the moons flicker. *New:* compare the total light of the planet inside one fixed area. Seeing hardly changes that.
@@ -1180,6 +1187,31 @@ Planets are captured with short exposures because short frames freeze the seeing
 - **Uranus:** the second exposure matters most here. For a 200 mm telescope at 0.39″ per pixel, one exposure of 50 ms at gain 50 gives 6 for Titania, 4 for Ariel, 2 for Umbriel and 1 for Miranda. A second one of 0.9 s at the same gain gives 68, 47, 27 and 6. This is a calculation; no real pair of exposures exists yet.
 - **More short frames hardly help.** The fixed pattern of the camera is the same in each of them and adds up with the light. A long frame puts far more light on top of the same pattern.
 
+#### Which moons can show detail
+
+| Moon | Size in the sky | What it can show |
+| --- | ---: | --- |
+| Ganymede, Callisto | 1.6″, 1.5″ | Dark and bright areas, with a large telescope and very good seeing. Ganymede has been [mapped with an 11-inch telescope](https://www.space.com/17782-jupiter-moon-ganymede-amateur-astronomy.html). |
+| Io, Europa | 1.1″, 1.0″ | At best a small disk |
+| Titan | 0.8″ | At best a tiny disk |
+| Rhea, Titania, Oberon, Triton | 0.1 to 0.2″ | Always a point |
+
+*Sizes calculated for the distances around the end of 2026. A 200 mm telescope separates about 0.6″, a 280 mm telescope about 0.4″.*
+
+- **Detail needs the planet's own exposure.** By the JPL figures, the surface of Ganymede is almost as bright as that of Jupiter (5.8 and 5.5 magnitudes per square arc-second), Callisto's is about a quarter of it. So with a long focal length the short exposure already fits, and the long one burns these moons out. Combining then takes them from the short stacks, as it does for every burnt-out place.
+- **Points have no detail to lose,** so a longer exposure costs nothing there.
+
+#### Finding the two exposures
+
+A helper in the time-lapse panel, for the **Planet** preset in Preview. It measures and shows. It changes the camera only when the observer presses a button.
+
+1. **Planet.** SeleneWatch finds the planet itself and shows its brightest part as a share of the range, for example "48%, aim 50 to 75%", and the exposure that would give 70%. **Use** sets it.
+2. **Moons.** **Try long exposure** switches Preview to it. The observer clicks a moon. SeleneWatch averages the frames of a few seconds and says one of three things: **burnt out**, with a shorter exposure to try; **clear**, with its signal-to-noise; or **too faint**, with a longer exposure to try, or that 0.9 s is not enough.
+
+For a faint moon the histogram is the wrong measure. In the calculation above, Titania fills only 1% of the range in 0.9 s and is still very clear in the stack. So a moon is never called underexposed because of the histogram. The helper speaks of a spot, because a star or a hot pixel looks the same.
+
+It uses what **Measure → Area** has today: `areaHistogram()` with its share of burnt-out samples, the band that marks an aim, and clicks on the picture. New are the measurement of a spot and the search for the planet, which is the one of part A.
+
 #### The capture
 
 Each interval has two time slots with a wait after each:
@@ -1194,9 +1226,11 @@ short burst   wait   long burst    wait    …   next interval
 3. The long burst keeps all its frames, up to 200. The sharpness of a burnt-out disk says little.
 4. The time-lapse asks for the short exposure again.
 
+**One pair of bursts in each interval.** Each change of the exposure costs a wait. With the times above, one pair takes 41 s, of which 6 s are waits. Three shorter pairs with the same light take 52 s, of which 17 s are waits. An observer who wants more pairs chooses a shorter interval. With a long exposure of 30 ms for Jupiter, bursts of 10 s and 5 s fit into 18 s.
+
 Only two new controls: **Long exposure** and its **Capture window**. The panel shows the shortest possible interval, here 41 s. Short stacks stay in `stacks/`, long ones go to `stacks_long/`, and `timelapse.txt` names the exposure of each. The gain is the same for both. The best long exposure depends on the planet: 0.9 s for Uranus, less for Saturn.
 
-**The long exposure is limited to 0.9 s.** For the moons of Uranus this gives about a third less than 2 s on an ASI120MM, and it avoids three problems: QHY cameras restart their video from 1 s on, the lock is given up after 2 s without a match, and guiding needs three measurements within 3 s.
+**The long exposure is limited to 0.9 s.** For the moons of Uranus this gives about a third less than 2 s on an ASI120MM, and it avoids three problems: QHY cameras restart their video from 1 s on, the search for a lost lock starts after 2 s without a match, and guiding needs three measurements within 3 s.
 
 **Changes in the code**
 
@@ -1245,7 +1279,9 @@ The same calculation on drawn disks, with the lock taken at the short exposure:
 
 Guiding corrects only beyond its **Tolerance**, 3% of the picture's shorter side at the start: 14 pixels in a picture of 480 rows. All of these errors are smaller. In a very small region of interest a bright moon could matter.
 
-**One area for each exposure.** The lock keeps the area of the short exposure and learns that of the long one from its first frames after the wait, close to the last known place. The check goes on catching clouds and a disk at the edge of the picture. Frames in the waits can be used too, because the place does not depend on the exposure.
+**One area for each exposure.** The lock keeps the area of the short exposure and learns that of the long one from its first frames after the wait, close to the last known place. The check goes on catching clouds and a disk at the edge of the picture.
+
+**Guiding pauses during the waits.** No correction is sent and no frame is judged while the exposure changes, so the lock is not counted as lost. Then guiding goes on by itself with the same lock. The observer does nothing.
 
 A lock on surface detail, such as a box drawn on a part of a planet, does not survive burning out. With such a lock the time-lapse does not start with two exposures while guiding is on, and says why.
 
@@ -1275,11 +1311,10 @@ A lock on surface detail, such as a box drawn on a part of a planet, does not su
 
 ### Open decisions
 
-These are recommendations until the maintainer decides them, before any code is written.
+These are recommendations until the maintainer decides them. They concern part B only.
 
-1. **Is part A built first?** Recommended: yes. Part B needs it, and it already helps with Titan and the moons of Jupiter. **Match planet brightness** and the alignment change for everyone, without a switch.
-2. **Is part B built right after it,** without a test with one exposure? Recommended: yes.
-3. **Is part B kept to the same gain and at most 0.9 s?** Recommended: yes, for the first version.
+1. **Does the helper only show, and change the camera only when a button is pressed?** Recommended: yes, as in **Get ready**.
+2. **Is there one pair of bursts in each interval?** Recommended: yes.
 
 ### Acceptance
 
@@ -1293,6 +1328,7 @@ These are recommendations until the maintainer decides them, before any code is 
 **Part B**
 
 - With one exposure, the saved files, the log and the settings are the same as before.
+- The helper, on drawn planets with moons: it finds the planet, names a burnt-out spot as burnt out, and does not call a clear spot too faint.
 - With a fake camera of each family that delivers old frames after a change, no frame of the wrong exposure reaches a stack.
 - Every FITS file carries the exposure, the gain and the times of its own burst.
 - **Stop**, a camera that is unplugged, a refused exposure and closing the program are tried in both bursts and in both waits. The observer's exposure comes back whenever the camera still answers.
