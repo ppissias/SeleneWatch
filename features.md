@@ -14,7 +14,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-136 — Export a flash candidate for the LIF website](#feature-136--export-a-flash-candidate-for-the-lif-website) | **Proposed.** Review one candidate in SeleneWatch and save its original frames, pictures, analysis and LIF form data in a ZIP for manual upload. Confirm the import rules with LIF. |
 | Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Built, for planets only:** a smooth picture of a planet and its moons in **Process time-lapse**, a second, longer exposure for the moons in each interval, and a helper that finds the two exposures. **Open:** [an evening with a real planet](#work-plan-for-part-b). |
 | Future enhancements | [Feature-143 — Go to the Moon and the planets](#feature-143--go-to-the-moon-and-the-planets) | **Built, waiting for a real mount.** One button for the Moon, Jupiter, Saturn, Uranus and Neptune: solve, one Sync, slew, and correct until the target is near the middle. |
-| Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **Proposed.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Waits for the test of Feature-143 on a real mount; measuring the delay of the cameras can start before. |
+| Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **Proposed, reviewed and commented; two decisions open.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Waits for the test of Feature-143 on a real mount; measuring the delay of the cameras can start before. |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -1658,7 +1658,7 @@ Found while testing, and corrected:
 
 ## Feature-144 — Asteroid occultations: go to the star, know it, and time it
 
-**Status: proposed on 31 December 2026. No code has been written.** It builds on **Go to…** ([Feature-143](#feature-143--go-to-the-moon-and-the-planets)), so it waits for the test of that feature on a real mount.
+**Status: proposed on 31 December 2026. No code has been written.** It builds on **Go to…** ([Feature-143](#feature-143--go-to-the-moon-and-the-planets)), so it waits for the test of that feature on a real mount. [An independent review](#independent-review-of-feature-144-31-december-2026) and [comments on it](#comments-on-the-independent-review-31-december-2026) follow at the end. Where they differ from the proposal, the comments are newer.
 
 An asteroid passes in front of a star, and the star disappears for some seconds. Where and when is predicted. The observer has to point at the right star, record it with trustworthy times, and measure the video afterwards.
 
@@ -1715,6 +1715,8 @@ The database of ASTAP has positions and brightness but **no names**. So the name
 - **The services can be down.** So SeleneWatch asks the same copies in the same order as SpacePixels: for names SIMBAD in South Africa, at Harvard and in France; for Gaia VizieR in France, ESA, Heidelberg, and VizieR at Harvard and in South Africa. A UCAC4 number, which SpacePixels does not need, goes to the three copies of VizieR. On 31 December 2026 only Heidelberg and the two in South Africa answered, and that was enough. The star is looked up before the evening, and coordinates always work.
 
 ### Guiding on stars
+
+*Corrected on 31 December 2026: a small box on a neighbouring star works with the present lock, so no new one is needed. See [Two mistakes in the proposal](#two-mistakes-in-the-proposal).*
 
 **The present lock cannot do this.** Tried with drawn stars, seven in a picture of 1280 × 960 pixels, 25 frames for each value:
 
@@ -1901,6 +1903,78 @@ Reviewed against the current code at `236a3d5`, [PROJECT_DESCRIPTION.md](PROJECT
 4. **Star guiding only if real nights show the need (Work plan step 4):** Try unguided 4-minute recordings first; if guiding is added, share centroid code with `StarDriftTracker`, support 1–2 neighbours, and keep anchors fixed (#8).
 
 *Review scope: read Feature-144 and the current source at `236a3d5` with field-density and data-rate calculations. No live camera, mount, online catalogue query, or PyMovie/Tangra import was executed.*
+
+### Comments on the independent review (31 December 2026)
+
+*By Claude Code, who wrote the proposal. Each point was compared with the code at `2818a2a`, and some were tried with small programs outside the repository. Drawn stars only; no camera, no mount. No code of SeleneWatch was changed.*
+
+**In short:** the review is good, and most of it should be kept. It found a real fault in the QHY code, a wrong piece of advice about the clock and a simpler way to record. Some parts are not needed, or not as written. It also led to two mistakes in the proposal itself.
+
+| Point | Keep? | Comment |
+| --- | --- | --- |
+| 1. QHY frame times | **Yes, and now** | Confirmed. The wait of 2 ms in [qhy_source.cpp](src/cameras/qhy_source.cpp) lasted 15.8 ms (median) on the maintainer's PC, and 2.2 ms with the fine timer. So a frame can be stamped up to 16 ms late, at random. This concerns the times of flashes too, not only occultations. Measured in a small program, not with the camera. |
+| 2. The delay depends on the settings | **Yes, but simpler** | Right, and *camera and format* in the table of the proposal was too short. No collection of calibrations and no row formula at first: measure with the settings of the evening, save these settings beside the value, and write "not measured with these settings" when they differ. |
+| 3. Meinberg and the clock warning | **Yes** | Confirmed in [metadata_text.cpp](src/recording/metadata_text.cpp): when Windows' time service does not run, SeleneWatch advises to start it. [Meinberg writes](https://www.meinbergglobal.com/english/info/ntp-w32time.htm) that its installer will probably have switched that service off. Asking Meinberg's program with `ntpq` can be left out: our own comparison with a time server already measures the error. The proposal also contradicted itself. *Nothing needs the internet* is true for the star, not for the clock check. |
+| 4. GPS light instead of a USB light | **Yes** | The USB idea of the proposal is dropped. But the measurement is not free of work: somebody has to find the frame and the row in which the light goes on, and to subtract the clock error of that moment. A small script outside SeleneWatch is enough. Writing each term with its sign into the text file is right. |
+| 5. Record in Preview, not in Monitoring | **Yes, the best idea of the review** | Confirmed: a schedule runs only in Monitoring, and starting that reopens a live camera and ends the guiding. In Preview no session ends when guiding stops, so the exception in the proposal is not needed. One reason does not hold: flash detection runs in Preview as well, it only saves nothing by itself. |
+| 5b. Guide pulses during a recording in Preview | **Yes** | Confirmed, and it is so today: the pulses are logged only while Monitoring. Evidence rule 9 wants each one logged. |
+| 6. From the long exposure to the short one | **Partly** | Keep: use the last solved picture for the mark, measure the star in **single** frames, say from which exposure each saved picture is. Later: moving the mark when the picture is cropped. Both cameras of the maintainer have 1280 × 960 pixels, which is 25 MB a second at 10 frames, so nobody has to crop for speed. Until then a change of the size asks for a new solve. |
+| 7. Star data | **Mostly** | Keep: move `StarCatalogue` to `src/sky/`, count the star's own motion from one catalogue to the next, ask only for neighbours that are bright enough to matter, and mark a star without **Go to…**. The full matrix of the solver is not needed: its distortion is not in there either, and the mark can snap to the star that is nearest to the calculated place. |
+| 7b. Pasted coordinates as the main way | **No** | The maintainer has decided on the name and the catalogue copies of SpacePixels. Both fields stand in the same window, and coordinates work without internet, as proposed. If both are given, SeleneWatch compares them. That is the best protection against a typing error. |
+| 8. Few neighbours, and the star tracker | **Yes** | See below. The proposal had overlooked [StarDriftTracker](src/session/star_drift_tracker.h). |
+| 8b. Guiding only after several nights without it | **No change needed** | The maintainer wants guiding as a recommendation. It is the last step of the plan already. The estimated drift of a few to 20 pixels leaves out the periodic error of the mount, which can be larger. |
+| 9. Colour cameras in PyMovie | **Keep the test, no special work** | PyMovie does treat raw colour frames as mono; its source code says so. But calculated for a star that moves by 2 pixels, its brightness changes by only 0.05% when the star is 3 pixels wide, by 4.6% at 2 pixels and by 22% at 1.5 pixels. So it matters only for very sharp stars, at a short focal length. |
+
+#### How many neighbours are there?
+
+Counted in D50, in 120 fields within 10° of the ecliptic, where the asteroids are, for the 1280 × 960 pixels of 3.75 µm:
+
+| Focal length | Stars brighter than 13: none | 1 or 2 | 3 or more |
+| ---: | ---: | ---: | ---: |
+| 1000 mm | 7% | 33% | 59% |
+| 1260 mm | 20% | 35% | 43% |
+| 2350 mm | 60% | 33% | 5% |
+
+So the review is right that three neighbours are often not there. At 2350 mm there is mostly none at all. This is one more reason for a focal reducer.
+
+Its number of 10 to 50 faint Gaia stars within 20″ is right for Sagittarius only. Asked from Gaia at one place each: 19 and 106 in Sagittarius, about 3 in Taurus and in Gemini, 1 in Scorpius, 0.3 in Leo. The brightness limit is right all the same.
+
+#### Two mistakes in the proposal
+
+**1. "The present lock cannot do this" is wrong.** Only boxes of 40 pixels and more had been tried. With a box of 10 × 10 pixels the present lock holds one star within 0.1 pixels when its peak is 20 times the noise. At 12 times the noise it was refused in about half of the tries.
+
+What happens when that star disappears for 5 or 30 seconds, tried with the lock of the guider:
+
+| Peak over the noise | No other star within 64 pixels | Another star 40 pixels away |
+| ---: | --- | --- |
+| 20 and 50 | The lock pauses while it is gone, and is back on the star after 0.6 s | **On the wrong star in all 24 tries** |
+
+So the rule stays: do not guide on the star that will be occulted. But **no new lock is needed.** A small box on one bright neighbour does it with the present guider. The calibration on such a star has not been tried.
+
+**2. The mark does not need a new lock either.** `StarDriftTracker`, which the sky watch uses, was run for 4 minutes with a drift and a target that was gone for 5 seconds:
+
+| Neighbours besides the target | Result |
+| ---: | --- |
+| 3 or 5, peak 20 times the noise | Held in 2397 of 2400 frames, also while the target was gone. Error at most 0.2 pixels. |
+| 2 | Lost when the target disappears, and 15 pixels wrong afterwards |
+| 1 | Never holds |
+
+The review expects its reference to wander within 4 minutes, because it replaces stars. In this test it did not. With fewer than 3 neighbours the mark is hidden while the target is gone, and is shown again when a star is back at its place.
+
+#### What would change in the plan
+
+1. **Before the feature, useful for flashes as well:** the wait in the QHY code, the advice about the clock, and the guide pulses of a recording in Preview.
+2. **Two tests without new code:** one mono and one colour video opened in PyMovie and in Tangra, and the delay of both cameras measured with a GPS light. The ZWO camera of the maintainer is a USB 2 model. Camilleri calls USB 2 cameras unsuitable for *estimating* the delay, so it has to be measured.
+3. **The star:** name or coordinates, **Go to…** or a single solve, the mark with `StarDriftTracker`, the two pictures.
+4. **The recording:** a schedule that also runs in Preview, with a clock check before and after.
+5. **Guiding:** the present guider with a small box on a bright neighbour. SeleneWatch could suggest which one.
+
+*Another way to get the time, from the [IOTA primer](https://occultations.org/documents/OccultationObservingPrimer.pdf):* the GPS light flashes into the telescope shortly before and after the event, within the same recording. PyOTE takes the times of these flashes and calculates the time of each frame between them. Then neither the clock of the PC nor a saved delay matters, and SeleneWatch has nothing to build. The primer calls the results acceptable, not perfect.
+
+#### For the maintainer to decide
+
+- Shall the recording of an occultation run in Preview (point 5)?
+- Shall the three small corrections of step 1 be made now, before the feature?
 
 ## Ideas not yet proposed
 
