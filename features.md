@@ -1742,7 +1742,7 @@ So two things must be known: how wrong the clock of the PC is, and how long the 
 | The same camera without GPS, PC clock set by NTP | About 15 ms off, but steady: scatter 0.7 ms (same paper) |
 | PC clock set by a good NTP program | About 5 to 10 ms ([Camilleri, 2026](https://occultations.org.nz/meetings/TTSO20/Camilleri%20NTP%20for%20Occultations.pdf)) |
 | Camera delay measured with a light that flashes by GPS | 7.4 ms, scatter 0.5 ms over 9 hours and 27,042 flashes (same talk) |
-| Nothing checked | One station was up to 2.5 s off, and nobody could correct it ([SEXTA, 2015](https://arxiv.org/pdf/1503.05705)) |
+| Times not verified, during the occultation that showed the rings of Chariklo | Two stations side by side differed by 1.6 s. Another one had an error that nobody could determine, so its data were not used ([SEXTA, 2015](https://arxiv.org/pdf/1503.05705)). |
 
 What follows from this:
 
