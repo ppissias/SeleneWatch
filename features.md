@@ -1710,8 +1710,9 @@ The database of ASTAP has positions and brightness but **no names**. So the name
 
 - **Against a wrong star.** The answer is shown before it is used. After the slew it must agree with the picture: the solved picture says which pixel the star is on, and there must be a star of about the right brightness. The star of the example is in D50 too, 0.8″ from its UCAC4 place. That is its own motion since the year 2000.
 - **The star's own motion** counts. Gaia gives the place for 2016 and the motion. The places in D50 are for 2025 (checked with two fast stars) and are stored in steps of less than 0.1″.
-- **D50 is not complete in crowded fields.** It holds about 5000 stars in a square degree at most. A missing neighbour is no proof that there is none, so close neighbours are asked from Gaia together with the name.
-- **The services can be down.** On this day the French servers of SIMBAD and VizieR, their American mirrors, the Gaia archive of ESA and the one in Heidelberg gave no usable answer. A mirror in South Africa did. So SeleneWatch tries several, as SpacePixels does, the star is looked up before the evening, and coordinates always work.
+- **The field is not downloaded.** SpacePixels fetches all Gaia stars of a picture, because it needs exact places, colours and names for hundreds of them. Here one small question is enough: the star itself and what is within 20″ of it. All other stars come from D50, which is already on the PC. A picture of 13.1′ × 9.8′ had 93 to 182 of its stars at four places in the sky.
+- **Why the 20″ are asked.** D50 holds about 5000 stars in a square degree at most, so in crowded fields a close neighbour can be missing there. A neighbour that melts into the star would make the drop in brightness look smaller.
+- **The services can be down.** So SeleneWatch asks the same copies in the same order as SpacePixels: for names SIMBAD in South Africa, at Harvard and in France; for Gaia VizieR in France, ESA, Heidelberg, and VizieR at Harvard and in South Africa. A UCAC4 number, which SpacePixels does not need, goes to the three copies of VizieR. On 31 December 2026 only Heidelberg and the two in South Africa answered, and that was enough. The star is looked up before the evening, and coordinates always work.
 
 ### Guiding on stars
 
@@ -1770,10 +1771,11 @@ What follows from this:
 - **The camera delay is to be measured,** so that the real time of the exposure is known.
 - **Other programs measure the video,** at least in the beginning.
 - **It must stay easy:** choose the star, go there, record.
+- **The same catalogue copies as in SpacePixels.**
 
 ### Open questions on Feature-144
 
-- How large is the delay of the observer's cameras, and does one of them have a GPS receiver?
+- How large is the delay of the observer's cameras? The maintainer's QHY has no GPS receiver, so the way is a good NTP program and a measured delay.
 - How faint can a star be with the observer's telescope at 10 frames a second?
 - The solver needs seconds of exposure, and at 2000 mm it mostly failed in the [simulation of Feature-143](#can-the-stars-be-solved-at-a-long-focal-length). Is a focal reducer needed?
 
