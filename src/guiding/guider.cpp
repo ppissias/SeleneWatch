@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <exception>
 #include <utility>
 #include <vector>
@@ -978,6 +979,7 @@ void Guider::handleMountRequests(Requests& requests, bool recording)
     }
     GuideController::Settings settings;
     settings.tolerancePixels = tolerance_;
+    if (fastPulses_.load() && !recording) settings.maxGuideSpeedPixelsPerFrame = std::numeric_limits<double>::infinity();
     settings.giveUpPixels = giveUpTolerance_;
     settings.gain = gain_;
     settings.maxPulseMs = maxPulseMs_;

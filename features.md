@@ -14,7 +14,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-136 — Export a flash candidate for the LIF website](#feature-136--export-a-flash-candidate-for-the-lif-website) | **Proposed.** Review one candidate in SeleneWatch and save its original frames, pictures, analysis and LIF form data in a ZIP for manual upload. Confirm the import rules with LIF. |
 | Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Built, for planets only:** a smooth picture of a planet and its moons in **Process time-lapse**, a second, longer exposure for the moons in each interval, and a helper that finds the two exposures. **Open:** [an evening with a real planet](#work-plan-for-part-b). |
 | Future enhancements | [Feature-143 — Go to the Moon and the planets](#feature-143--go-to-the-moon-and-the-planets) | **Built, waiting for a real mount.** One button for the Moon, Jupiter, Saturn, Uranus and Neptune: solve, one Sync, slew, and correct until the target is near the middle. |
-| Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **Decided on 31 December 2026 and [being built](#the-design-that-is-built).** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Waits for the test of Feature-143 on a real mount; measuring the delay of the cameras can start before. |
+| Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **[Built](#the-design-that-is-built), waiting for a real star.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Open: a night with a real mount and star, the delay of the cameras, and a video opened in PyMovie and Tangra. |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -1658,7 +1658,7 @@ Found while testing, and corrected:
 
 ## Feature-144 — Asteroid occultations: go to the star, know it, and time it
 
-**Status: the maintainer decided on 31 December 2026 to build it, with what is best from the reviews. [The design that is built](#the-design-that-is-built) at the end is what counts.** The sections before it are the proposal and its history. **Go to…** ([Feature-143](#feature-143--go-to-the-moon-and-the-planets)), which it uses, still waits for its test on a real mount. [An independent review](#independent-review-of-feature-144-31-december-2026) and [comments on it](#comments-on-the-independent-review-31-december-2026) follow at the end. Where they differ from the proposal, the comments are newer.
+**Status: built on 31 December 2026, with what is best from the reviews, and waiting for a real star. [The design that is built](#the-design-that-is-built) at the end is what counts.** The sections before it are the proposal and its history. **Go to…** ([Feature-143](#feature-143--go-to-the-moon-and-the-planets)), which it uses, still waits for its test on a real mount. [An independent review](#independent-review-of-feature-144-31-december-2026) and [comments on it](#comments-on-the-independent-review-31-december-2026) follow at the end. Where they differ from the proposal, the comments are newer.
 
 The [second review](#second-review-of-feature-144-31-december-2026) tests the revised plan.
 
@@ -2111,7 +2111,7 @@ The maintainer agreed to the three small corrections. They help every watch, not
 | Star database of ASTAP | Moves from `simulation/` to `sky/`, because it is no longer for the simulation only | `sky/star_catalogue` |
 | Stars in a frame | Finds stars and measures their light, their place and their brightest pixel, also overexposed ones and on raw Bayer. The place of a star in a solved picture, made exact with the stars of D50 around it. | `sky/star_finder` |
 | Which one is it | Compares place and brightness. The name is only given to a star that is there, alone and about as bright as expected. Otherwise the place is shown as calculated, with the reason. | `sky/star_finder` |
-| The mark stays on the star | Compares the stars of each frame with those of the solved picture. So nothing can creep, and after a cloud the field has to be recognised again, by at least three stars, before the mark is back. A short exposure shows fewer stars than the solved picture: one other star is enough to go on, and with none the mark waits at its place for 15 seconds. | `sky/star_finder` |
+| The mark stays on the star | Compares the stars of each frame with those of the solved picture. So nothing can creep, and after a cloud the field has to be recognised again, by at least three stars, before the mark is back. A short exposure shows fewer stars than the solved picture: one other star is enough to go on, and with none the mark waits at its place for 15 seconds. When the observer makes the camera's region smaller, the field is recognised there in the same way: in 40 drawn regions the name never went to a wrong place, and only two regions with fewer than five stars were not recognised. | `sky/star_finder` |
 | Go to… | One more target: the chosen star. The picture that was solved last also gives the mark. | `sky/target_aim`, `session/goto_run`, `ui/goto_dialog` |
 | Recording in Preview | The schedule can belong to Preview. It then ends with that Preview, visibly. A running recording has its own end. | `session/session` |
 | Clock | Compared with the time server shortly before and right after the recording, whatever the setting for a watch is | `session/session` |
@@ -2131,7 +2131,7 @@ The maintainer agreed to the three small corrections. They help every watch, not
 | S1, the neighbour gets the name | Overexposed stars are found too, and the name needs place and brightness. |
 | S2, a new lock has a new zero | Does not arise: the stars are compared with the solved picture itself. |
 | G1, guiding can be refused | The limit of 0.25 pixels a frame protects the flash search. With a guide star of this window nothing is searched, so it does not apply. Guiding is offered with every watch while the window is open. Boxes: 10 pixels, 16 on raw Bayer. |
-| G2, guiding changes to the target | SeleneWatch offers only a guide star that has no other star within the 64 pixels in which the lock searches. When there is none, it says so. |
+| G2, guiding changes to the target | SeleneWatch offers only a guide star that is at least twice as bright as every other star within the 64 pixels in which the lock searches, and never one with the target there. When there is none, it says so. The first rule, no star with 3% of its light, refused all stars of a rich field. Measured with drawn clouds that let 2% to 30% of the light through: a neighbour four times as bright took the lock over in 25 of 48 passages, one as bright as the guide star or fainter in none of 240. |
 
 **Practice.** With the simulated camera and its stars, the star disappears for 5 seconds at the predicted time. Everything is marked as simulated.
 
@@ -2142,10 +2142,10 @@ The maintainer agreed to the three small corrections. They help every watch, not
 | 2 | Schedule in Preview with its own end, steady times in `frames.txt` | built |
 | 3 | Name to star | built |
 | 4 | Stars in a frame, which one it is, the mark | built. In seven fields drawn from D50 and solved by ASTAP, north and south, turned and mirrored, all 28 tried stars got their name, at most 0.4 pixels from where they were drawn. Following takes about 0.7 ms a frame |
-| 5 | **Go to…** a star | built, tried with the simulated mount; the entry follows with the window |
-| 6 | The window, the run and the files; practice | the files, the delay of a camera and the Gaia account are built; the window, the run and practice follow |
-| 7 | Guide star | |
-| 8 | Manual and other documents, whole runs with drawn stars | |
+| 5 | **Go to…** a star | built, tried with the simulated mount |
+| 6 | The window, the run and the files; practice | built. In a recording of a drawn field with frames of 0.1 s, the star was gone from 0.9 s before to 1.1 s after the predicted time, as it was drawn |
+| 7 | Guide star | built, tried with drawn stars. A box of 10 pixels in mono and 16 in raw colour frames held a wandering, twinkling star to 0.12 pixels or better while the star of the event was gone. Calibration and guiding were tried in the real window with the mount simulator of ASCOM |
+| 8 | Manual and other documents, whole runs with drawn stars | built. `recordsAnOccultation` goes the whole way in the real window with ASTAP and the mount simulator of ASCOM: a slew of 65° to the star, its name, a guide star, calibration, guiding, and a recording of 24 s with 384 frames and no loss |
 
 **Waiting for the observer:** a video opened in PyMovie and Tangra, the delay of both cameras with a GPS light, a real star at night.
 

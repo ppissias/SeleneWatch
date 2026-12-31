@@ -1,7 +1,9 @@
+#include "guiding/lock_tracker.h"
 #include "sky/star_finder.h"
 #include "sky/star_lookup.h"
 
 #include <QtCore/QElapsedTimer>
+#include <QtCore/QRect>
 #include <QtTest/QTest>
 
 #include <algorithm>
@@ -87,6 +89,19 @@ FramePtr draw(const Field& field, QPointF shift = {}, double turnDeg = 0, unsign
     return frame;
 }
 
+// What the camera delivers when only a part of its sensor is read.
+FramePtr region(const Frame& whole, QRect cut)
+{
+    auto frame = std::make_shared<Frame>(whole);
+    frame->width = cut.width();
+    frame->height = cut.height();
+    frame->data.resize(frameBytes(cut.width(), cut.height(), whole.format));
+    const size_t pixel = whole.data.size() / (size_t(whole.width) * whole.height);
+    for (int y = 0; y < cut.height(); ++y)
+        std::copy_n(whole.data.begin() + ptrdiff_t(pixel * (size_t(cut.y() + y) * whole.width + cut.x())), pixel * cut.width(), frame->data.begin() + ptrdiff_t(pixel * y * cut.width()));
+    return frame;
+}
+
 QPointF native(const Drawn& star, QPointF shift = {}) { return QPointF{kWidth / 2.0 + star.x, kHeight / 2.0 + star.y} + shift; }
 double apart(QPointF a, QPointF b) { return std::hypot(a.x() - b.x(), a.y() - b.y()); }
 
@@ -162,9 +177,14 @@ private slots:
     void theMarkStaysWhileTheStarIsGone_data();
     void theMarkStaysWhileTheStarIsGone();
     void afterACloudTheFieldIsRecognised();
+    void aSmallerRegionKeepsTheMark();
     void anotherFieldIsNotTaken();
     void withFewStarsTheMarkIsStillKept();
     void itIsFastEnough();
+    void theGuideStarIsBrightAndAlone();
+    void theGuideStarIsHeld_data();
+    void theGuideStarIsHeld();
+    void aCloudDoesNotMoveTheGuiding();
 };
 
 void StarFinderTest::starsAreFoundInEveryFormat_data()
@@ -417,12 +437,52 @@ void StarFinderTest::afterACloudTheFieldIsRecognised()
     follower.update(*draw(field, shift), start + milliseconds{40000});
     QCOMPARE(follower.by(), StarFollower::By::Others);
     QVERIFY(apart(*follower.place(), native(field.stars[0], shift)) < 0.5);
-    // Another frame size needs a new solution.
-    Frame small(*draw(field));
-    small.height = 200;
-    small.data.resize(frameBytes(small.width, 200, small.format));
-    follower.update(small, start + milliseconds{41000});
+    // A frame of another size, without a word that the region changed.
+    follower.update(*region(*draw(field), {200, 100, 300, 240}), start + milliseconds{41000});
     QVERIFY(!follower.place());
+}
+
+// The observer finds the star in the whole picture and then makes the region smaller, for
+// more frames a second. The name goes to the right star, or to none.
+void StarFinderTest::aSmallerRegionKeepsTheMark()
+{
+    const Field field = someStars();
+    const auto mark = markStar(*draw(field), chosen(field), {kRa, kDec, kScale, 0, false}, kTonight, databaseOf(field));
+    std::mt19937 random(3);
+    int found = 0, outside = 0, few = 0;
+    for (int i = 0; i < 40; ++i)
+    {
+        const int width = 120 + 8 * int(random() % 30), height = 100 + 8 * int(random() % 25);
+        // Most of them hold the star, as an observer would choose.
+        const QPointF place = native(field.stars[0]);
+        const QRect cut = i % 5 ? QRect(std::clamp(int(place.x()) - 20 - int(random() % (width - 40)), 0, kWidth - width), std::clamp(int(place.y()) - 20 - int(random() % (height - 40)), 0, kHeight - height), width, height)
+            : QRect(int(random() % (kWidth - width)), int(random() % (kHeight - height)), width, height);
+        const auto start = Clock::now();
+        StarFollower follower(mark, start);
+        follower.update(*draw(field), start + milliseconds{100});
+        follower.regionChanged(width, height);
+        QVERIFY(!follower.place());
+        Field now = field;
+        if (i % 4 == 3) now.stars[0].light = 0; // Its star is gone at this moment.
+        const QPointF moved{3.5, -2};
+        const auto stars = std::ranges::count_if(now.stars, [&](const Drawn& s) { return s.light > 0 && QRectF(cut).adjusted(8, 8, -8, -8).contains(native(s, moved)); });
+        follower.update(*region(*draw(now, moved, 0, 50 + i), cut), start + milliseconds{3000});
+        const QPointF at = native(field.stars[0], moved) - cut.topLeft();
+        const bool within = at.x() >= 0 && at.y() >= 0 && at.x() < width && at.y() < height;
+        if (follower.place())
+        {
+            QVERIFY2(within && apart(*follower.place(), at) < 0.7, qPrintable(QString("%1 x %2").arg(width).arg(height)));
+            ++found;
+        }
+        else if (!within) ++outside;
+        else
+        {
+            QVERIFY2(stars < 5, qPrintable(QString("%1 stars in %2 x %3").arg(stars).arg(width).arg(height)));
+            ++few;
+        }
+    }
+    qInfo("%d right, %d regions without the star, %d with too few stars", found, outside, few);
+    QVERIFY(found >= 12);
 }
 
 void StarFinderTest::anotherFieldIsNotTaken()
@@ -486,6 +546,96 @@ void StarFinderTest::itIsFastEnough()
     for (int i = 0; i < 10; ++i) (void)findStars(*frame);
     qInfo("following %.2f ms a frame, finding %.1f ms for each million pixels", each, clock.nsecsElapsed() / 10e6 / (kWidth * kHeight / 1e6));
     QVERIFY(each < 20);
+}
+
+void StarFinderTest::theGuideStarIsBrightAndAlone()
+{
+    constexpr double reach = 74;
+    const QPointF target{320, 240};
+    const auto star = [](double x, double y, double light) { FrameStar s; s.place = {x, y}; s.light = light; s.noise = 1; s.peak = 0.3; return s; };
+    std::vector<FrameStar> stars{star(100, 240, 900), star(500, 240, 800), star(330, 200, 700)};
+    QCOMPARE(guideStar(stars, target, 640, 480, reach)->place, stars[0].place);
+    stars[0].overexposed = true;
+    QCOMPARE(guideStar(stars, target, 640, 480, reach)->place, stars[1].place);
+    stars.push_back(star(540, 260, 300)); // Too faint to be taken for it.
+    QCOMPARE(guideStar(stars, target, 640, 480, reach)->place, stars[1].place);
+    stars.back().light = 500;
+    QVERIFY(!guideStar(stars, target, 640, 480, reach)); // The third one is too close to the chosen star.
+    stars = {star(50, 240, 900), star(600, 240, 900), star(150, 450, 900), star(150, 200, 15)};
+    QVERIFY(!guideStar(stars, target, 640, 480, reach)); // At the edges, and too faint.
+}
+
+void StarFinderTest::theGuideStarIsHeld_data()
+{
+    QTest::addColumn<int>("format");
+    QTest::addColumn<int>("bits");
+    QTest::addColumn<bool>("bayer");
+    QTest::newRow("mono 16 bits") << int(PixelFormat::Mono16) << 16 << false;
+    QTest::newRow("mono 8 bits") << int(PixelFormat::Mono8) << 8 << false;
+    QTest::newRow("raw colour") << int(PixelFormat::Mono16) << 16 << true;
+}
+
+// The box of the size that the window of an occultation takes, on a star that wanders and twinkles.
+void StarFinderTest::theGuideStarIsHeld()
+{
+    QFETCH(int, format);
+    QFETCH(int, bits);
+    QFETCH(bool, bayer);
+    Field field;
+    field.kind = {static_cast<PixelFormat>(format), bits, bayer ? BayerPattern::RGGB : BayerPattern::None};
+    field.stars = {{10, 5, 2}, {-150, 40, 4}, {170, -90, 0.8}, {60, 180, 0.6}};
+    const int box = bayer ? 16 : 10;
+    const FramePtr first = draw(field);
+    const auto star = guideStar(findStars(*first), native(field.stars[0]), kWidth, kHeight, LockTracker::kSearchRadius + box);
+    QVERIFY(star && apart(star->place, native(field.stars[1])) < 0.5);
+    const auto corner = [&](double middle) { const int at = int(std::lround(middle - box / 2.0)); return bayer ? at / 2 * 2 : at; };
+    LockTracker tracker;
+    QVERIFY2(tracker.lock(*first, {corner(star->place.x()), corner(star->place.y()), box, box}), tracker.status().message.c_str());
+    double worst = 0;
+    for (int i = 1; i <= 60; ++i)
+    {
+        const QPointF moved{0.11 * i, -0.07 * i};
+        Field now = field;
+        now.stars[1].light *= 1 + 0.25 * std::sin(i * 1.7);
+        if (i > 20) now.stars[0].light = 0; // The chosen star is gone.
+        auto frame = std::make_shared<Frame>(*draw(now, moved, 0, 100 + i));
+        frame->frameIndex = i;
+        frame->timestamp = kTonight + milliseconds{250 * i};
+        tracker.step(*frame);
+        QCOMPARE(tracker.status().state, LockState::Locked);
+        if (i > 3) worst = std::max(worst, apart({tracker.status().foundDx, tracker.status().foundDy}, moved));
+    }
+    qInfo("at most %.2f pixels from its place", worst);
+    QVERIFY(worst < 0.6);
+}
+
+// The second review: a cloud dims all stars, and the lock must not go over to another one.
+void StarFinderTest::aCloudDoesNotMoveTheGuiding()
+{
+    Field field;
+    field.kind = {PixelFormat::Mono8, 8, BayerPattern::None};
+    field.stars = {{10, 5, 6}, {-150, 40, 3}, {-115, 25, 1.4}, {-190, 60, 1.2}};
+    const auto star = guideStar(findStars(*draw(field)), native(field.stars[0]), kWidth, kHeight, LockTracker::kSearchRadius + 10);
+    QVERIFY(star && apart(star->place, native(field.stars[1])) < 0.5);
+    for (const double through : {0.3, 0.1, 0.03})
+    {
+        LockTracker tracker;
+        QVERIFY(tracker.lock(*draw(field), {int(star->place.x()) - 5, int(star->place.y()) - 5, 10, 10}));
+        double most = 0;
+        for (int i = 1; i <= 120; ++i)
+        {
+            Field now = field;
+            if (i >= 20 && i < 80) for (Drawn& s : now.stars) s.light *= through;
+            auto frame = std::make_shared<Frame>(*draw(now, {}, 0, 500 + i));
+            frame->frameIndex = i;
+            frame->timestamp = kTonight + milliseconds{100 * i};
+            tracker.step(*frame);
+            if (tracker.status().state == LockState::Locked && tracker.status().estimateValid)
+                most = std::max(most, std::hypot(tracker.status().estimateDx, tracker.status().estimateDy));
+        }
+        QVERIFY2(most < 1, qPrintable(QString("moved %1 pixels").arg(most)));
+        QCOMPARE(tracker.status().state, LockState::Locked);
+    }
 }
 
 QTEST_GUILESS_MAIN(StarFinderTest)

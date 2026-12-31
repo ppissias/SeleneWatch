@@ -6,14 +6,19 @@
 // of the polar alignment gives the simulator an invented place, and puts its own back.
 
 #include "simulation/star_direction.h"
+#include "sky/star_catalogue.h"
+#include "sky/star_lookup.h"
 #include "sky/target_aim.h"
 #include "simulator_place.h"
 #include "sky/moon_position.h"
 #include "ui/cameras/camera_settings_editor.h"
 #include "ui/cameras/simulated_camera_panel.h"
 #include "ui/mainwindow.h"
+#include "ui/star_lookup_client.h"
 
 #include <QtCore/QDeadlineTimer>
+#include <QtCore/QDirIterator>
+#include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QPointer>
 #include <QtCore/QRegularExpression>
@@ -22,16 +27,21 @@
 #include <QtCore/QTimer>
 #include <QtCore/QUuid>
 #include <QtGui/QAction>
+#include <QtGui/QFontDatabase>
 #include <QtTest/QtTest>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
+#include <QtWidgets/QDateTimeEdit>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QLabel>
+#include <QtWidgets/QLineEdit>
 #include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QSlider>
+#include <QtWidgets/QSpinBox>
+#include <QtWidgets/QStatusBar>
 #include <QtWidgets/QToolButton>
 
 #include <cmath>
@@ -290,6 +300,7 @@ private slots:
     void endsWhenSomethingGoesWrong();
     void goesToTheTarget_data();
     void goesToTheTarget();
+    void recordsAnOccultation();
 };
 
 void SimulatedSkyUiTest::thePictureIsKeptAndTheMoonsControlsRest()
@@ -799,13 +810,171 @@ void SimulatedSkyUiTest::goesToTheTarget()
     QVERIFY2(syncs.first().startsWith("After the first slew"), qPrintable(syncs.join("\n")));
 }
 
+// Feature-144, as an observer does it, with a sky watch chosen: the star, Go to…, its name in
+// the picture, a guide star, the calibration, the guiding and the recording. Only the answer
+// of the star catalogues is given here. It takes about five minutes.
+void SimulatedSkyUiTest::recordsAnOccultation()
+{
+    const QString simulator = qEnvironmentVariable("SELENEWATCH_TEST_ASCOM_SIM");
+    if (simulator.isEmpty() || astap().isEmpty()) QSKIP("Set SELENEWATCH_TEST_ASCOM_SIM, and install ASTAP with D50");
+    const SimulatorPlace putBack(simulator);
+    constexpr double latitude = 40;
+    // A star of about magnitude 10 that stands alone, an hour and a half before the meridian.
+    const StarPosition middle{100, 25};
+    const auto around = StarCatalogue(QFileInfo(astap()).path().toStdWString()).around(vectorTo(middle), 0.3);
+    std::optional<StarPosition> place;
+    KnownStar star;
+    for (const CatalogueStar& c : around)
+    {
+        const StarPosition at = placeOf(c.direction);
+        if (c.magnitude < 9.5 || c.magnitude > 10.5 || arcsecBetween(at, middle) > 1000) continue;
+        if (std::ranges::any_of(around, [&](const CatalogueStar& o) { return &o != &c && o.magnitude < c.magnitude + 4 && arcsecBetween(placeOf(o.direction), at) < 40; })) continue;
+        star.name = "Practice star";
+        star.raDeg = at.raDeg;
+        star.decDeg = at.decDeg;
+        star.year = 2025;
+        star.magnitude = c.magnitude;
+        place = at;
+        break;
+    }
+    QVERIFY(place);
+    const double longitude = std::remainder(place->raDeg - 22 - greenwichSiderealDeg(std::chrono::system_clock::now()), 360.0);
+    const Dome dome(simulator, latitude, longitude);
+    dome.look(20, -15);
+    auto* watches = dome.window->findChild<QComboBox*>("targetChoice");
+    watches->setCurrentIndex(watches->findData(static_cast<int>(Watch::Sky)));
+    emit watches->activated(watches->currentIndex());
+    auto* guidingTool = dome.window->findChild<QToolButton*>("toolGuidingButton");
+    QTRY_VERIFY(!guidingTool->isEnabled());
+
+    dome.window->findChild<QAction*>("occultationAction")->trigger();
+    auto* dialog = dome.window->findChild<QDialog*>("occultationDialog");
+    QVERIFY(dialog && dialog->isVisible());
+    QTRY_VERIFY(guidingTool->isEnabled()); // For the guide star.
+    dome.window->findChild<QPushButton*>("connectMountButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(dome.window->findChild<QPushButton*>("disconnectMountButton")->isEnabled(), 10000);
+    const auto text = [&](const char* step) { return dialog->findChild<QLabel*>(QString("occultationText%1").arg(step))->text(); };
+    const auto button = [&](const char* step) { return dialog->findChild<QPushButton*>(QString("occultationButton%1").arg(step)); };
+    dialog->findChild<QLineEdit*>("occultationStar")->setText("Practice star");
+    emit dome.window->findChild<StarLookupClient*>()->found(star, {});
+    auto* time = dialog->findChild<QDateTimeEdit*>("occultationTime");
+    time->setDateTime(QDateTime::currentDateTimeUtc().addSecs(3600));
+    QTRY_VERIFY2(text("Star").contains("Practice star"), qPrintable(text("Star")));
+
+    // Go to…, with the star already chosen in it.
+    QStringList story;
+    QDeadlineTimer limit(std::chrono::seconds(170)), prepared;
+    bool ready = false, busy = false, arrived = false, offered = false;
+    QTimer observer;
+    connect(&observer, &QTimer::timeout, this, [&] {
+        auto* open = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!open || busy) return;
+        if (!open->findChild<QLabel*>("goToBanner")) { story << open->windowTitle(); return open->reject(); }
+        const QString banner = open->findChild<QLabel*>("goToBanner")->text(), status = open->findChild<QLabel*>("goToStatus")->text();
+        if (const QString line = banner + " | " + status; story.isEmpty() || story.last() != line) story << line;
+        if (limit.hasExpired()) return open->reject();
+        if (!ready)
+        {
+            const auto* choice = open->findChild<QComboBox*>("goToTarget");
+            offered = choice->currentText().contains("Practice star");
+            open->findChild<QPushButton*>("goToPrepare")->click();
+            prepared.setRemainingTime(6000);
+            ready = true;
+            return;
+        }
+        if (!prepared.hasExpired()) return;
+        if (banner.startsWith("The telescope looks at")) { arrived = true; return open->reject(); }
+        if (status.startsWith("Start sidereal tracking")) ready = false;
+        auto* action = open->findChild<QPushButton*>("goToAction");
+        auto* confirm = open->findChild<QCheckBox*>("goToConfirm");
+        if (!action->isEnabled()) { if (confirm->isEnabled()) confirm->setChecked(true); return; }
+        busy = true;
+        action->click();
+        busy = false;
+    });
+    observer.start(100);
+    auto* goTo = dialog->findChild<QPushButton*>("occultationGoTo");
+    QTRY_VERIFY2_WITH_TIMEOUT(goTo->isEnabled(), qPrintable(goTo->toolTip()), 10000);
+    goTo->click(); // Returns when that window is closed.
+    observer.stop();
+    qInfo().noquote() << story.join("\n");
+    QVERIFY2(arrived && offered, qPrintable(story.join("\n")));
+    // The picture that was solved last gives the name.
+    QTRY_VERIFY2_WITH_TIMEOUT(text("Find").startsWith("Found"), qPrintable(text("Find")), 15000);
+    // The exposure that solved the stars is too long for this one, and the window says so.
+    QTRY_VERIFY2_WITH_TIMEOUT(text("Exposure").startsWith("Overexposed"), qPrintable(text("Exposure")), 15000);
+    double exposure = 1e6;
+    while (exposure > 1e4 && !QTest::qWaitFor([&] { return text("Exposure").contains("stood out in all"); }, exposure > 5e5 ? 0 : 8000))
+    {
+        exposure /= 2;
+        dome.panel->requestExposure(exposure);
+    }
+    qInfo("%.0f ms: %s", exposure / 1000, qPrintable(text("Exposure")));
+    QTRY_VERIFY2_WITH_TIMEOUT(text("Exposure").contains("stood out in all"), qPrintable(text("Exposure")), 10000);
+
+    // The guide star, and the guiding on it.
+    QTRY_COMPARE(button("Guiding")->text(), QString("Take a guide star"));
+    button("Guiding")->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(text("Guiding").contains("press Calibrate"), qPrintable(text("Guiding")), 15000);
+    auto* calibrate = dome.window->findChild<QPushButton*>("calibrateButton");
+    QTRY_VERIFY(calibrate->isEnabled());
+    calibrate->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(text("Guiding").startsWith("Calibrating"), qPrintable(text("Guiding")), 10000);
+    QTRY_VERIFY2_WITH_TIMEOUT(!text("Guiding").startsWith("Calibrating"), qPrintable(text("Guiding")), 200000);
+    QVERIFY2(text("Guiding").contains("press Start guiding"), qPrintable(text("Guiding") + dome.window->statusBar()->currentMessage()));
+    dome.window->findChild<QPushButton*>("guideButton")->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(text("Guiding").startsWith("On. "), qPrintable(text("Guiding")), 10000);
+
+    // The recording, with an event soon.
+    dialog->findChild<QSpinBox*>("occultationBefore")->setValue(12);
+    dialog->findChild<QSpinBox*>("occultationAfter")->setValue(12);
+    time->setDateTime(QDateTime::currentDateTimeUtc().addSecs(25));
+    QTRY_VERIFY(button("Record")->isEnabled());
+    button("Record")->click();
+    QTRY_VERIFY2(text("Record").startsWith("Switched on"), qPrintable(text("Record")));
+    const QString pictures = qEnvironmentVariable("SELENEWATCH_SIMULATED_PICTURES");
+    if (!pictures.isEmpty())
+    {
+        QTest::qWait(3000); // The clock is compared.
+        dialog->grab().save(pictures + "/occultation-waiting.png");
+    }
+    dialog->close(); // It goes on without its window.
+    QTest::qWait(1200);
+    QVERIFY(guidingTool->isEnabled());
+    QTRY_VERIFY_WITH_TIMEOUT(dialog->isVisible(), 80000); // It opens again with the result.
+    qInfo().noquote() << text("Record") << "\n" << text("Guiding");
+    QVERIFY2(text("Record").contains("The whole time"), qPrintable(text("Record")));
+    QString notes;
+    for (QDirIterator it(dome.output.path(), {"occultation.txt"}, QDir::Files, QDirIterator::Subdirectories); it.hasNext();) notes = it.next();
+    QVERIFY(!notes.isEmpty());
+    const QDir folder = QFileInfo(notes).dir();
+    for (const char* name : {"recording.ser", "star.png", "star_marked.png", "guiding.txt"}) QVERIFY2(folder.exists(name), name);
+    QFile file(notes);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QString written = QString::fromUtf8(file.readAll());
+    qInfo().noquote() << written;
+    QVERIFY(written.contains("coverage: the whole time") && written.contains("mark: identified"));
+    QVERIFY(!written.contains("ntp=off")); // A server was asked, whether it answered or not.
+    if (!pictures.isEmpty())
+    {
+        dialog->grab().save(pictures + "/occultation-done.png");
+        dome.window->grab().save(pictures + "/occultation-main.png");
+    }
+    dialog->close();
+    QTRY_VERIFY(!guidingTool->isEnabled()); // A sky watch again.
+}
+
 int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName("SeleneWatchTests");
     QCoreApplication::setApplicationName("Feature124-" + QUuid::createUuid().toString(QUuid::WithoutBraces));
-    // The offscreen platform would take another font than Windows for the pictures.
-    if (qEnvironmentVariableIsSet("SELENEWATCH_SIMULATED_PICTURES")) QApplication::setFont(QFont("Segoe UI", 9));
+    // The offscreen platform has no fonts of its own for the pictures.
+    if (qEnvironmentVariableIsSet("SELENEWATCH_SIMULATED_PICTURES"))
+    {
+        for (const char* file : {"segoeui.ttf", "segoeuib.ttf", "seguisym.ttf"}) QFontDatabase::addApplicationFont(QString("C:/Windows/Fonts/") + file);
+        QApplication::setFont(QFont("Segoe UI", 9));
+    }
     SimulatedSkyUiTest tests;
     const int result = QTest::qExec(&tests, argc, argv);
     QSettings saved;

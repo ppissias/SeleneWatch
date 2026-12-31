@@ -143,6 +143,17 @@ public:
     [[nodiscard]] const std::vector<QPointF>& limbPlaces() const { return limbPlaces_; }
     // Live Lunar Atlas overlay (crater rings, labels, grid, limb) in native frame coordinates.
     void setLunarAtlasOverlay(std::optional<LunarAtlasOverlay> overlay);
+    // Feature-144: the chosen star, in native frame coordinates (the middle of the first pixel is at 0.5).
+    struct StarMarkShown
+    {
+        QPointF place;
+        QString name;
+        bool identified{false};
+        QColor colour{0x65, 0xe5, 0xff};
+        bool operator==(const StarMarkShown&) const = default;
+    };
+    void setStarMark(std::optional<StarMarkShown> mark);
+    [[nodiscard]] const std::optional<StarMarkShown>& starMark() const { return starMark_; }
     [[nodiscard]] int hitTestAtlasFeatureAtWidgetPos(QPointF widgetPos) const;
     [[nodiscard]] std::optional<QPointF> frameToWidget(QPointF framePos) const;
     [[nodiscard]] std::optional<QPoint> selectedPosition() const;
@@ -238,6 +249,7 @@ private:
     QPointF displayShift_{0.0, 0.0};
     bool panning_{false};
     QPointF panLastPos_;
+    std::optional<StarMarkShown> starMark_;
     std::optional<LunarAtlasOverlay> lunarAtlasOverlay_;
     mutable std::vector<LunarAtlasHitTarget> atlasHitTargets_;
 };

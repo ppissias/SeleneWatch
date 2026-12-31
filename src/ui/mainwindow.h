@@ -8,12 +8,14 @@
 #include "session/session_end.h"
 #include "sky/point_spread.h"
 #include "sky/sky_exposure.h"
+#include "sky/target_aim.h"
 #include "settings/plate_solve_settings.h"
 #include "sources/frame_source.h"
 #include "session/session.h"
 #include "remote/status_page.h"
 #include "ui/flash_ready.h"
 #include "ui/measure_panel.h"
+#include "ui/occultation_steps.h"
 #include "ui/polar_alignment_dialog.h"
 #include "ui/remote_status_dialog.h"
 #include "ui/widgets/theme.h"
@@ -64,6 +66,9 @@ class SyntheticFrameSource;
 class CaptureStorageDialog;
 class DetectionPanel;
 class FlashReadyDialog;
+class OccultationDialog;
+class OccultationWatch;
+class StarLookupClient;
 class PlanetExposureDialog;
 class DisplayPanel;
 class HistogramPanel;
@@ -330,7 +335,8 @@ private:
     // The callbacks for the windows. They are used only while the window is open.
     [[nodiscard]] PolarAlignmentDialog::Input mountRunInput(const MountRun& run);
     [[nodiscard]] std::function<QString()> mountRunWatch(const MountRun& run) const;
-    void openGoTo();
+    // toStar: with the star of the occultation as its target.
+    void openGoTo(bool toStar = false);
     // Feature-119, in mainwindow_agent.cpp.
     void setupAgent(QHBoxLayout* row);
     void askMyAgent();
@@ -516,6 +522,25 @@ private:
     void updateFlashReady();
     void openFlashReady();
     void onReadyStep(FlashReadiness::Step step);
+    // Feature-144 (mainwindow_occultation.cpp).
+    void setupOccultation();
+    // With a watch of the Moon, and with every watch for an occultation.
+    [[nodiscard]] bool guidingOffered() const;
+    void offerGuiding();
+    void takeGuideStar();
+    void openOccultation();
+    void updateOccultation();
+    void giveFrameToOccultation(const FramePtr& frame, bool settling);
+    void showStarMark();
+    [[nodiscard]] QString cameraSettingsLine(const Frame& frame) const;
+    [[nodiscard]] OccultationFacts occultationFacts() const;
+    [[nodiscard]] GotoTarget occultationTarget() const;
+    // Why no picture can be solved and the telescope not be moved for it now.
+    [[nodiscard]] QString occultationMoveProblem() const;
+    void openGoToStar();
+    void findOccultationStar();
+    void markOccultationStar(const FramePtr& frame, const PolarSample& sample);
+    void onOccultationStep(OccultationSteps::Step step);
     void findTheTwoExposures(); // Feature-141 (mainwindow_planet.cpp)
     void solveFlashesStack();
     void onFlashesSkySolverFinished(const LunarView& lv);
@@ -667,6 +692,16 @@ private:
     std::optional<ReadyNoise> readyNoise_;
     ReadyMasked readyMasked_;
     FlashReadyDialog* readyDialog_{nullptr};
+    // Feature-144.
+    OccultationWatch* occultation_{nullptr};
+    OccultationDialog* occultationDialog_{nullptr};
+    StarLookupClient* starLookup_{nullptr};
+    QString starAsked_, starProblem_, starRemark_;
+    bool starSolving_{false};
+    bool guidingForStar_{false}; // The window of the occultation is open or its recording is switched on.
+    QString guideStarProblem_;
+    std::optional<uint64_t> occultationRoom_; // On the disk, above the reserve.
+    QElapsedTimer occultationRoomAge_;
     uint64_t limbGeneration_{0};
     // Feature-79: the box the observer drew over the limb, kept between runs.
     std::optional<QRect> limbBox_;

@@ -1,5 +1,7 @@
 #include "ui/mainwindow.h"
 #include "ui/gaia_account_dialog.h"
+#include "ui/occultation_dialog.h"
+#include "ui/occultation_watch.h"
 #include "ui_mainwindow.h"
 #include "ui/measure_panel.h"
 #include "ui/capture_storage_dialog.h"
@@ -451,7 +453,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
         if (guidingPanel_ && guidingPanel_->drawingLock())
         {
             chooseDrawing(Drawing::None);
-            if (target() == Target::Sky || !session_->isRunning()) return;
+            if (!guidingOffered() || !session_->isRunning()) return;
             invalidateFlashesLunarSolve(QStringLiteral("new lock box selected"), flashesLockedSolve_.has_value());
             session_->guider().requestLock({region.x(), region.y(), region.width(), region.height()});
             showMessage("Locking on the selected region…", 3000);
@@ -616,7 +618,7 @@ void MainWindow::arrangeTopControls()
     toolGoToButton_ = makeToolBtn("Go to…", "toolGoToButton", {});
     toolGoToButton_->setCheckable(false);
     toolGoToButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    connect(toolGoToButton_, &QToolButton::clicked, this, &MainWindow::openGoTo);
+    connect(toolGoToButton_, &QToolButton::clicked, this, [this] { openGoTo(); });
     toolDisplayButton_ = makeToolBtn("Display", "toolDisplayButton",
         "Open or hide the floating live Display stretch window (screen only; raw recordings and detection are unchanged).");
     toolCameraButton_->hide();
@@ -632,7 +634,7 @@ void MainWindow::arrangeTopControls()
             if (family.panel == selected) toggleFloatingToolDock(family.dock, on, QSize(390, 520));
     });
     connect(toolGuidingButton_, &QToolButton::toggled, this, [this](bool on) {
-        if (guidingDock_ && target() != Target::Sky)
+        if (guidingDock_ && guidingOffered())
             toggleFloatingToolDock(guidingDock_, on, QSize(400, 620));
     });
     connect(toolDisplayButton_, &QToolButton::toggled, this, [this](bool on) {
@@ -978,7 +980,7 @@ void MainWindow::setFocusView(bool on)
                     break;
                 }
             }
-            if (target() == Target::Sky && (dock == guidingDock_ || dock == timelapseDock_ || dock == lunarAtlasDock_)) continue;
+            if (dock == guidingDock_ ? !guidingOffered() : target() == Target::Sky && (dock == timelapseDock_ || dock == lunarAtlasDock_)) continue;
             if (!isCameraDock || isSelectedCameraDock) dock->show();
         }
         focusSavedDocks_.clear();
@@ -1262,6 +1264,7 @@ void MainWindow::setupDetectionPanel()
     updateDetectionDisplay();
     setupMeasure();
     setupFlashReady();
+    setupOccultation();
     resize(1340, 820);
 }
 
@@ -1398,10 +1401,10 @@ void MainWindow::checkSkyExposure(std::chrono::steady_clock::time_point now)
         detectionPanel_->showFollow("Paused while the camera settings are locked.");
         return;
     }
-    if (plateSolve_ || mountDialog_)
+    if (plateSolve_ || mountDialog_ || occultation_->locked() || (occultationDialog_ && occultationDialog_->isVisible()))
     {
         skyExposureState_ = {};
-        detectionPanel_->showFollow("Paused during star-field setup.");
+        detectionPanel_->showFollow(plateSolve_ || mountDialog_ ? "Paused during star-field setup." : "Paused for the occultation.");
         return;
     }
     // Every camera family numbers Exposure 0 and Gain 1, in microseconds and their own units.
@@ -1521,7 +1524,7 @@ void MainWindow::updateViewportDrawButtons()
 
     if (previewDrawLockButton_)
     {
-        const bool showLock = !sky && workspace_ != Workspace::LunarAtlas;
+        const bool showLock = guidingOffered() && workspace_ != Workspace::LunarAtlas;
         previewDrawLockButton_->setVisible(showLock);
         previewDrawLockButton_->setEnabled(showLock && running);
         if (previewClearLockButton_)
@@ -1917,11 +1920,11 @@ void MainWindow::syncToolButtons()
     }
     if (toolGuidingButton_)
     {
-        const bool moon = target() != Target::Sky;
-        toolGuidingButton_->setVisible(moon);
-        toolGuidingButton_->setEnabled(moon);
+        const bool offered = guidingOffered();
+        toolGuidingButton_->setVisible(offered);
+        toolGuidingButton_->setEnabled(offered);
         const QSignalBlocker blocked(toolGuidingButton_);
-        toolGuidingButton_->setChecked(moon && guidingDock_ && !guidingDock_->isHidden());
+        toolGuidingButton_->setChecked(offered && guidingDock_ && !guidingDock_->isHidden());
     }
     if (toolDisplayButton_)
     {
@@ -1935,17 +1938,7 @@ void MainWindow::applyTarget()
 {
     const bool sky = target() == Target::Sky;
     ui_->previewWidget->setMask(maskRects(detectionPanel_->settings().mask));
-    if (guidingPanel_)
-    {
-        if (sky) session_->guider().requestUnlock();
-        guidingPanel_->setEnabled(!sky);
-        guidingDock_->setWindowTitle(sky ? "Guiding (Moon only)" : "Guiding");
-    }
-    if (guidingDock_)
-    {
-        guidingDock_->toggleViewAction()->setVisible(!sky);
-        if (sky) guidingDock_->hide();
-    }
+    offerGuiding();
     if (timelapseDock_)
     {
         timelapseDock_->toggleViewAction()->setVisible(!sky);
@@ -2417,6 +2410,23 @@ void MainWindow::closeEvent(QCloseEvent* event)
         mountDialog_->reject();
         return;
     }
+    if (occultation_->locked() && qEnvironmentVariable("QT_QPA_PLATFORM") != "offscreen")
+    {
+        QMessageBox box(this);
+        box.setObjectName("closeDuringOccultation");
+        box.setIcon(QMessageBox::Question);
+        box.setWindowTitle("Asteroid occultation");
+        box.setText(occultation_->state() == OccultationWatch::State::Waiting ? "The recording of an occultation is switched on and waits for its time." : "An occultation is being recorded.");
+        box.setInformativeText("When SeleneWatch closes, it is not recorded.");
+        QPushButton* closeAnyway = box.addButton("Close anyway", QMessageBox::AcceptRole);
+        box.setDefaultButton(box.addButton(QMessageBox::Cancel));
+        box.exec();
+        if (box.clickedButton() != closeAnyway)
+        {
+            event->ignore();
+            return;
+        }
+    }
     const bool finalizing = session_->timeLapseFinalizing();
     const bool timeLapsing = session_->mode() == Session::Mode::TimeLapse && !finalizing;
     if (!finalizing && !timeLapsing)
@@ -2438,7 +2448,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
         // Close owned modeless dialogs and floating docks so Qt's event loop
         // exits promptly for this instance without leaving a headless process.
         for (QWidget* w : std::initializer_list<QWidget*>{
-                 measureWindow_, manualDialog_, tipsDialog_, acknowledgementsDialog_,
+                 measureWindow_, occultationDialog_, manualDialog_, tipsDialog_, acknowledgementsDialog_,
                  aboutDialog_, captureStorageDialog_, remoteDialog_, collabDialog_, closingProgress_,
                  collabClosingProgress_, partnerCheckProgress_, closingSession_})
         {
@@ -2648,9 +2658,13 @@ void MainWindow::setupSessionMenu()
     connect(polarAction_,&QAction::triggered,this,&MainWindow::openPolarAlignment);
     goToAction_ = sessionMenu->addAction("Go to…");
     goToAction_->setObjectName("goToAction");
-    connect(goToAction_, &QAction::triggered, this, &MainWindow::openGoTo);
+    connect(goToAction_, &QAction::triggered, this, [this] { openGoTo(); });
     updateMountMarks();
     updateMountTools();
+    auto* occultation = sessionMenu->addAction("Asteroid occultation…");
+    occultation->setObjectName("occultationAction");
+    occultation->setToolTip("Choose the star that an asteroid will hide, go there, and record it at the predicted time");
+    connect(occultation, &QAction::triggered, this, &MainWindow::openOccultation);
     auto* schedule = sessionMenu->addAction("Schedule a recording…");
     schedule->setObjectName("scheduleAction");
     connect(schedule, &QAction::triggered, this, &MainWindow::onScheduleRecording);
@@ -3361,6 +3375,12 @@ void MainWindow::onCameraSupport()
 
 void MainWindow::onScheduleRecording()
 {
+    if (occultation_->locked())
+    {
+        showMessage("The recording of an occultation is switched on. Cancel it in Session → Asteroid occultation… first.", 6000);
+        openOccultation();
+        return;
+    }
     const bool undated = recordingSelected() && preparedReader_ && !preparedReader_->hasAbsoluteTime();
     QDialog dialog(this);
     dialog.setWindowTitle("Schedule a recording");
@@ -3726,9 +3746,10 @@ QString MainWindow::recordingReadout() const
     {
         if (recordingSelected() && preparedReader_ && !preparedReader_->hasAbsoluteTime())
             return QStringLiteral("Schedule waiting for a source with known capture UTC.");
-        return QString("Recording scheduled from %1 UTC for %2 s; it runs while Monitoring.")
+        return QString("Recording scheduled from %1 UTC for %2 s; it runs %3.")
             .arg(utcText(schedule->start).replace('T', ' ').chopped(1))
-            .arg(std::chrono::duration<double>(schedule->end - schedule->start).count(), 0, 'f', 1);
+            .arg(std::chrono::duration<double>(schedule->end - schedule->start).count(), 0, 'f', 1)
+            .arg(schedule->inPreview ? "in Preview" : "while Monitoring");
     }
     return {};
 }
@@ -5631,6 +5652,7 @@ void MainWindow::showLatestFrame()
         if (changed) resetMeasurements();
         if (plateSolve_ && packet.detection) plateSolve_->preview(frame, packet.detection->settling);
         if (planetExposure_ && packet.detection) planetExposure_->addFrame(*frame, packet.detection->settling);
+        giveFrameToOccultation(frame, packet.detection && packet.detection->settling);
         if (firstFrame) updateMeasure();
         if (const int side = std::min(frame->width, frame->height); side != frameShortSide_)
         {

@@ -345,33 +345,27 @@ void RecordingWriter::run(std::stop_token stopToken)
             if (!atlasSaved && !skipReason.empty())
                 ended.lunarAtlasSkipReason = skipReason;
         }
+        ended.endReason = reason;
+        ended.failed = failed;
+        if (open)
         {
+            ended.sessionMode = open->start.sessionMode;
+            ended.parentFolder = open->start.folder;
+            ended.name = open->folder.isEmpty() ? QString() : QDir(open->folder).dirName();
+            ended.frames = open->position;
+            ended.bytes = open->bytes;
+            ended.streamSeconds = std::chrono::duration<double>(open->lastInterval - open->firstInterval).count();
+            ended.frameLimit = open->start.maxFrames;
+            ended.firstTime = open->firstTime;
+            if (open->firstTime && open->lastTimestampKnown) ended.lastTime = open->lastTime;
+            ended.missing = open->missing;
+            ended.timing = open->timing.result();
+            ended.megabytesPerSecond = open->writeSeconds > 0 ? static_cast<double>(open->bytes) / open->writeSeconds / 1e6 : 0;
+            if (open->start.occultation && !open->folder.isEmpty())
+                (void)saveOccultation(open->folder, *open->start.occultation, recordedSpan(ended), true, ended.occultationProblem);
+            // Last, so that whoever sees the reason of the end finds the files complete.
             std::lock_guard lock(mutex_);
-            ended.endReason = reason;
-            ended.failed = failed;
-            if (open)
-            {
-                ended.sessionMode = open->start.sessionMode;
-                ended.parentFolder = open->start.folder;
-                ended.name = open->folder.isEmpty() ? QString() : QDir(open->folder).dirName();
-                ended.frames = open->position;
-                ended.bytes = open->bytes;
-                ended.streamSeconds = std::chrono::duration<double>(open->lastInterval - open->firstInterval).count();
-                ended.frameLimit = open->start.maxFrames;
-                ended.firstTime = open->firstTime;
-                if (open->firstTime && open->lastTimestampKnown) ended.lastTime = open->lastTime;
-                ended.missing = open->missing;
-                ended.timing = open->timing.result();
-                ended.megabytesPerSecond = open->writeSeconds > 0 ? static_cast<double>(open->bytes) / open->writeSeconds / 1e6 : 0;
-                if (generation_ == open->generation) status_ = ended;
-            }
-        }
-        if (open && open->start.occultation && !open->folder.isEmpty())
-        {
-            QString problem;
-            if (!saveOccultation(open->folder, *open->start.occultation, recordedSpan(ended), true, problem)) ended.occultationProblem = problem;
-            std::lock_guard lock(mutex_);
-            if (generation_ == open->generation) status_.occultationProblem = ended.occultationProblem;
+            if (generation_ == open->generation) status_ = ended;
         }
         open.reset();
         if (ended_) ended_(ended);

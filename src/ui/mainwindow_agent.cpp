@@ -2,6 +2,7 @@
 // that an agent has access, and the two texts that the observer gives to the agent.
 
 #include "ui/mainwindow.h"
+#include "ui/occultation_watch.h"
 
 #include "selenewatch_version.h"
 #include "ui/agent_dialog.h"
@@ -89,6 +90,13 @@ void MainWindow::showAgentDialog()
 // start and an agent's trial. False when it did not start.
 bool MainWindow::beginMonitoring()
 {
+    // It would reopen the camera, and with that Preview its recording would be gone.
+    if (occultation_->locked())
+    {
+        showMessage("The recording of an occultation is switched on. Cancel it in Session → Asteroid occultation… before you start monitoring.", 10000);
+        openOccultation();
+        return false;
+    }
     if (!activeCamera()) return session_->requestMonitoring(true);
     // Reopen with the requested controls, then read them back before any
     // evidence frame. Never assign live Preview readbacks to buffered data.

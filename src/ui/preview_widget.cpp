@@ -1,6 +1,7 @@
 #include "ui/preview_widget.h"
 
 #include "display/lunar_atlas_painter.h"
+#include "display/star_mark.h"
 
 #include <QtGui/QHelpEvent>
 #include <QtGui/QMouseEvent>
@@ -465,6 +466,13 @@ int PreviewWidget::hitTestAtlasFeatureAtWidgetPos(QPointF widgetPos) const
     if (bestRimIdx >= 0)
         return bestRimIdx;
     return bestInteriorIdx;
+}
+
+void PreviewWidget::setStarMark(std::optional<StarMarkShown> mark)
+{
+    if (mark == starMark_) return;
+    starMark_ = std::move(mark);
+    update();
 }
 
 std::optional<QPointF> PreviewWidget::frameToWidget(QPointF framePos) const
@@ -980,6 +988,16 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
         paintLunarAtlasOverlay(painter, display, visibleImage, image_.size(), *lunarAtlasOverlay_, 0, &atlasHitTargets_);
     else
         atlasHitTargets_.clear();
+    if (starMark_ && !image_.isNull())
+    {
+        const QPointF centre(display.x() + starMark_->place.x() * display.width() / image_.width(),
+            display.y() + starMark_->place.y() * display.height() / image_.height());
+        painter.save();
+        painter.setClipRect(visibleImage);
+        if (QRectF(visibleImage).contains(centre))
+            paintStarMark(painter, centre, {starMark_->name, starMark_->identified, starMark_->colour}, visibleImage);
+        painter.restore();
+    }
     if (selected_ && !atlasInspectMode_)
     {
         const QPointF centre(display.x() + (selected_->x() + 0.5) * display.width() / image_.width(),

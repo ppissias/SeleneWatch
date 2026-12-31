@@ -1,5 +1,6 @@
 #include "ui/flash_ready_dialog.h"
 
+#include "ui/ready_mark.h"
 #include "ui/widgets/control_help.h"
 #include "ui/widgets/theme.h"
 
@@ -39,32 +40,6 @@ constexpr std::array<About, FlashReadiness::Count> kAbout{{
     {"Coordinates", "Do this last: it needs the stabilization. SeleneWatch compares the picture with maps of the Moon, so that each flash gets its "
         "latitude and longitude.\n\nIn a group it is needed: without it your station cannot look for the flashes of the others in your frames."},
 }};
-
-QString colour(ReadyStep::Mark mark)
-{
-    const UiTheme theme = currentUiTheme();
-    const bool night = theme == UiTheme::NightRed;
-    switch (mark)
-    {
-    case ReadyStep::Mark::Done: return night ? "#ff8176" : "#2f9e5a";
-    case ReadyStep::Mark::Again: return night ? "#ef3030" : "#d08a1d";
-    case ReadyStep::Mark::Working: return night ? "#e45a50" : "#3f8fd0";
-    case ReadyStep::Mark::Open: break;
-    }
-    return night ? "#a03a34" : "#8a94a0";
-}
-
-QString sign(ReadyStep::Mark mark)
-{
-    switch (mark)
-    {
-    case ReadyStep::Mark::Done: return "✓";
-    case ReadyStep::Mark::Again: return "↻";
-    case ReadyStep::Mark::Working: return "…";
-    case ReadyStep::Mark::Open: break;
-    }
-    return "○";
-}
 
 QString needText(ReadyStep::Need need)
 {
@@ -169,8 +144,8 @@ void FlashReadyDialog::setState(const FlashReadiness& state)
     {
         const ReadyStep& step = state.steps[i];
         const Row& row = rows_[i];
-        put(row.mark, sign(step.mark));
-        const QString style = "font-size: 17pt; font-weight: bold; color: " + colour(step.mark);
+        put(row.mark, readySign(step.mark));
+        const QString style = "font-size: 17pt; font-weight: bold; color: " + readyColour(step.mark);
         if (row.mark->styleSheet() != style) row.mark->setStyleSheet(style);
         put(row.need, needText(step.need));
         put(row.text, step.text);

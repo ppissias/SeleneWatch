@@ -1165,6 +1165,10 @@ private slots:
         o.frameInterval = 0.5; // 3.75 px/s at 2 fps is 1.9 px per frame
         const std::string refusal = GuideController::refusal(loop.trueCalibration(), {}, o);
         QVERIFY2(refusal.find("lower guide rate") != std::string::npos, refusal.c_str());
+        // Feature-144: nothing is searched in the frames of an occultation.
+        GuideController::Settings anySpeed;
+        anySpeed.maxGuideSpeedPixelsPerFrame = std::numeric_limits<double>::infinity();
+        QCOMPARE(GuideController::refusal(loop.trueCalibration(), anySpeed, o), std::string{});
     }
 
     // Done-when 7: a flash during a pulse is saved, marked, and the clip lists the pulse.

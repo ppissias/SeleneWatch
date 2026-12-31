@@ -113,6 +113,14 @@ public:
     void setStance(std::function<std::optional<MountStance>()> stance);
     // As clouds would, until it is called again. Not a setting: nothing keeps it.
     void hideStars(bool hidden) { starsHidden_ = hidden; }
+    // Feature-144, for practice: the star at this place is gone between these two moments, as
+    // when an asteroid passes in front of it. Not a setting either. Empty: every star stays.
+    struct Occultation
+    {
+        SkyVector star{};
+        std::chrono::system_clock::time_point from, until;
+    };
+    void occult(const std::optional<Occultation>& occultation);
     // The folder of ASTAP with its star database.
     void setCatalogue(const std::filesystem::path& folder);
 
@@ -142,6 +150,7 @@ private:
         double shiftX{0}, shiftY{0}; // The Moon's place that the light is centred on, pixels.
         std::optional<SkyPose> pose; // Or that of the stars. Empty: only the sky.
         std::filesystem::path catalogue;
+        std::optional<SkyVector> occulted;
         uint64_t number{0};
     };
     // Electrons for each second on every pixel, blurred by the air in a good and in
@@ -155,6 +164,8 @@ private:
         double arcsecPerPixel{1};
         int width{0}, height{0};
         std::vector<float> steady, restless;
+        // The part of it that comes from the star which will be occulted. Empty without one.
+        struct Part { int x{0}, y{0}, width{0}, height{0}; std::vector<float> steady, restless; } star;
         Clock::time_point made{};
     };
 
@@ -162,7 +173,8 @@ private:
     [[nodiscard]] std::shared_ptr<const Light> makeLight(const Order& order, std::string& problem) const;
     // The light before the air blurs it, on the canvas of light. False with the problem.
     [[nodiscard]] bool drawMoon(const Order& order, const Light& light, std::vector<float>& sharp, std::string& problem) const;
-    static void drawStars(const Order& order, const Light& light, std::vector<float>& sharp);
+    // alone: the light of the star that will be occulted, once more. Stays empty without one.
+    static void drawStars(const Order& order, const Light& light, std::vector<float>& sharp, std::vector<float>& alone);
     // Where the frame's pixels lie on the canvas: two rows of a matrix for x, y and 1.
     // Empty: outside of it.
     using Place = std::array<double, 6>;
@@ -181,6 +193,7 @@ private:
     std::function<std::optional<MountStance>()> stance_;
     std::filesystem::path catalogue_;
     std::atomic<bool> starsHidden_{false};
+    std::optional<Occultation> occultation_;
     std::optional<SimulatedSensor> sensor_;
     Region region_;
     std::optional<Order> ordered_;

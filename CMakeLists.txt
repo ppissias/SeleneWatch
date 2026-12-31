@@ -88,6 +88,7 @@ add_library(selenewatch_core STATIC
     src/session/session.cpp src/session/blip_injector.cpp src/session/clock_check.cpp src/session/session_end.cpp
     src/session/frame_stabilizer.cpp
     src/session/star_drift_tracker.cpp
+    src/session/star_watch.cpp
     src/session/faint_flash_watch.cpp
 )
 qt_add_resources(selenewatch_core "flash_review" PREFIX "/" FILES src/recording/flash_review.html)
@@ -310,6 +311,9 @@ add_library(selenewatch_ui STATIC
     src/ui/polar_sequence_dialog.cpp src/ui/polar_sequence_dialog.h
     src/ui/goto_dialog.cpp src/ui/goto_dialog.h
     src/ui/flash_ready.cpp src/ui/flash_ready.h src/ui/flash_ready_dialog.cpp src/ui/flash_ready_dialog.h
+    src/ui/ready_mark.cpp src/ui/ready_mark.h
+    src/ui/occultation_watch.cpp src/ui/occultation_watch.h src/ui/occultation_steps.cpp src/ui/occultation_steps.h
+    src/ui/occultation_dialog.cpp src/ui/occultation_dialog.h src/ui/mainwindow_occultation.cpp
     src/ui/planet_exposure_dialog.cpp src/ui/planet_exposure_dialog.h src/ui/mainwindow_planet.cpp
     src/ui/polar_projection.cpp src/ui/polar_projection.h
     src/ui/polar_guide_dialog.cpp src/ui/polar_guide_dialog.h
@@ -418,7 +422,7 @@ selenewatch_compile_options(SeleneWatchTests)
 # TAP reaches stdout on Windows even when CTest starts without a console.
 add_test(NAME core COMMAND SeleneWatchTests -o -,tap)
 
-qt_add_executable(SeleneWatchPreviewTests tests/preview_tests.cpp src/ui/preview_widget.cpp src/ui/preview_widget.h)
+qt_add_executable(SeleneWatchPreviewTests tests/preview_tests.cpp src/ui/preview_widget.cpp src/ui/preview_widget.h src/display/star_mark.cpp)
 target_include_directories(SeleneWatchPreviewTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(SeleneWatchPreviewTests PRIVATE Qt6::Widgets Qt6::Test)
 selenewatch_compile_options(SeleneWatchPreviewTests)
@@ -508,6 +512,12 @@ target_link_libraries(SeleneWatchStarLookupTests PRIVATE selenewatch_ui Qt6::Net
 selenewatch_compile_options(SeleneWatchStarLookupTests)
 add_test(NAME star_lookup COMMAND SeleneWatchStarLookupTests -o -,tap)
 set_tests_properties(star_lookup PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(SeleneWatchOccultationTests tests/occultation_tests.cpp)
+target_link_libraries(SeleneWatchOccultationTests PRIVATE selenewatch_ui Qt6::Test)
+selenewatch_compile_options(SeleneWatchOccultationTests)
+add_test(NAME occultation COMMAND SeleneWatchOccultationTests -o -,tap)
+set_tests_properties(occultation PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(SeleneWatchStarFinderTests tests/star_finder_tests.cpp)
 target_link_libraries(SeleneWatchStarFinderTests PRIVATE selenewatch_core Qt6::Test)

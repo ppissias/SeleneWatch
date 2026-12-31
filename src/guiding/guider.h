@@ -219,6 +219,10 @@ public:
     void discardForSlews();
     void requestGuiding(bool on);
     void setTolerance(double pixels);
+    // Feature-144. Any thread, for the next start of guiding: a pulse may move the picture fast,
+    // because nothing is searched in these frames. Off, and always while Monitoring: only so
+    // slowly that no search is disturbed.
+    void allowFastPulses(bool allowed) { fastPulses_.store(allowed); }
     void setGiveUpTolerance(double pixels);
     void setCorrectionTuning(double gain, int maxPulseMs);
     // At a stream boundary, before the next source can offer frames. Ends
@@ -357,6 +361,7 @@ private:
     std::optional<GuideController> controller_;
     std::optional<GuideCalibration> calibration_;
     double tolerance_{10};
+    std::atomic<bool> fastPulses_{false};
     double giveUpTolerance_{0};
     double gain_{GuideController::Settings{}.gain};
     int maxPulseMs_{GuideController::Settings{}.maxPulseMs};

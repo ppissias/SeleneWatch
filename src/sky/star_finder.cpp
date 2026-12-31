@@ -312,6 +312,24 @@ std::optional<FrameStar> lightAt(const Frame& frame, QPointF place)
     return measured(light, p.x(), p.y(), true);
 }
 
+std::optional<FrameStar> guideStar(const std::vector<FrameStar>& stars, QPointF chosen, int width, int height, double reach)
+{
+    constexpr double kClear = 20;     // Its light against the noise of the sky.
+    constexpr double kNearlyFull = 0.9;
+    // Another star with less than this share of its light does no harm. Behind a cloud the lock
+    // moved to a star four times as bright, and never to one as bright as its own.
+    constexpr double kFaint = 0.5;
+    const auto near = [&](QPointF a, QPointF b) { return std::abs(a.x() - b.x()) < reach && std::abs(a.y() - b.y()) < reach; };
+    for (const FrameStar& star : stars)
+    {
+        const QPointF p = star.place;
+        if (star.overexposed || star.peak > kNearlyFull || star.light < kClear * star.noise) continue;
+        if (p.x() < reach || p.y() < reach || p.x() > width - reach || p.y() > height - reach || near(p, chosen)) continue;
+        if (std::ranges::none_of(stars, [&](const FrameStar& other) { return &other != &star && other.light > kFaint * star.light && near(other.place, p); })) return star;
+    }
+    return {};
+}
+
 std::optional<QPointF> pixelOf(const StarSolution& s, StarPosition place, int width, int height)
 {
     const SkyVector centre = vectorTo({s.raDeg, s.decDeg}), star = vectorTo(place);
@@ -570,7 +588,7 @@ StarMark markStar(const Frame& frame, const KnownStar& star, const StarSolution&
 }
 
 StarFollower::StarFollower(StarMark mark, Clock::time_point taken)
-    : mark_(std::move(mark)), unit_(mark_.rawBayer ? 2 : 1), middle_(mark_.place), lastSeen_(taken)
+    : mark_(std::move(mark)), unit_(mark_.rawBayer ? 2 : 1), reach_(std::hypot(mark_.width, mark_.height)), middle_(mark_.place), lastSeen_(taken)
 {
     anchors_.push_back({mark_.place});
     for (const FrameStar& star : mark_.others) anchors_.push_back({star.place});
@@ -593,6 +611,15 @@ std::optional<QPointF> StarFollower::place() const
 void StarFollower::lightChanged()
 {
     for (Anchor& anchor : anchors_) anchor.light = 0;
+}
+
+void StarFollower::regionChanged(int width, int height)
+{
+    mark_.width = width;
+    mark_.height = height;
+    by_ = By::Nothing;
+    lastSearch_ = {};
+    lightChanged();
 }
 
 std::vector<StarFollower::Match> StarFollower::followed(const Frame& frame, double within) const
@@ -662,7 +689,7 @@ bool StarFollower::recognise(const Frame& frame)
     std::vector<FrameStar> stars = findStars(frame, 80);
     std::vector<QPointF> places;
     for (size_t i = mark_.identified ? 0 : 1; i < anchors_.size() && places.size() < 40; ++i) places.push_back(now(anchors_[i].then));
-    const Vote vote = commonShift(places, stars, std::hypot(frame.width, frame.height), 3 * unit_);
+    const Vote vote = commonShift(places, stars, reach_, 3 * unit_);
     const int visible = static_cast<int>(std::min(places.size(), stars.size()));
     // At least three, a good part of what can be seen, and no other place that fits nearly as well.
     if (vote.count < 3 || vote.count < 0.4 * visible || vote.second > 0.6 * vote.count) return false;

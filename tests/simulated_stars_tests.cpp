@@ -120,6 +120,7 @@ private slots:
     void starsStandWhereTheyShould();
     void starsGiveTheLightOfTheirMagnitude();
     void neverShowsTheStarsOfBefore();
+    void oneStarCanBeOcculted();
     void turnsWithTheMountNearThePole();
     void astapSolvesTheField_data();
     void astapSolvesTheField();
@@ -470,6 +471,38 @@ void SimulatedStarsTest::neverShowsTheStarsOfBefore()
     // Nothing is known of the mount any more.
     made->setStance({});
     QCOMPARE(light(frame(*made)), sky);
+}
+
+// Feature-144: for practice one star is gone for a while, and only this one. An exposure that
+// is half inside shows half of its light.
+void SimulatedStarsTest::oneStarCanBeOcculted()
+{
+    const double x = 0.5 * (sensor_.width - 1), y = 0.5 * (sensor_.height - 1);
+    const auto made = sky(still_, sensor_, aimedAt(100, 75)); // The star to the east is left of the middle.
+    const double east = x - kEast / SimulatedSky::arcsecPerPixel(still_, sensor_);
+    QTRY_VERIFY(spot(frame(*made), x, y).electrons > 1000);
+    const double before = spot(frame(*made), x, y).electrons, other = spot(frame(*made), east, y).electrons;
+    QVERIFY(other > 300);
+    const auto now = [] { return std::chrono::system_clock::now(); };
+    using std::chrono::milliseconds;
+    made->occult(SimulatedSky::Occultation{direction(100, 75), now() - milliseconds(500), now() + std::chrono::hours(1)});
+    QTRY_VERIFY(spot(frame(*made), x, y).electrons < 0.02 * before);
+    QVERIFY(std::abs(spot(frame(*made), east, y).electrons / other - 1) < 0.05);
+    // Not yet, and over again.
+    made->occult(SimulatedSky::Occultation{direction(100, 75), now() + std::chrono::hours(1), now() + std::chrono::hours(2)});
+    QVERIFY(std::abs(spot(frame(*made), x, y).electrons / before - 1) < 0.05);
+    made->occult(SimulatedSky::Occultation{direction(100, 75), now() - std::chrono::hours(2), now() - std::chrono::hours(1)});
+    QVERIFY(std::abs(spot(frame(*made), x, y).electrons / before - 1) < 0.05);
+    // The end of the exposure is given with each frame, so half of one can be tried exactly.
+    const auto at = Clock::now();
+    const auto utc = now();
+    std::vector<uint8_t> pixels(frameBytes(sensor_.width, sensor_.height, PixelFormat::Mono16));
+    made->occult(SimulatedSky::Occultation{direction(100, 75), utc - std::chrono::hours(1), utc - milliseconds(2)});
+    made->draw(pixels, {0.004, 0, 8, 1, PixelFormat::Mono16}, at);
+    const double half = spot(pixels, x, y).electrons / before;
+    QVERIFY2(std::abs(half - 0.5) < 0.05, qPrintable(QString::number(half)));
+    made->occult({});
+    QTRY_VERIFY(std::abs(spot(frame(*made), x, y).electrons / before - 1) < 0.05);
 }
 
 // Near the pole a small step in right ascension turns the picture. The old map, moved and

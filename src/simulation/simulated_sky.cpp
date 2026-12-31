@@ -12,6 +12,8 @@
 
 namespace {
 
+// The width of the air in a good and in a bad moment, in its usual width.
+constexpr double kSteadyAir = 0.8, kRestlessAir = 1.25;
 constexpr double kDegrees = std::numbers::pi / 180.0;
 // The canvas reaches this far beyond the camera's region, and is renewed when the
 // Moon has moved more than kRenewShift from where the canvas was made for.
@@ -150,6 +152,14 @@ void SimulatedSky::setStance(std::function<std::optional<MountStance>()> stance)
     stance_ = std::move(stance);
 }
 
+void SimulatedSky::occult(const std::optional<Occultation>& occultation)
+{
+    std::lock_guard lock(mutex_);
+    const bool same = occultation.has_value() == occultation_.has_value() && (!occultation || occultation->star == occultation_->star);
+    occultation_ = occultation;
+    if (!same && settings_.picture == SimulatedPicture::Stars) orderAsBefore();
+}
+
 void SimulatedSky::setCatalogue(const std::filesystem::path& folder)
 {
     std::lock_guard lock(mutex_);
@@ -182,7 +192,8 @@ std::string SimulatedSky::problem() const
 
 void SimulatedSky::order(double shiftX, double shiftY, const std::optional<SkyPose>& pose)
 {
-    ordered_ = Order{settings_, latitudeDeg_, longitudeDeg_, *sensor_, region_, shiftX, shiftY, pose, catalogue_, ++orders_};
+    ordered_ = Order{settings_, latitudeDeg_, longitudeDeg_, *sensor_, region_, shiftX, shiftY, pose, catalogue_,
+        occultation_ ? std::optional(occultation_->star) : std::nullopt, ++orders_};
     wake_.notify_all();
 }
 
@@ -217,27 +228,37 @@ std::shared_ptr<const SimulatedSky::Light> SimulatedSky::makeLight(const Order& 
     light->arcsecPerPixel = scale;
     light->width = order.region.width + 2 * kMargin;
     light->height = order.region.height + 2 * kMargin;
-    std::vector<float> drawn(static_cast<size_t>(light->width) * light->height);
-    if (s.picture == SimulatedPicture::Stars) drawStars(order, *light, drawn);
+    std::vector<float> drawn(static_cast<size_t>(light->width) * light->height), alone;
+    if (s.picture == SimulatedPicture::Stars) drawStars(order, *light, drawn, alone);
     else if (!drawMoon(order, *light, drawn, problem)) return {};
-    const cv::Mat sharp(light->height, light->width, CV_32FC1, drawn.data());
+    const cv::Mat all(light->height, light->width, CV_32FC1, drawn.data());
 
     // The width of the air and of the aperture itself.
     const double aperture = 1.03 * 550e-9 / (s.apertureMm / 1000.0) / kDegrees * 3600.0;
-    const auto blurred = [&](double air) {
-        const double sigma = std::hypot(air * s.seeingArcsec, aperture) / 2.3548 / scale;
+    const auto width = [&](double air) { return std::hypot(air * s.seeingArcsec, aperture) / 2.3548 / scale; };
+    const auto blurred = [&](const cv::Mat& sharp, double air) {
+        const double sigma = width(air);
         cv::Mat out;
         if (sigma < 0.2) out = sharp;
         else cv::GaussianBlur(sharp, out, {}, sigma, sigma, cv::BORDER_REPLICATE);
         return std::vector<float>(out.begin<float>(), out.end<float>());
     };
-    light->steady = blurred(0.8);
-    light->restless = blurred(1.25);
+    light->steady = blurred(all, kSteadyAir);
+    light->restless = blurred(all, kRestlessAir);
+    if (!alone.empty())
+    {
+        const cv::Mat star(light->height, light->width, CV_32FC1, alone.data());
+        cv::Point at;
+        cv::minMaxLoc(star, nullptr, nullptr, nullptr, &at);
+        const int reach = 4 + static_cast<int>(std::ceil(6 * width(kRestlessAir)));
+        const cv::Rect part = cv::Rect(at.x - reach, at.y - reach, 2 * reach + 1, 2 * reach + 1) & cv::Rect({}, star.size());
+        light->star = {part.x, part.y, part.width, part.height, blurred(star(part), kSteadyAir), blurred(star(part), kRestlessAir)};
+    }
     light->made = Clock::now();
     return light;
 }
 
-void SimulatedSky::drawStars(const Order& order, const Light& light, std::vector<float>& sharp)
+void SimulatedSky::drawStars(const Order& order, const Light& light, std::vector<float>& sharp, std::vector<float>& alone)
 {
     const StarCatalogue catalogue(order.catalogue);
     std::ranges::fill(sharp, static_cast<float>(nightSky(order.settings, light.arcsecPerPixel)));
@@ -258,12 +279,20 @@ void SimulatedSky::drawStars(const Order& order, const Light& light, std::vector
         if (left < 0 || top < 0 || left + 1 >= light.width || top + 1 >= light.height) continue;
         // Shared among four pixels, so that the middle of its light is at the right place.
         const double fx = x - left, fy = y - top, light_s = starLight(star.magnitude) * area;
-        float* above = &sharp[static_cast<size_t>(top) * light.width + left];
-        float* below = above + light.width;
-        above[0] += static_cast<float>(light_s * (1 - fx) * (1 - fy));
-        above[1] += static_cast<float>(light_s * fx * (1 - fy));
-        below[0] += static_cast<float>(light_s * (1 - fx) * fy);
-        below[1] += static_cast<float>(light_s * fx * fy);
+        const auto add = [&](std::vector<float>& map) {
+            float* above = &map[static_cast<size_t>(top) * light.width + left];
+            float* below = above + light.width;
+            above[0] += static_cast<float>(light_s * (1 - fx) * (1 - fy));
+            above[1] += static_cast<float>(light_s * fx * (1 - fy));
+            below[0] += static_cast<float>(light_s * (1 - fx) * fy);
+            below[1] += static_cast<float>(light_s * fx * fy);
+        };
+        add(sharp);
+        if (order.occulted && dot(star.direction, *order.occulted) > std::cos(3.0 / 3600 * kDegrees))
+        {
+            alone.resize(sharp.size());
+            add(alone);
+        }
     }
 }
 
@@ -398,9 +427,11 @@ void SimulatedSky::draw(std::span<uint8_t> pixels, const Exposure& exposure, Clo
     std::optional<double> latitude, longitude;
     SimulatedSensor sensor;
     Region region;
+    std::optional<Occultation> occultation;
     {
         std::lock_guard lock(mutex_);
         light = light_;
+        occultation = occultation_;
         settings = settings_;
         pointing = pointing_;
         stance = stance_;
@@ -425,13 +456,13 @@ void SimulatedSky::draw(std::span<uint8_t> pixels, const Exposure& exposure, Clo
     // The part of the light that falls on the frame, before the air moves it.
     Place place{1, 0, kMargin - (shiftX - light->shiftX), 0, 1, kMargin - (shiftY - light->shiftY)};
     std::optional<SkyPose> pose;
+    const auto utcEnd = std::chrono::system_clock::now() + std::chrono::duration_cast<std::chrono::system_clock::duration>(at - Clock::now());
     bool dark = false; // Only the sky.
     if (settings.picture == SimulatedPicture::Stars)
     {
         const auto mount = stance ? stance() : std::nullopt;
         if (mount && latitude && longitude)
-            pose = skyPose(*mount, settings.axis, *latitude, *longitude, std::chrono::system_clock::now()
-                + std::chrono::duration_cast<std::chrono::system_clock::duration>(at - Clock::now()));
+            pose = skyPose(*mount, settings.axis, *latitude, *longitude, utcEnd);
         const auto found = pose && light->pose && sameLight(light->settings, settings) ? onCanvas(*light, *pose, sensor, region) : std::nullopt;
         if (found) place = *found;
         // Far enough at any corner, also by a turn around the middle, as near the pole.
@@ -468,8 +499,25 @@ void SimulatedSky::draw(std::span<uint8_t> pixels, const Exposure& exposure, Clo
     const float turnXX = static_cast<float>(place[0] - 1), turnXY = static_cast<float>(place[1]);
     const float turnYX = static_cast<float>(place[3]), turnYY = static_cast<float>(place[4] - 1);
     const double onlySky = nightSky(settings, arcsecPerPixel(settings, sensor)) * bin * bin;
-    const cv::Mat steadyLight(light->height, light->width, CV_32FC1, const_cast<float*>(light->steady.data()));
-    const cv::Mat restlessLight(light->height, light->width, CV_32FC1, const_cast<float*>(light->restless.data()));
+    cv::Mat steadyLight(light->height, light->width, CV_32FC1, const_cast<float*>(light->steady.data()));
+    cv::Mat restlessLight(light->height, light->width, CV_32FC1, const_cast<float*>(light->restless.data()));
+    if (occultation && light->star.width > 0)
+    {
+        // The share of the exposure in which the star was gone.
+        const auto began = std::chrono::duration<double>((occultation->from - utcEnd)).count() + exposure.seconds;
+        const auto ended = std::chrono::duration<double>((occultation->until - utcEnd)).count() + exposure.seconds;
+        const double gone = (std::clamp(ended, 0.0, exposure.seconds) - std::clamp(began, 0.0, exposure.seconds)) / std::max(1e-6, exposure.seconds);
+        if (gone > 0)
+        {
+            const cv::Rect part(light->star.x, light->star.y, light->star.width, light->star.height);
+            const auto without = [&](cv::Mat& map, const std::vector<float>& star) {
+                map = map.clone();
+                map(part) -= gone * cv::Mat(part.size(), CV_32FC1, const_cast<float*>(star.data()));
+            };
+            without(steadyLight, light->star.steady);
+            without(restlessLight, light->star.restless);
+        }
+    }
     // Electrons for each second on the binned pixels of the rows top to bottom.
     const auto lightOn = [&](int top, int bottom) {
         if (dark) return cv::Mat(bottom - top, width, CV_32FC1, cv::Scalar(onlySky));

@@ -50,6 +50,7 @@ SeleneWatch uses a camera on a telescope or a fixed lens pointed at the sky. Aft
 10. [Troubleshooting](#10-troubleshooting)
 11. [What has been tested](#11-what-has-been-tested)
 - [Lunar Atlas](#lunar-atlas)
+- [Asteroid occultations](#asteroid-occultations)
 - [Annex A. How colour cameras are handled](#annex-a-how-colour-cameras-are-handled)
 - [Annex B. Command-line scanner (`SeleneWatchCli`)](#annex-b-command-line-scanner-selenewatchcli)
   - [Batch scanning in the desktop app](#batch-scanning-in-the-desktop-app)
@@ -104,7 +105,7 @@ SeleneWatch is always in one of these modes:
 
 **The panels.** The right sidebar holds the active mode's panel (**Detection**, **Time-lapse**, or **Lunar Atlas**) plus the optional **Histogram** below it. **Camera**, **Guiding**, and **Display** open as floating tool windows from the top **Tools** buttons (or the **View** menu) and can be dragged to dock if you prefer. Clip timing (**Pre-event history**, **Quiet tail**, **Maximum after trigger**), **RAM ceiling**, and **Disk reserve** live under **Settings → Capture & storage…**. The **View** menu also chooses the theme (**Dark**, **Red night vision** or **System**) and resets the layout. SeleneWatch remembers the window's layout, size and theme.
 
-**The menus.** **Session** holds actions for the run in progress: **Polar alignment…** ([switched off in this release](#polar-alignment-assistant)), **Schedule a recording…**, **Status on your phone…**, and **Watch lunar flashes together (experimental)…**. **Results** opens reports and the output folder, opens a finished time-lapse for processing, and batch-scans saved recordings. **Settings** holds persistent choices for the site and instrument, plate solving, output folder, capture and storage, and camera support.
+**The menus.** **Session** holds actions for the run in progress: **Polar alignment…** ([switched off in this release](#polar-alignment-assistant)), **[Asteroid occultation…](#asteroid-occultations)**, **Schedule a recording…**, **Status on your phone…**, and **Watch lunar flashes together (experimental)…**. **Results** opens reports and the output folder, opens a finished time-lapse for processing, and batch-scans saved recordings. **Settings** holds persistent choices for the site and instrument, plate solving, the Gaia account, output folder, capture and storage, and camera support.
 
 **Help on every control.** Point at a control for its explanation, or click the small **ⓘ** beside it. **Help → User Manual** (`F1`) opens this manual.
 
@@ -365,7 +366,7 @@ The picture stands still until the next solve. If no suitable star was found, us
 
 **Still under test, and switched off in this release** for real mounts, like the polar alignment. You can [practise it](#practise-a-polar-alignment) with drawn stars and a mount simulator.
 
-**Go to…** in the **Tools** bar, or **Session → Go to…**, turns the telescope to the Moon, Jupiter, Saturn, Uranus or Neptune. First it takes a picture of the stars where the telescope looks now, and so finds out how far off the mount is. It tells the mount, slews, and takes pictures again until the target is near the middle of the picture. SeleneWatch calculates the positions itself, without the internet.
+**Go to…** in the **Tools** bar, or **Session → Go to…**, turns the telescope to the Moon, Jupiter, Saturn, Uranus or Neptune, or to the star of an [asteroid occultation](#asteroid-occultations). First it takes a picture of the stars where the telescope looks now, and so finds out how far off the mount is. It tells the mount, slews, and takes pictures again until the target is near the middle of the picture. SeleneWatch calculates the positions itself, without the internet.
 
 **What you need:** night, the target at least 10° high, live **Preview**, a [plate solver](#plate-solve-a-star-field), your place in **Settings → Site and instrument…**, and an equatorial mount with an ASCOM driver. Connect it under **Guiding**, unpark it and switch its tracking on.
 
@@ -851,7 +852,7 @@ Aircraft, the International Space Station and satellites pass in front of the su
 
 ### Planned: recording a predicted crossing
 
-For an ISS transit or an occultation you know the time of, record every frame around it ([chapter 7](#7-recording-every-frame)): press **Record** shortly before, or set **Session → Schedule a recording…** with the predicted time and start Monitoring. Tick **Compare the PC clock with an NTP server** under **Settings → Site and instrument** when the timing matters.
+For an ISS transit or another crossing you know the time of, record every frame around it ([chapter 7](#7-recording-every-frame)): press **Record** shortly before, or set **Session → Schedule a recording…** with the predicted time and start Monitoring. Tick **Compare the PC clock with an NTP server** under **Settings → Site and instrument** when the timing matters. For a star that an asteroid hides, see [Asteroid occultations](#asteroid-occultations).
 
 ### What it looks like
 
@@ -1497,9 +1498,47 @@ If you know when the photo was taken, enter it with **Capture UTC…**. The Atla
 
 ---
 
+## Asteroid occultations
+
+An asteroid passes in front of a star, and the star disappears for some seconds. Predictions say which star, when, and from where it can be seen. SeleneWatch helps you to point at the right star and records the minutes around the event. **It does not measure the event.** For that, open the video in a program made for it, such as PyMovie with PyOTE, or Tangra.
+
+**Not yet tried on a real star.** All of it was tried with drawn stars, and the star catalogues were asked over the internet.
+
+Open **Session → Asteroid occultation…**. The window shows seven steps, and each says what was measured. It stays beside the main window, which you can go on using. You need a camera in **Preview**, and a [plate solver](#plate-solve-a-star-field) to find the star in the picture.
+
+![The window of an occultation with its seven steps](docs/images/manual-occultation.png)
+
+*Simulated: a drawn star at an invented place, and a mount simulator. The recording is switched on and waits for its time.*
+
+1. **Star and time.** Type the star as the prediction names it: a number of UCAC4, TYC, HIP, HD or Gaia DR3, a proper name, or coordinates (J2000). Press **Look up**. Then enter the predicted time in UTC, and how long to record before and after it. SeleneWatch shows the brightness of the star, how high it will stand, and whether another star is so close that its light hides a part of the drop.
+2. **Find it.** **Go to…** leads the telescope to the star, as it does [to the Moon and the planets](#go-to-the-moon-or-a-planet). Or point the telescope yourself. **Find it in the picture** solves the stars in view and marks yours with its name.
+3. **Exposure.** Set exposure, gain and region in the camera's panel. Choose the shortest exposure with which the star stands out in every frame, without being overexposed: the event cannot be timed much better than one exposure. A small region gives more frames each second and smaller files.
+4. **Guiding.** Recommended, not a must. Connect the mount in the **Guiding** window. **Take a guide star** then chooses another star, because yours will vanish. Go on with **Calibrate** and **Start guiding**, as for the Moon ([chapter 6](#6-feature-lock-and-guiding)). While this window is open, guiding is offered with every watch.
+5. **Clock.** SeleneWatch asks a time server how far the clock of your computer is off. It asks again shortly before and right after the recording.
+6. **Delay of the camera.** A frame gets its time a little after its exposure, because it first travels through the camera and the cable. If you have measured this delay, enter it here. It can also be measured afterwards.
+7. **Record.** Press **Record it**. The recording starts and ends by itself. You can close the window and still change the exposure until it starts. Leave **Preview** running and keep the star in the picture.
+
+**The name in the picture.** A full ring means that a star was seen at the calculated place, alone and about as bright as expected. A dashed ring marks only the calculated place, and the window says why. The mark follows the other stars, so it stays where it is while your star is gone. After a cloud, or when you choose another region of the camera, it comes back when at least three stars are recognised.
+
+**What is saved.** The recording has its own folder under `recordings`, with these files beside `recording.ser`:
+
+| File | What it holds |
+| --- | --- |
+| `occultation.txt` | The star, the predicted time, the first and the last frame, missing frames, the comparisons of the clock, the delay of the camera, and what to add to the times in the video |
+| `star.png` | The solved picture of the star field, for finding the star again in the video |
+| `star_marked.png` | The same picture with the name of the star |
+
+- **The times in the video are not changed.** `occultation.txt` names three corrections: for the clock, for the delay of the camera, and to the middle of the exposure. It gives their sum only when all three are known.
+- **The star catalogues.** The name or the place of the star is sent to star catalogues on the internet, and nothing else about you or your place. If none of the copies of Gaia answers, SeleneWatch takes brightness and neighbours from the star database of ASTAP on your computer.
+- **Your own Gaia account** is optional. With a free account at the Gaia archive of ESA, enter it once under **Settings → Gaia account…**. SeleneWatch then asks ESA first. Windows encrypts the password, and it is sent to ESA only.
+- **If Preview stops while the recording waits,** the recording is switched off and SeleneWatch says so. Start **Preview** and switch it on again.
+- **To practise it** without a telescope, use the [stars of the simulated camera](#the-stars-of-the-simulated-camera). At the predicted time your star disappears for 5 seconds. Choose a star that is in the picture and a time a few minutes ahead.
+
+---
+
 ## 6. Feature lock and guiding
 
-For the Moon and the planets. Even with the mount tracking, the Moon drifts slowly across the sensor, and a mount's small errors add up over hours. The **feature lock** follows a crater or a planet's disk on the image, with or without a mount. **Guiding** sends the mount small corrections to keep it in place. Neither is used for the sky.
+For the Moon and the planets. Even with the mount tracking, the Moon drifts slowly across the sensor, and a mount's small errors add up over hours. The **feature lock** follows a crater or a planet's disk on the image, with or without a mount. **Guiding** sends the mount small corrections to keep it in place. Neither is used for the sky, except on a guide star during an [asteroid occultation](#asteroid-occultations).
 
 ![The feature lock and floating Guiding window on a lunar crater](docs/images/manual-guiding.png)
 
@@ -1589,7 +1628,7 @@ If the whole picture does not hold, for example because a cloud covers half of i
 
 **Record** writes every frame, as the camera delivers it, to a SER video with each frame's time. It works in Preview and in Monitoring:
 - **Unlimited**, or a number of frames after which it stops by itself. While recording, the button turns into a red **Stop** that shows how long the recording is.
-- **Session → Schedule a recording…** records from a time you set, for a number of seconds, by the frames' own times. It starts and stops on the exact frames, while Monitoring runs. Pressing the recording's **Stop** button or hitting a write error or disk limit clears the schedule that started it. Start a little before the predicted time.
+- **Session → Schedule a recording…** records from a time you set, for a number of seconds, by the frames' own times. It starts and stops on the exact frames, while Monitoring runs. A recording that already runs keeps its end when you clear or change the schedule. The recording of an [asteroid occultation](#asteroid-occultations) runs in Preview instead. Pressing the recording's **Stop** button or hitting a write error or disk limit clears the schedule that started it. Start a little before the predicted time.
 
 Camera settings lock from the Record request until the live recording closes. The sky exposure follower waits during this time. Display stretch, zoom and readbacks remain available. To change exposure, gain or framing, finish the recording, make the change, then record to a fresh file.
 
@@ -1784,7 +1823,7 @@ Light from the Moon passes through moving air and the telescope, so a point of l
     agent/                           made for your own AI agent (when used); you can delete it at any time
         pictures/                    pictures of the live image that it looked at
         trials/                      its trials: one folder for each, like a watch or a time-lapse
-    recordings/<UTC>/                recordings made in Preview (`recording.ser`, `frames.txt`, `recording.txt`; plus, when a mount is connected, `guiding.txt` with the state of the guiding at the start and every guide pulse sent during the recording; plus `lunar_atlas_overlay.png`, `lunar_atlas.txt`, `lunar_atlas.json` when recorded in Lunar Atlas with an active solve). Replaying an undated file names the folder with the current UTC time (`recorded_at_utc`), keeps the source frame intervals in `recording.ser` anchored at save time, and records capture UTC as `unknown` in `recording.txt`.
+    recordings/<UTC>/                recordings made in Preview (`recording.ser`, `frames.txt`, `recording.txt`; plus, when a mount is connected, `guiding.txt` with the state of the guiding at the start and every guide pulse sent during the recording; plus `occultation.txt`, `star.png` and `star_marked.png` for an [asteroid occultation](#asteroid-occultations); plus `lunar_atlas_overlay.png`, `lunar_atlas.txt`, `lunar_atlas.json` when recorded in Lunar Atlas with an active solve). Replaying an undated file names the folder with the current UTC time (`recorded_at_utc`), keeps the source frame intervals in `recording.ser` anchored at save time, and records capture UTC as `unknown` in `recording.txt`.
     timelapses/<UTC start>/
         stacks/                      each stack, as 32-bit FITS
         stacks_long/                 the stacks with the long exposure, when there are two exposures
@@ -1940,6 +1979,7 @@ Every file made with this camera says that it is test data.
 | **Lunar Atlas** | Automated tests of offline NASA LRO/LOLA plate solving, libration/ephemeris projection, phase-correlation live drift tracking, LOLA elevation profiles, camera-framing/guiding-lock integration, and packaged `--check-lunar-maps` verification; tested on real lunar recordings (a close-up of the Alps, full-disk lunar captures) |
 | **Polar alignment** | Automated tests of visibility planning, refraction, five-view checks, knob feedback, live preflight/checklists, mounts up to 15° off, slow serial preflight, and supervised moves with a scripted mount. Whole alignments with drawn stars, ASTAP and the ASCOM mount simulator, in both hemispheres and up to 14° off: every error that was set was found and corrected. **Switched off in this release: waiting for a physical mount** |
 | **Go to… (Moon and planets)** | Automated tests with a scripted mount: a Sync that is taken, refused or ignored, a mount up to 40° off, a start at the pole and elsewhere, a change of the pier side, corrections, **STOP** in every step, a lost stop command and wrong readings. Whole runs with drawn stars, ASTAP and the mount simulators of ASCOM and EQMOD, from pole home and with a mount more than 1° crooked: after one approval they ended within 7′ of the Moon and within 2′ of the planets. The planets agree with NASA's JPL Horizons to 1.5′ on 24 test dates. **Switched off in this release: waiting for a physical mount** |
+| **Asteroid occultations** | Automated tests: names of stars, star catalogues that answer, fail or are silent, seven star fields drawn from ASTAP's star database, clouds, and guide stars in mono and raw colour frames. Whole recordings of a drawn star that disappears for two seconds: the star was gone in the right frames. **Waiting for a real star, a measured camera delay, and a video opened in PyMovie and Tangra** |
 | **Guiding** | Automated tests with a simulated mount, drift followed on lunar recordings, and the ASCOM simulator. **Waiting for a whole night of guiding under the Moon** |
 | **Cameras** | ZWO ASI120MM Mini on the bench (8 and 16 bit, half-hour runs) and outdoors; QHYCCD 5L-II colour and ToupTek cameras tested on hardware. Player One with automated tests and its library found on Windows; **waiting for a real camera** |
 | **Measure** | Automated tests with known pixel values, a recorded crescent and simulated lunar edges |

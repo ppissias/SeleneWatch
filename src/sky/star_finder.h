@@ -35,6 +35,12 @@ struct FrameStar
 // The light at a place, whether a star stands out there or not.
 [[nodiscard]] std::optional<FrameStar> lightAt(const Frame& frame, QPointF place);
 
+// A star to guide on while the chosen one is watched: the brightest that is not overexposed,
+// stands out well, and is alone. The guiding looks for its star within so many pixels, and
+// there it must not meet another one, nor the chosen star, which is going to vanish.
+// stars: all of the frame, the brightest first.
+[[nodiscard]] std::optional<FrameStar> guideStar(const std::vector<FrameStar>& stars, QPointF chosen, int width, int height, double reach);
+
 // Where a place on the sky is in a solved picture. Empty on the other side of the sky.
 [[nodiscard]] std::optional<QPointF> pixelOf(const StarSolution& solution, StarPosition place, int width, int height);
 
@@ -81,6 +87,8 @@ public:
     void update(const Frame& frame, Clock::time_point taken);
     // The exposure or the gain is another one now.
     void lightChanged();
+    // The camera delivers another region of the same field: it has to be recognised there.
+    void regionChanged(int width, int height);
 
     [[nodiscard]] By by() const { return by_; }
     [[nodiscard]] int others() const { return others_; } // Seen in the last frame.
@@ -108,6 +116,7 @@ private:
     StarMark mark_;
     std::vector<Anchor> anchors_; // The first is the chosen star.
     double unit_{1};              // Pixels of one measured block: 2 for raw Bayer.
+    double reach_{0};             // Across the solved picture: so far the field can have moved.
     double cos_{1}, sin_{0};
     QPointF middle_, shift_;      // Turned around the chosen star, then shifted.
     Clock::time_point lastSeen_, lastSearch_{};

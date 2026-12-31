@@ -2,6 +2,7 @@
 // polar alignment and of Go to… (Features 129 and 143), and the conditions they share.
 
 #include "ui/mainwindow.h"
+#include "ui/occultation_watch.h"
 
 #include "ui/cameras/camera_family_panel.h"
 #include "ui/cameras/camera_settings_editor.h"
@@ -66,8 +67,8 @@ void MainWindow::updateMountTools()
               "plan three views and turn the knobs until the mount's axis points at the pole."
             : kPolarAlignmentDisabledTip) + how);
     offer(toolGoToButton_, goToAction_, kGoToEnabled || practice,
-        (practice ? "Practise a slew to the Moon or a planet with the simulated stars and the mount simulator. No real mount moves."
-            : kGoToEnabled ? "Go to the Moon, Jupiter, Saturn, Uranus or Neptune: solves the stars where the telescope looks now, tells the mount, "
+        (practice ? "Practise a slew to the Moon, a planet or a star with the simulated stars and the mount simulator. No real mount moves."
+            : kGoToEnabled ? "Go to the Moon, Jupiter, Saturn, Uranus or Neptune, or to the star of an occultation: solves the stars where the telescope looks now, tells the mount, "
               "and after your approval slews and corrects. Needs Preview, a plate solver and an equatorial ASCOM mount."
             : kGoToDisabledTip) + how);
 }
@@ -157,7 +158,7 @@ std::function<QString()> MainWindow::mountRunWatch(const MountRun& run) const
     };
 }
 
-void MainWindow::openGoTo()
+void MainWindow::openGoTo(bool toStar)
 {
     const bool practice = polarPractice();
     if ((!kGoToEnabled && !practice) || mountDialog_ || plateSolve_) return;
@@ -168,7 +169,10 @@ void MainWindow::openGoTo()
     }
     const MountRun run = mountRun(practice, kGoToEnabled);
     GotoDialog dialog({*site_.latitudeDeg, *site_.longitudeDeg, practice}, session_->guider(), mountRunWatch(run), mountRunInput(run), this);
+    if (occultation_->star()) dialog.offerStar(occultationTarget(), toStar);
     mountDialog_ = &dialog;
     dialog.exec();
     mountDialog_ = nullptr;
+    // The picture that was solved last shows where the star is, also after a slew to it.
+    if (const auto& solved = dialog.lastSolved(); solved && solved->frame && occultation_->star()) markOccultationStar(solved->frame, solved->sample);
 }
