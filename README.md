@@ -358,7 +358,6 @@ SeleneWatch is built with the following open-source libraries and components (li
 - Camera SDKs for **ZWO**, **QHYCCD**, **Player One** and **ToupTek** cameras, and the **[ASCOM Platform](https://ascom-standards.org/)** for mount guiding. SeleneWatch ships ZWO's library; the others are installed separately by the observer.
 - **[ASTAP](https://www.hnsky.org/astap.htm)** by Han Kleijn and **[Watney Astrometry](https://github.com/Jusas/WatneyAstrometry)** by Jussi Saarivirta — star-field plate solvers. Both are separate programs that the observer installs; SeleneWatch starts the one chosen in **Settings → Configure plate solving…**.
 - The stars of the simulated camera are read from the star database of ASTAP on the observer's PC, which was made from data of the European Space Agency (ESA) mission **[Gaia](https://www.cosmos.esa.int/gaia)**, processed by the Gaia Data Processing and Analysis Consortium (DPAC).
-- **[APT, Astro Photography Tool](https://www.astrophotography.app)** — the idea of repeating solve and slew until the target is close to the middle (**Go to…**) comes from GoTo++ in its PointCraft. No code of it was used.
 - **[ERFA](https://github.com/liberfa/erfa)** — the numbers for the orbits of the planets, under the BSD 3-Clause License.
 
 #### External Online Services

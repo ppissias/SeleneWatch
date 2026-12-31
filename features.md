@@ -1349,7 +1349,7 @@ One line in **Lunar position**: **Inside lunar disk**, **Outside lunar disk**, *
 
 ## Feature-143 — Go to the Moon and the planets
 
-**Status: built on 31 December 2026, and waiting for a real mount.** It works with drawn stars and the mount simulators of ASCOM and EQMOD; see [What was built](#what-was-built-for-feature-143). It extends [Go to the Moon](implemented%20features.md#feature-129--go-to-the-moon), so that one button also finds Jupiter, Saturn, Uranus and Neptune, for example for the [HDR time-lapse](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons). The idea of repeating solve and GoTo until the target is close to the middle comes from GoTo++ in PointCraft of APT (Astro Photography Tool). APT is thanked in the README and under **Help → Acknowledgements**.
+**Status: built on 31 December 2026, and waiting for a real mount.** It works with drawn stars and the mount simulators of ASCOM and EQMOD; see [What was built](#what-was-built-for-feature-143). It extends [Go to the Moon](implemented%20features.md#feature-129--go-to-the-moon), so that one button also finds Jupiter, Saturn, Uranus and Neptune, for example for the [HDR time-lapse](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons).
 
 ### How it fits
 
