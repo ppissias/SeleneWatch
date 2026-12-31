@@ -1379,31 +1379,33 @@ The other rows do not apply.
 
 ### One run
 
-1. **The observer starts near home.** Before the mount is switched on, the tube is moved by hand to about the home position: counterweight down, tube towards the pole. Then the mount is switched on and its tracking started.
+1. **Start from any place.** SeleneWatch does not ask how the telescope got there. Two ways are usual:
+   - The mount is switched on at home and then moved with its own controls. It has counted every step, so the Sync is small wherever the telescope looks.
+   - The tube is moved by hand before the mount is switched on. The mount then believes that it is at home. The closer to home the tube really is, the better.
 2. **Where am I?** One picture is solved. The search goes on around the mount's own position, far enough for a wrong start.
-3. **Approve.** The window shows how far off the mount was, where the target is, how far the telescope will travel, and on which side of the pier the mount believes the tube to be, now and after the slew. The observer compares this with the real mount. One picture of the stars cannot tell the two sides apart.
-4. **Sync once, then slew.** The Sync is sent after the first solve that is at least 15° from the pole. SeleneWatch reads the position back, and stops if it does not agree. Closer to the pole right ascension says little about the axis, so a run that starts at home slews first with today's correction and sends the Sync at the end of that slew.
+3. **Approve.** The window shows how far off the mount is, where the target is, how far the telescope will travel, and on which side of the pier the mount believes the tube to be, now and after the slew. The observer compares this with the real mount. One picture of the stars cannot tell the two sides apart. **A mount that is far off gets a warning, not a refusal:** the Sync may fail, and the limits of the mount may be wrong. The warning says what to do then: switch the mount off, move the tube to about its home position, and switch it on again.
+4. **Sync once, then slew.** The Sync is sent after the first solve that is at least 15° from the pole. SeleneWatch reads the position back. If the mount refuses the Sync or the position does not agree, there is no slew, and the window says why. Closer to the pole right ascension says little about the axis, so a run that starts at home slews first with today's correction and sends the Sync at the end of that slew.
 5. **Solve again and correct,** up to three times without a new question, as long as a correction is shorter than 5° and stays on the same side of the pier. Otherwise the window asks again. These corrections send no further Sync.
 6. **Arrived** means that the target is within a quarter of the picture's shorter side from the middle. For the Moon the last solve is made about 5° beside it, away from its glare, followed by one short move. A short exposure then checks that the Moon is in the picture.
 
 Guiding is not needed. The mount only has to track, because the exposures last a few seconds.
 
-### Why the start has to be near home
+### When the Sync works
 
-Asked by the maintainer, who used to move the tube by hand to any place before switching the mount on. Tried with the EQMOD ASCOM simulator 1.0:
+What counts is how wrong the mount is, not where the telescope looks. Tried with the EQMOD ASCOM simulator 1.0:
 
 | Situation | Result |
 | --- | --- |
 | Sync up to 22° away on one axis | Accepted |
 | Sync 25° away or more on one axis | Refused. The mount keeps its wrong position. |
 | The tube was moved 3 h and 70° by hand before switching on | Sync refused. A slew was accepted afterwards as if nothing were wrong. A real tube would have ended as far off as it started. |
-| One Sync 0.8 h and 12° away, then a slew | Arrived at the right coordinates |
+| Switched on at home, moved away by the mount, then one Sync 0.8 h and 12° away and a slew | Arrived at the right coordinates |
 | A small second Sync, then a slew to the other side of the pier | Arrived at the right coordinates |
 | About fifteen contradictory Syncs one after another | The next slews ended far from their targets |
 
 - **EQMOD keeps each Sync as an alignment point.** So one run sends one Sync, never one in every round.
 - **EQMOD counts its RA limits in motor steps from the place where the mount was switched on.** A start far from home would shift the limits as well, and a Sync does not put that right.
-- Go to the Moon refuses a mount that is more than 10° off. This limit stays.
+- Go to the Moon refuses a mount that is more than 10° off, because it has no Sync. With the Sync this becomes the warning of step 3.
 
 ### Can the stars be solved at a long focal length?
 
@@ -1436,13 +1438,13 @@ The second is accurate enough for the 13.1′ × 9.8′ picture above. ERFA has 
 - **One button** for the Moon and the planets.
 - **One approval for a whole run.** Until now each slew needs its own.
 - **The first Sync is essential,** so that the mount knows where it is before it turns. The first proposal had no Sync.
-- **Starting close to the home position is an acceptable limit.**
+- **No fixed rule about the start.** The observer may start near home by hand, or switch on at home and move the telescope with the mount's controls. If the mount is far off, a warning says that the first Sync may fail.
 - **For the maintainer only, for now.** Like Go to the Moon it stays switched off in releases until it has worked on a real mount.
 
 ### Checks before accepting it
 
 1. The planets agree with Horizons to 2′ on dates that were not used for the comparison above.
-2. Whole runs with drawn stars and the simulators of ASCOM and EQMOD: from home, from another place, with the mount 9° and 11° off, with a refused Sync, with a change of the pier side, with a failed second solve, and with **STOP** in every step.
+2. Whole runs with drawn stars and the simulators of ASCOM and EQMOD: from home, from another place, after a move with the mount's controls, with the mount 5°, 15° and 40° off, with a refused Sync, with a change of the pier side, with a failed second solve, and with **STOP** in every step.
 3. On a real night, first without any movement: **Test plate solving…** at the planet's focal length with 3, 5 and 10 seconds.
 4. On the real mount, with a hand on the switch: a short run first, then the Moon and one planet. Is Jupiter's glare a problem for the solver?
 
