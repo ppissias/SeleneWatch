@@ -1,3 +1,4 @@
+#include "exposure_only.h"
 #include "fake_playerone_api.h"
 #include "cameras/playerone_source.h"
 #include "recording/ser_reader.h"
@@ -42,6 +43,7 @@ private slots:
     void invalidSettingsAndFailuresCloseTheCamera();
     void dropsAreCountedAndADisconnectIsReported();
     void liveControlsChangeOnTheSameConnection();
+    void aTimeLapseMayChangeTheExposureAndNothingElse();
     void sessionKeepsNativeEvidence();
 };
 
@@ -180,6 +182,14 @@ void PlayerOneTest::liveControlsChangeOnTheSameConnection()
     QCOMPARE(api->starts.load(), 1);
     source.stop();
     QVERIFY(!sink.failed());
+}
+
+void PlayerOneTest::aTimeLapseMayChangeTheExposureAndNothingElse()
+{
+    auto api = std::make_shared<FakePlayerOneApi>();
+    const auto profile = PlayerOneSource::inspect(api, 0);
+    PlayerOneSource source(api, profile, profile.current);
+    checkOnlyTheExposureChanges<PlayerOneControl, int64_t>(source);
 }
 
 void PlayerOneTest::sessionKeepsNativeEvidence()

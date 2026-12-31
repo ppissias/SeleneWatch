@@ -25,6 +25,8 @@ public:
     StreamInfo streamInfo() const override;
     [[nodiscard]] ToupTekProfile actualProfile() const;
     void requestLiveControls(std::map<ToupTekControl,int64_t> controls);
+    [[nodiscard]] bool acceptsExposure(double seconds) const override;
+    void requestExposure(double seconds) override;
 
 private:
     void run(std::stop_token stop, FrameSourceListener& listener);

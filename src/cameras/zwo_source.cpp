@@ -1,4 +1,5 @@
 #include "cameras/zwo_source.h"
+#include "cameras/live_exposure.h"
 #include "cameras/raw_camera_layout.h"
 
 #include <algorithm>
@@ -149,11 +150,13 @@ void ZwoSource::requestLiveControls(std::map<ZwoControl,int64_t> controls)
     }
     liveRequest_=std::move(controls);
 }
+bool ZwoSource::acceptsExposure(double seconds) const { return takesExposure(actualProfile(), seconds); }
+void ZwoSource::requestExposure(double seconds) { requestLiveControls(exposureRequest<ZwoControl, int64_t>(seconds)); }
 std::optional<double> ZwoSource::applyLiveControls(FrameSourceListener& listener)
 {
     std::optional<std::map<ZwoControl,int64_t>> request;
     { std::lock_guard lock(settingsMutex_); request=std::move(liveRequest_); liveRequest_.reset(); }
-    if (!request || !listener.cameraSettingsEditable()) return {};
+    if (!request || !requestAllowed(*request, listener)) return {};
     const auto previous=actual_.current;
     bool changed=false;
     for (const auto& [kind,value]:*request)

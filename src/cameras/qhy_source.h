@@ -21,6 +21,8 @@ public:
     StreamInfo streamInfo() const override;
     QhyProfile actualProfile() const;
     void requestLiveControls(std::map<QhyControl,double> controls);
+    [[nodiscard]] bool acceptsExposure(double seconds) const override;
+    void requestExposure(double seconds) override;
 private:
     void run(std::stop_token stop, FrameSourceListener& listener);
     void release() noexcept;

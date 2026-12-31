@@ -1,4 +1,6 @@
 #include "cameras/playerone_source.h"
+
+#include "cameras/live_exposure.h"
 #include "cameras/raw_camera_layout.h"
 
 #include <algorithm>
@@ -154,6 +156,9 @@ void PlayerOneSource::requestLiveControls(std::map<PlayerOneControl,int64_t> con
     liveRequest_ = std::move(controls);
 }
 
+bool PlayerOneSource::acceptsExposure(double seconds) const { return takesExposure(actualProfile(), seconds); }
+void PlayerOneSource::requestExposure(double seconds) { requestLiveControls(exposureRequest<PlayerOneControl, int64_t>(seconds)); }
+
 std::optional<double> PlayerOneSource::applyLiveControls(FrameSourceListener& listener)
 {
     std::optional<std::map<PlayerOneControl,int64_t>> request;
@@ -161,7 +166,7 @@ std::optional<double> PlayerOneSource::applyLiveControls(FrameSourceListener& li
         std::lock_guard lock(settingsMutex_);
         request.swap(liveRequest_);
     }
-    if (!request || !listener.cameraSettingsEditable()) return {};
+    if (!request || !requestAllowed(*request, listener)) return {};
     const auto previous = actual_.current;
     bool changed = false;
     for (const auto& [kind, value] : *request)

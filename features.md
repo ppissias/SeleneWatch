@@ -1320,7 +1320,7 @@ This is written so that another agent can take over after any step. Each step is
 
 | Step | State |
 | --- | --- |
-| [1. Ask a camera for an exposure](#step-1--ask-a-camera-for-an-exposure) | Open |
+| [1. Ask a camera for an exposure](#step-1--ask-a-camera-for-an-exposure) | Done, 31 December 2026 |
 | [2. Guiding through a change of the exposure](#step-2--guiding-through-a-change-of-the-exposure) | Open |
 | [3. Two bursts in one interval](#step-3--two-bursts-in-one-interval) | Open |
 | [4. The panel, the agent and the manual](#step-4--the-panel-the-agent-and-the-manual) | Open. After this step, both exposures can be captured. |
@@ -1339,9 +1339,9 @@ This is written so that another agent can take over after any step. Each step is
 - `FrameSource::requestExposure(double seconds)`: a request that changes the exposure and nothing else. The panels use it too, so that there is one implementation.
 - `FrameSourceListener::exposureEditable(double seconds)`: asked instead of `cameraSettingsEditable()` when a request holds only the exposure. By default it returns the same.
 
-**In `Session`:** `exposureEditable()` also allows exactly the exposure that the time-lapse has asked for. `cameraSettingsEditable()` stays as it is, because the window uses it to lock its controls.
+**Shared by the four families:** `src/cameras/live_exposure.h`.
 
-**Tests:** `zwo_tests`, `qhy_tests`, `playerone_tests` and `touptek_tests` with their fake cameras: a request in range is applied and reported, one outside the range is refused, and a request with a second control is still refused when only the exposure is allowed.
+**Tests:** `tests/exposure_only.h`, called from `zwo_tests`, `qhy_tests`, `playerone_tests` and `touptek_tests` with their fake cameras: a request in range is applied and reported, one outside the range is refused, and a request with a second control is still refused when only the exposure is allowed.
 
 #### Step 2 — Guiding through a change of the exposure
 
@@ -1373,7 +1373,7 @@ It is the same for every change of the exposure of a live camera, also in Previe
 
 **Counting:** the number of stacks in the panel, and **Stop after** a number of stacks, count the short ones. The time-lapse ends after the long burst of the last pair.
 
-**In `Session`:** `startTimeLapse()` refuses two exposures if the source does not accept the long one, if it is not longer than the present one, or if guiding is on with a lock on surface detail. The exposure goes back when the time-lapse is no longer active, whatever ended it: the source thread asks for it at the next frame or idle call. Until then no other time-lapse starts. If the stream is closed first, the next start sets the exposure from the camera panel, which never shows the long one.
+**In `Session`:** `exposureEditable()` also allows exactly the exposure that the time-lapse has asked for. `cameraSettingsEditable()` stays as it is, because the window uses it to lock its controls. `startTimeLapse()` refuses two exposures if the source does not accept the long one, if it is not longer than the present one, or if guiding is on with a lock on surface detail. The exposure goes back when the time-lapse is no longer active, whatever ended it: the source thread asks for it at the next frame or idle call. Until then no other time-lapse starts. If the stream is closed first, the next start sets the exposure from the camera panel, which never shows the long one.
 
 **Tests in `timelapse_tests`** (session with frames that are made in the test) and in `zwo_tests` or `simulated_camera_tests` (the whole way through `Session`): the points of the [acceptance list](#acceptance) that concern the capture.
 

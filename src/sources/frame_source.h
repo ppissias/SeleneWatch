@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 // Receives what a frame source delivers. Every call comes on the source's
@@ -22,6 +23,10 @@ public:
 
     // Camera worker, before applying a pending live edit between SDK reads.
     [[nodiscard]] virtual bool cameraSettingsEditable() const { return true; }
+
+    // The same for a request that changes the exposure to this one, in
+    // seconds, and nothing else (Feature-141).
+    [[nodiscard]] virtual bool exposureEditable(double) const { return cameraSettingsEditable(); }
 
     // Live camera readbacks changed. Buffered frame association is unknown
     // in Preview; the duration is a conservative settling estimate, not a
@@ -75,6 +80,15 @@ public:
 
     // Stops and joins the worker. Safe to call when it is not running.
     virtual void stop() = 0;
+
+    // Feature-141. Whether a request for this exposure, in seconds, would be
+    // taken: only by a live camera whose range contains it.
+    [[nodiscard]] virtual bool acceptsExposure(double) const { return false; }
+
+    // Any thread, while a live camera runs. The worker changes the exposure
+    // between two frames, and nothing else, and reports the new one with
+    // onSettingsChanged(). Throws when the camera cannot take it.
+    virtual void requestExposure(double) { throw std::logic_error("This source has no exposure to change."); }
 
     // Read only from onFrame, on the source thread.
     [[nodiscard]] FrameCadence cadence() const { return cadence_; }

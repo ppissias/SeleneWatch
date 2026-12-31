@@ -1,4 +1,5 @@
 #include "watch_folders.h"
+#include "exposure_only.h"
 #include "fake_zwo_api.h"
 #include "cameras/zwo_source.h"
 #include "session/session.h"
@@ -85,6 +86,13 @@ private slots:
         QVERIFY(api->liveControlThread!=std::this_thread::get_id());
         QCOMPARE(sink.settings.exposure,std::string("2000 us")); QVERIFY(sink.settling>=1);
         QCOMPARE(api->closed.load(),api->opened.load());
+    }
+    void aTimeLapseMayChangeTheExposureAndNothingElse()
+    {
+        auto api = std::make_shared<FakeZwoApi>();
+        const auto profile = ZwoSource::inspect(api, 0);
+        ZwoSource source(api, profile, profile.current);
+        checkOnlyTheExposureChanges<ZwoControl, int64_t>(source);
     }
     void aCameraChangeOutsidePreviewIsRefusedBeforeReachingTheSdk()
     {

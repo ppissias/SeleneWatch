@@ -140,7 +140,7 @@ bool ToupTekCameraPanel::readBack(std::string& error)
 void ToupTekCameraPanel::requestExposure(double microseconds)
 {
     if (!source_) throw std::logic_error("Camera unavailable");
-    source_->requestLiveControls({{ToupTekControl::Exposure, static_cast<int64_t>(microseconds + 0.5)}});
+    source_->requestExposure(microseconds / 1e6);
 }
 void ToupTekCameraPanel::requestLiveControls()
 {

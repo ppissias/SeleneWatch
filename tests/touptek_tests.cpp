@@ -1,3 +1,4 @@
+#include "exposure_only.h"
 #include "fake_touptek_api.h"
 #include "cameras/touptek_source.h"
 #include "recording/ser_reader.h"
@@ -61,6 +62,7 @@ private slots:
     void sdkClosesAfterOrientationFailure();
     void notReadyAndDisconnectAreExplicit();
     void liveControlsChangeOnTheSameConnection();
+    void aTimeLapseMayChangeTheExposureAndNothingElse();
     void sessionKeepsNativeEvidence();
 };
 
@@ -290,6 +292,14 @@ void ToupTekTest::liveControlsChangeOnTheSameConnection()
     QCOMPARE(api->starts.load(), 1);
     source.stop();
     QVERIFY(!sink.failed());
+}
+
+void ToupTekTest::aTimeLapseMayChangeTheExposureAndNothingElse()
+{
+    auto api = std::make_shared<FakeToupTekApi>();
+    const auto profile = ToupTekSource::inspect(api, "TEST-TT-ID");
+    ToupTekSource source(api, profile, profile.current);
+    checkOnlyTheExposureChanges<ToupTekControl, int64_t>(source);
 }
 
 void ToupTekTest::sessionKeepsNativeEvidence()

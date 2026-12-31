@@ -26,6 +26,8 @@ public:
     // every writable native control between bounded SDK reads. ROI/format/bin
     // require a new open. Readbacks are snapshots, never per-frame guarantees.
     void requestLiveControls(std::map<ZwoControl,int64_t> controls);
+    [[nodiscard]] bool acceptsExposure(double seconds) const override;
+    void requestExposure(double seconds) override;
 private:
     void run(std::stop_token stop,FrameSourceListener& listener);
     void release() noexcept;

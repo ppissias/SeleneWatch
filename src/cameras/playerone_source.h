@@ -26,6 +26,8 @@ public:
     // Context thread, Preview only. The worker applies the latest request
     // between bounded reads. ROI, format and bin need a new open.
     void requestLiveControls(std::map<PlayerOneControl,int64_t> controls);
+    [[nodiscard]] bool acceptsExposure(double seconds) const override;
+    void requestExposure(double seconds) override;
 
 private:
     void run(std::stop_token stop, FrameSourceListener& listener);

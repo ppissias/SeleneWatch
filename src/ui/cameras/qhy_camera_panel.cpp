@@ -123,7 +123,7 @@ bool QhyCameraPanel::readBack(std::string& error)
 void QhyCameraPanel::requestExposure(double microseconds)
 {
     if (!source_) throw std::logic_error("Camera unavailable");
-    source_->requestLiveControls({{QhyControl::Exposure, microseconds}});
+    source_->requestExposure(microseconds / 1e6);
 }
 void QhyCameraPanel::requestLiveControls()
 {

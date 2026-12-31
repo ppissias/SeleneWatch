@@ -1,4 +1,5 @@
 #include "cameras/qhy_source.h"
+#include "cameras/live_exposure.h"
 #include "cameras/raw_camera_layout.h"
 #include <algorithm>
 #include <cmath>
@@ -154,6 +155,8 @@ void QhySource::requestLiveControls(std::map<QhyControl,double> controls)
     validateControls(profileSnapshot_,controls);
     liveRequest_=std::move(controls);
 }
+bool QhySource::acceptsExposure(double seconds) const { return takesExposure(actualProfile(), seconds); }
+void QhySource::requestExposure(double seconds) { requestLiveControls(exposureRequest<QhyControl, double>(seconds)); }
 std::optional<double> QhySource::applyLiveControls(FrameSourceListener& listener)
 {
     std::optional<std::map<QhyControl,double>> request;
@@ -161,7 +164,7 @@ std::optional<double> QhySource::applyLiveControls(FrameSourceListener& listener
         std::lock_guard lock(settingsMutex_);
         request.swap(liveRequest_);
     }
-    if (!request || !listener.cameraSettingsEditable()) return {};
+    if (!request || !requestAllowed(*request, listener)) return {};
     validateControls(actual_,*request);
     const auto& previous=actual_.current;
     const auto previousExposure=exposureSeconds(previous);

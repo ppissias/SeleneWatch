@@ -1,4 +1,6 @@
 #include "cameras/touptek_source.h"
+
+#include "cameras/live_exposure.h"
 #include "cameras/raw_camera_layout.h"
 
 #include <algorithm>
@@ -154,6 +156,9 @@ void ToupTekSource::requestLiveControls(std::map<ToupTekControl,int64_t> control
     liveRequest_ = std::move(controls);
 }
 
+bool ToupTekSource::acceptsExposure(double seconds) const { return takesExposure(actualProfile(), seconds); }
+void ToupTekSource::requestExposure(double seconds) { requestLiveControls(exposureRequest<ToupTekControl, int64_t>(seconds)); }
+
 std::optional<double> ToupTekSource::applyLiveControls(FrameSourceListener& listener)
 {
     std::optional<std::map<ToupTekControl,int64_t>> request;
@@ -161,7 +166,7 @@ std::optional<double> ToupTekSource::applyLiveControls(FrameSourceListener& list
         std::lock_guard lock(settingsMutex_);
         request.swap(liveRequest_);
     }
-    if (!request || !listener.cameraSettingsEditable()) return {};
+    if (!request || !requestAllowed(*request, listener)) return {};
     const auto previous = actual_.current;
     bool changed = false;
     for (const auto& [kind, value] : *request)

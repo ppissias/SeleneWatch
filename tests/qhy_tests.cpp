@@ -1,3 +1,4 @@
+#include "exposure_only.h"
 #include "fake_qhy_api.h"
 #include "cameras/qhy_source.h"
 #include "session/session.h"
@@ -125,6 +126,13 @@ private slots:
         QCOMPARE(f.significantBits,16); QCOMPARE(f.bayer,BayerPattern::RGGB);
         for (size_t i=0;i<static_cast<size_t>(f.width)*f.height;++i)
             QCOMPARE(static_cast<size_t>(f.data[2*i]|(f.data[2*i+1]<<8)),8000+i%31);
+    }
+    void aTimeLapseMayChangeTheExposureAndNothingElse()
+    {
+        auto api = std::make_shared<FakeQhyApi>();
+        const auto profile = QhySource::inspect(api, "TEST-QHY-ID");
+        QhySource source(api, profile, profile.current);
+        checkOnlyTheExposureChanges<QhyControl, double>(source);
     }
     void longExposureChangeRestartsVideoOnTheSameConnection()
     {
