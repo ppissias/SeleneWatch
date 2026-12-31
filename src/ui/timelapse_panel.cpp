@@ -27,6 +27,8 @@
 #include <algorithm>
 #include <cmath>
 
+namespace { constexpr double kShortestInterval = 0.5; }
+
 TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
 {
     setObjectName("timelapsePanel");
@@ -64,7 +66,7 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
     interval_ = new QDoubleSpinBox(body);
     interval_->setObjectName("timelapseInterval");
     interval_->setToolTip("Time from the start of one burst to the start of the next. SeleneWatch saves one stack per interval. The interval must be at least as long as the capture window.");
-    interval_->setRange(0.5, 86400.0);
+    interval_->setRange(kShortestInterval, 86400.0);
     interval_->setDecimals(1);
     interval_->setSuffix(" s");
     interval_->setValue(60.0);
@@ -94,6 +96,30 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
     maxFrames_->setValue(150);
     maxFrames_->setToolTip("Maximum kept frames stacked per period (100-200 recommended; hard limit 200).");
     form->addRow("Max frames/period", maxFrames_);
+
+    longExposure_ = new QDoubleSpinBox(body);
+    longExposure_->setObjectName("timelapseLongExposure");
+    longExposure_->setRange(0, 1000 * TimelapseSettings::kMaxLongExposureSeconds);
+    longExposure_->setDecimals(0);
+    longExposure_->setSuffix(" ms");
+    longExposure_->setSpecialValueText("Off");
+    longExposure_->setKeyboardTracking(false);
+    form->addRow("Long exposure", longExposure_);
+
+    longWindow_ = new QDoubleSpinBox(body);
+    longWindow_->setObjectName("timelapseLongWindow");
+    longWindow_->setToolTip("How long the second burst of each interval collects frames with the long exposure. All of them are stacked, at most 200.");
+    longWindow_->setRange(0.1, 3600.0);
+    longWindow_->setDecimals(1);
+    longWindow_->setSuffix(" s");
+    longWindow_->setValue(TimelapseSettings{}.longWindowSeconds);
+    longWindow_->setKeyboardTracking(false);
+    form->addRow("Its capture window", longWindow_);
+    longHelp_ = new QLabel(body);
+    longHelp_->setObjectName("timelapseLongHelp");
+    longHelp_->setWordWrap(true);
+    longHelp_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
+    form->addRow(longHelp_);
 
     cropToLock_ = new QCheckBox("Crop around locked feature", body);
     cropToLock_->setObjectName("timelapseCropLock");
@@ -236,7 +262,7 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
     outer->addWidget(scroll);
 
     loadFromQSettings();
-    updateTransitControls();
+    updateLongExposureControls();
 
     // Ensure resizing the dock never clips controls behind the vertical scrollbar.
     const int sbExtent = style() ? style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, scroll) : 16;
@@ -255,7 +281,7 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
         updating_ = false;
         updateFramingControls();
         showAnchor();
-        updateTransitControls();
+        updateLongExposureControls();
         saveToQSettings();
         updateEstimates();
         emit anchorChanged(preset == TimelapsePreset::Moon ? lunarAnchor_ : std::nullopt);
@@ -266,8 +292,12 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
     });
     connect(window_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
         if (v > interval_->value()) interval_->setValue(v);
-        if (!updating_) { saveToQSettings(); updateEstimates(); }
+        if (!updating_) { updateLongExposureControls(); saveToQSettings(); updateEstimates(); }
     });
+    for (QDoubleSpinBox* time : {longExposure_, longWindow_})
+        connect(time, &QDoubleSpinBox::valueChanged, this, [this] {
+            if (!updating_) { updateLongExposureControls(); saveToQSettings(); updateEstimates(); }
+        });
     connect(stopKind_, &QComboBox::currentIndexChanged, this, [this] {
         if (updating_) return;
         saveToQSettings();
@@ -321,6 +351,7 @@ void TimelapsePanel::loadBurstSettings(TimelapsePreset preset, bool resetFrameSe
     QSettings saved;
     saved.beginGroup(fixedCamera ? "timelapse/fixedCamera" : "timelapse");
     const TimelapseSettings def = defaultTimelapseSettings(preset);
+    interval_->setMinimum(kShortestInterval); // updateLongExposureControls() raises it again.
     interval_->setValue(saved.value("interval", def.intervalSeconds).toDouble());
     window_->setValue(saved.value("window", def.captureWindowSeconds).toDouble());
     keepPercent_->setValue(resetFrameSelection ? def.keepPercent : saved.value("keepPercent", def.keepPercent).toDouble());
@@ -340,8 +371,10 @@ TimelapseSettings TimelapsePanel::settings() const
     s.lunarAnchor = (s.preset == TimelapsePreset::Moon) ? lunarAnchor_ : std::nullopt;
     s.stopKind = static_cast<StopConditionKind>(stopKind_->currentData().toInt());
     s.targetStacks = targetStacks_->value();
-    s.saveRawSer = saveRawSer_->isChecked();
-    s.watchTransits = moonWatch_ && !fixedCamera && watchTransits_->isChecked();
+    if (twoExposures()) s.longExposureSeconds = longExposure_->value() / 1000;
+    s.longWindowSeconds = longWindow_->value();
+    s.saveRawSer = !s.twoExposures() && saveRawSer_->isChecked();
+    s.watchTransits = moonWatch_ && !fixedCamera && !s.twoExposures() && watchTransits_->isChecked();
     s.alignTiles = preset == TimelapsePreset::Moon && alignTiles_->isChecked();
     return s;
 }
@@ -350,6 +383,10 @@ void TimelapsePanel::setSettings(const TimelapseSettings& s)
 {
     updating_ = true;
     preset_->setCurrentIndex(std::max(0, preset_->findData(static_cast<int>(s.preset))));
+    // settings() leaves out what does not apply now. The observer's own values stay for the next time.
+    if (s.preset == TimelapsePreset::Planet && liveCamera_) longExposure_->setValue(1000 * s.longExposureSeconds);
+    longWindow_->setValue(s.longWindowSeconds);
+    interval_->setMinimum(kShortestInterval);
     interval_->setValue(s.intervalSeconds);
     window_->setValue(s.captureWindowSeconds);
     keepPercent_->setValue(s.keepPercent);
@@ -358,11 +395,14 @@ void TimelapsePanel::setSettings(const TimelapseSettings& s)
     setLunarAnchor(s.lunarAnchor);
     stopKind_->setCurrentIndex(std::max(0, stopKind_->findData(static_cast<int>(s.stopKind))));
     targetStacks_->setValue(s.targetStacks);
-    saveRawSer_->setChecked(s.saveRawSer);
-    watchTransits_->setChecked(s.watchTransits);
+    if (!s.twoExposures())
+    {
+        saveRawSer_->setChecked(s.saveRawSer);
+        watchTransits_->setChecked(s.watchTransits);
+    }
     alignTiles_->setChecked(s.alignTiles);
     updating_ = false;
-    updateTransitControls();
+    updateLongExposureControls();
     updateEstimates();
     emit anchorChanged(settings().lunarAnchor);
 }
@@ -382,9 +422,48 @@ void TimelapsePanel::setTransitOptions(bool moonWatch, bool hasSavedSettings, bo
     updateTransitControls();
 }
 
+void TimelapsePanel::setLiveCamera(bool live)
+{
+    if (liveCamera_ == live) return;
+    liveCamera_ = live;
+    updateLongExposureControls();
+    updateEstimates();
+}
+
+bool TimelapsePanel::twoExposures() const
+{
+    return liveCamera_ && selectedPreset() == TimelapsePreset::Planet && longExposure_->value() > 0;
+}
+
+void TimelapsePanel::updateLongExposureControls()
+{
+    const bool planet = selectedPreset() == TimelapsePreset::Planet;
+    const bool two = twoExposures();
+    const bool editable = !timeLapsing_ && !finalizing_;
+    form_->setRowVisible(longExposure_, planet);
+    form_->setRowVisible(longWindow_, two);
+    form_->setRowVisible(longHelp_, two);
+    longExposure_->setEnabled(editable && liveCamera_);
+    longWindow_->setEnabled(editable);
+    longExposure_->setToolTip(liveCamera_
+        ? "For the faint moons of the planet: a second burst in each interval, with this exposure and the same gain. The planet burns out in it. "
+          "Its stacks are saved separately. Off: one exposure."
+        : "Not possible with a recording: only a live camera can change its exposure.");
+    TimelapseSettings times;
+    times.captureWindowSeconds = window_->value();
+    times.longWindowSeconds = longWindow_->value();
+    times.longExposureSeconds = two ? longExposure_->value() / 1000 : 0;
+    longHelp_->setText(QString("The two bursts and the changes between them need an interval of at least %1 s. During the long bursts the preview is brighter. "
+        "A transit watch and raw SER bursts are not possible with two exposures.").arg(times.shortestInterval(), 0, 'f', 1));
+    // Up to the next tenth, which is what the control shows.
+    interval_->setMinimum(two ? std::ceil(times.shortestInterval() * 10 - 1e-6) / 10 : kShortestInterval);
+    saveRawSer_->setVisible(!two);
+    updateTransitControls();
+}
+
 void TimelapsePanel::updateTransitControls()
 {
-    const bool available = moonWatch_ && selectedPreset() != TimelapsePreset::FixedCamera;
+    const bool available = moonWatch_ && selectedPreset() != TimelapsePreset::FixedCamera && !twoExposures();
     const bool selected = available && watchTransits_->isChecked();
     const bool planet = selectedPreset() == TimelapsePreset::Planet;
     watchTransits_->setVisible(available);
@@ -412,7 +491,8 @@ void TimelapsePanel::setStreamInfo(bool running, bool monitoring, bool recording
     recording_ = recording;
     timeLapsing_ = timeLapsing;
     finalizing_ = finalizing;
-    if (estimatedFps > 0.5) estimatedFps_ = estimatedFps;
+    // The estimate is about the short bursts; the rate during a long one says nothing about them.
+    if (estimatedFps > 0.5 && !(timeLapsing && twoExposures())) estimatedFps_ = estimatedFps;
     if (frameWidth > 0) frameWidth_ = frameWidth;
     if (frameHeight > 0) frameHeight_ = frameHeight;
     if (bytesPerPixel > 0) bytesPerPixel_ = bytesPerPixel;
@@ -427,6 +507,7 @@ void TimelapsePanel::setStreamInfo(bool running, bool monitoring, bool recording
         w->setEnabled(editable);
     }
     updateFramingControls();
+    updateLongExposureControls();
 
     if (finalizing)
     {
@@ -510,13 +591,20 @@ void TimelapsePanel::updateEstimates()
     const int estKept = estimatedKeptFrames();
     const double stacksPerHour = 3600.0 / std::max(0.5, interval_->value());
     const double fitsBytesPerStack = static_cast<double>(frameWidth_) * frameHeight_ * stackChannels_ * sizeof(float);
-    double captureGiBPerHour = (stacksPerHour * fitsBytesPerStack) / (1024.0 * 1024.0 * 1024.0);
-    if (saveRawSer_->isChecked()) captureGiBPerHour += rawSerGiBPerHour();
+    const bool two = twoExposures(), rawSer = saveRawSer_->isChecked() && !two;
+    double captureGiBPerHour = (two ? 2 : 1) * (stacksPerHour * fitsBytesPerStack) / (1024.0 * 1024.0 * 1024.0);
+    if (rawSer) captureGiBPerHour += rawSerGiBPerHour();
 
     QString note = QString("~%1 frames/window at %2 fps → stacking up to %3 best. Est. capture storage %4 GiB/hr.")
         .arg(static_cast<int>(std::round(estCaptured))).arg(estimatedFps_, 0, 'f', 0)
         .arg(estKept).arg(captureGiBPerHour, 0, 'f', 2);
-    if (saveRawSer_->isChecked())
+    if (two)
+    {
+        const double longFps = std::min(estimatedFps_, 1000 / longExposure_->value());
+        note += QString("\nLong exposure: ~%1 frames/window, all stacked (at most %2).")
+            .arg(std::max(1, static_cast<int>(longWindow_->value() * longFps))).arg(TimelapseSettings::kMaxFramesCap);
+    }
+    if (rawSer)
         note += QString("\nRaw SER bursts are ON: about %1 GiB/hr of that.").arg(rawSerGiBPerHour(), 0, 'f', 1);
 
     const auto preset = selectedPreset();
@@ -610,7 +698,9 @@ void TimelapsePanel::updateStatus(const TimelapseStatus& s)
             .arg(s.stacksCompleted).arg(s.periodsSkipped).arg(s.lastKeptFrames).arg(s.lastCapturedFrames)
             .arg(s.lastQuality, 0, 'g', 3).arg(s.lastShiftX, 0, 'f', 1).arg(s.lastShiftY, 0, 'f', 1)
             .arg(s.lastRotationDeg, 0, 'f', 2).arg(s.lastProcessingSeconds, 0, 'f', 1)
-            + (s.lastBurstAlignment.isEmpty() ? QString() : " · Burst: " + s.lastBurstAlignment));
+            + (s.lastBurstAlignment.isEmpty() ? QString() : " · Burst: " + s.lastBurstAlignment)
+            + (s.longStacksCompleted == 0 ? QString() : QString(" · Long exposure: %1 %2, last with %3 frames")
+                .arg(s.longStacksCompleted).arg(s.longStacksCompleted == 1 ? "stack" : "stacks").arg(s.lastLongFrames)));
     }
 
     if (!s.warningText.isEmpty())
@@ -684,6 +774,8 @@ void TimelapsePanel::loadFromQSettings()
     saveRawSer_->setChecked(false);
     watchTransits_->setChecked(saved.value("watchTransits", false).toBool());
     alignTiles_->setChecked(saved.value("alignTiles", false).toBool());
+    longExposure_->setValue(saved.value("longExposureMs", 0).toDouble());
+    longWindow_->setValue(saved.value("longWindow", TimelapseSettings{}.longWindowSeconds).toDouble());
     saved.remove("saveRawSer");
     saved.endGroup();
     updating_ = false;
@@ -701,6 +793,8 @@ void TimelapsePanel::saveToQSettings() const
     saved.setValue("targetStacks", targetStacks_->value());
     saved.setValue("watchTransits", watchTransits_->isChecked());
     saved.setValue("alignTiles", alignTiles_->isChecked());
+    saved.setValue("longExposureMs", longExposure_->value());
+    saved.setValue("longWindow", longWindow_->value());
     if (selectedPreset() == TimelapsePreset::FixedCamera) saved.beginGroup("fixedCamera");
     saved.setValue("interval", interval_->value());
     saved.setValue("window", window_->value());

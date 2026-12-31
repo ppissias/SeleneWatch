@@ -245,6 +245,7 @@ private slots:
     void timelapsePanelAndResharpenWorkflow();
     void rawSerNeedsConfirmationAndIsNotRemembered();
     void burstTilesAreForTheMoonAndCanRunWithTheTransitWatch();
+    void aSecondExposureIsForAPlanetAndALiveCamera();
     void stacksAreRebuiltFromRawSerInTheWindow();
     void closingDuringTimelapseWaitsForTheCaptureLog();
     void userManualAndStartupTipsWorkflow();
@@ -5007,6 +5008,89 @@ void UiTest::burstTilesAreForTheMoonAndCanRunWithTheTransitWatch()
     }
     TimelapsePanel again;
     QVERIFY(again.findChild<QCheckBox*>("timelapseAlignTiles")->isChecked());
+}
+
+// Feature-141: off at first, remembered, for a planet with a live camera only. The interval
+// always has room for both bursts, and what is not possible with two exposures is not offered.
+void UiTest::aSecondExposureIsForAPlanetAndALiveCamera()
+{
+    {
+        TimelapsePanel panel;
+        panel.setTransitOptions(true, true, true, true);
+        auto* preset = panel.findChild<QComboBox*>("timelapsePreset");
+        auto* interval = panel.findChild<QDoubleSpinBox*>("timelapseInterval");
+        auto* window = panel.findChild<QDoubleSpinBox*>("timelapseWindow");
+        auto* longExposure = panel.findChild<QDoubleSpinBox*>("timelapseLongExposure");
+        auto* longWindow = panel.findChild<QDoubleSpinBox*>("timelapseLongWindow");
+        auto* transits = panel.findChild<QCheckBox*>("timelapseWatchTransits");
+        auto* rawSer = panel.findChild<QCheckBox*>("timelapseSaveSer");
+        auto* estimate = panel.findChild<QLabel*>("timelapseEstimate");
+        auto* help = panel.findChild<QLabel*>("timelapseLongHelp");
+        QVERIFY(preset && interval && window && longExposure && longWindow && transits && rawSer && estimate && help);
+        const auto choose = [&](TimelapsePreset wanted) { preset->setCurrentIndex(preset->findData(static_cast<int>(wanted))); };
+
+        choose(TimelapsePreset::Moon);
+        QVERIFY(longExposure->isHidden() && longWindow->isHidden());
+        choose(TimelapsePreset::Planet);
+        QVERIFY(!longExposure->isHidden() && longWindow->isHidden());
+        QCOMPARE(longExposure->text(), QString("Off"));
+        QVERIFY(!panel.settings().twoExposures());
+        transits->setChecked(true);
+        window->setValue(15);
+        interval->setValue(30);
+
+        // 15 + 20 s and two changes of 3 × 0.9 + 1 s.
+        longExposure->setValue(900);
+        QCOMPARE(interval->value(), 42.4);
+        QVERIFY(!longWindow->isHidden() && !help->isHidden() && help->text().contains("at least 42.4 s"));
+        QVERIFY(transits->isHidden() && rawSer->isHidden());
+        QVERIFY2(estimate->text().contains("Long exposure: ~22 frames/window"), qPrintable(estimate->text()));
+        TimelapseSettings now = panel.settings();
+        QVERIFY(now.valid() && now.twoExposures() && !now.watchTransits && !now.saveRawSer);
+        QCOMPARE(now.longExposureSeconds, 0.9);
+        QCOMPARE(now.longWindowSeconds, 20.0);
+        interval->setValue(10);
+        QCOMPARE(interval->value(), 42.4);
+        longWindow->setValue(40);
+        QCOMPARE(interval->value(), 62.4);
+        window->setValue(20);
+        QCOMPARE(interval->value(), 67.4);
+        QVERIFY(panel.settings().valid());
+
+        // A recording cannot change its exposure; the observer's choice stays for the camera.
+        panel.setLiveCamera(false);
+        QVERIFY(!longExposure->isEnabled() && longExposure->toolTip().contains("only a live camera"));
+        QVERIFY(!panel.settings().twoExposures() && !transits->isHidden() && transits->isChecked());
+        panel.setLiveCamera(true);
+        QCOMPARE(panel.settings().longExposureSeconds, 0.9);
+        panel.setStreamInfo(true, false, false, true, 30, 640, 480, 1, 1, false);
+        QVERIFY(!longExposure->isEnabled() && !longWindow->isEnabled());
+        panel.setStreamInfo(true, false, false, false, 30, 640, 480, 1, 1, false);
+        QVERIFY(longExposure->isEnabled() && longWindow->isEnabled());
+
+        // The Moon has one exposure and its shortest interval back. The planet's choice is kept.
+        choose(TimelapsePreset::Moon);
+        QVERIFY(!panel.settings().twoExposures() && !transits->isHidden() && transits->isChecked());
+        interval->setValue(20);
+        QCOMPARE(interval->value(), 20.0);
+        panel.applySettings(panel.settings());
+        choose(TimelapsePreset::Planet);
+        QCOMPARE(panel.settings().longExposureSeconds, 0.9);
+        QCOMPARE(interval->value(), 67.4);
+
+        TimelapseStatus status;
+        status.active = true;
+        status.stacksCompleted = 4;
+        status.longStacksCompleted = 3;
+        status.lastLongFrames = 22;
+        panel.updateStatus(status);
+        const QString stats = panel.findChild<QLabel*>("timelapseStats")->text();
+        QVERIFY2(stats.contains("Stacks: 4") && stats.contains("Long exposure: 3 stacks, last with 22 frames"), qPrintable(stats));
+    }
+    TimelapsePanel again;
+    QCOMPARE(again.settings().longExposureSeconds, 0.9);
+    QCOMPARE(again.settings().longWindowSeconds, 40.0);
+    QVERIFY(again.settings().valid());
 }
 
 // Feature-96: Rebuild stacks from raw SER opens the new stacks and leaves the old.

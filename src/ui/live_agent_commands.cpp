@@ -20,6 +20,7 @@
 #include <QtCore/QFile>
 
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 
 namespace {
@@ -613,7 +614,8 @@ QVariantMap timelapseFields(const TimelapseSettings& s)
     const char* preset = s.preset == TimelapsePreset::Moon ? "moon" : s.preset == TimelapsePreset::Planet ? "planet" : "fixed";
     return {{"preset", preset}, {"intervalSeconds", s.intervalSeconds}, {"burstSeconds", s.captureWindowSeconds},
         {"keepPercent", s.keepPercent}, {"mostFramesPerBurst", s.maxFramesPerPeriod}, {"alignTiles", s.alignTiles},
-        {"cropToLock", s.cropToLock}, {"watchTransits", s.watchTransits}, {"anchor", anchorText(s.lunarAnchor)}};
+        {"cropToLock", s.cropToLock}, {"watchTransits", s.watchTransits}, {"anchor", anchorText(s.lunarAnchor)},
+        {"longExposureMs", 1000 * s.longExposureSeconds}, {"longBurstSeconds", s.longWindowSeconds}};
 }
 
 } // namespace
@@ -640,6 +642,8 @@ QJsonObject LiveAgent::timelapse(const QStringList& args)
     wanted.alignTiles = take("alignTiles").toBool();
     wanted.cropToLock = take("cropToLock").toBool();
     wanted.watchTransits = take("watchTransits").toBool();
+    wanted.longExposureSeconds = preset == "planet" || changed.contains("longExposureMs") ? take("longExposureMs").toDouble() / 1000 : 0;
+    wanted.longWindowSeconds = take("longBurstSeconds").toDouble();
     if (changed.contains("anchor"))
     {
         const QString anchor = changed["anchor"].toString();
@@ -647,7 +651,9 @@ QJsonObject LiveAgent::timelapse(const QStringList& args)
             : std::optional(liveBox(anchor, {window_.latestFrame_->width, window_.latestFrame_->height}));
     }
     if (!wanted.valid()) throw Refusal{QString("Nothing was changed. The limits are: intervalSeconds 0.2 to 86400, burstSeconds 0.1 to intervalSeconds, keepPercent 1 to 100, "
-        "mostFramesPerBurst 1 to %1, and alignTiles only for the Moon.").arg(TimelapseSettings::kMaxFramesCap)};
+        "mostFramesPerBurst 1 to %1, and alignTiles only for the Moon. longExposureMs is 0 (off) or up to %2, for a planet only and without watchTransits.")
+        .arg(TimelapseSettings::kMaxFramesCap).arg(1000 * TimelapseSettings::kMaxLongExposureSeconds)
+        + (wanted.twoExposures() ? QString(" With these times, intervalSeconds must be at least %1.").arg(std::ceil(wanted.shortestInterval() * 10 - 1e-6) / 10) : QString())};
     panel.applySettings(wanted);
     const QVariantMap now = timelapseFields(panel.settings());
     for (auto it = changed.begin(); it != changed.end(); ++it)
@@ -923,6 +929,7 @@ LiveAgent::Poll LiveAgent::trial(QStringList args)
                     {"quality", liveRound(last.lastQuality, 4)}, {"workSeconds", liveRound(last.lastProcessingSeconds, 1)},
                     {"note", "quality only compares stacks of the same target at the same size. workSeconds must stay below intervalSeconds - burstSeconds."}};
                 if (!last.lastBurstAlignment.isEmpty()) out["alignment"] = last.lastBurstAlignment;
+                if (last.longStacksCompleted > 0) out["longExposureFramesStacked"] = double(last.lastLongFrames);
                 const QJsonObject pictures = drawTrialStack(result.sessionDir, detail);
                 for (auto it = pictures.begin(); it != pictures.end(); ++it) out[it.key()] = it.value();
                 if (!last.warningText.isEmpty()) out["warning"] = last.warningText;

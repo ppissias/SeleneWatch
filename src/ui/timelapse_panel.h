@@ -37,6 +37,8 @@ public:
     // As if the observer had set them: also saved for the next night.
     void applySettings(const TimelapseSettings& settings);
     void setTransitOptions(bool moonWatch, bool hasSavedSettings, bool editable, bool stabilized = false);
+    // Feature-141: only a live camera can change its exposure between two bursts.
+    void setLiveCamera(bool live);
 
     void setStreamInfo(bool running, bool monitoring, bool recording, bool timeLapsing,
         double estimatedFps, int frameWidth, int frameHeight, int bytesPerPixel, int stackChannels, bool hasLock,
@@ -69,6 +71,9 @@ private:
     void showAnchor();
     void updateEstimates();
     void updateTransitControls();
+    void updateLongExposureControls();
+    // Planet, a live camera and an exposure set.
+    [[nodiscard]] bool twoExposures() const;
     [[nodiscard]] int estimatedKeptFrames() const;
     [[nodiscard]] double rawSerGiBPerHour() const;
     // Asks the observer to confirm turning raw SER bursts on; true when confirmed.
@@ -92,6 +97,7 @@ private:
     int bytesPerPixel_{1};
     int stackChannels_{1};
     bool hasLock_{false};
+    bool liveCamera_{true};
     std::optional<QRect> lunarAnchor_;
 
     ModeHeaderBadge* modeHeader_{nullptr};
@@ -99,6 +105,9 @@ private:
     QComboBox* preset_{nullptr};
     QDoubleSpinBox* interval_{nullptr};
     QDoubleSpinBox* window_{nullptr};
+    QDoubleSpinBox* longExposure_{nullptr}; // ms
+    QDoubleSpinBox* longWindow_{nullptr};
+    QLabel* longHelp_{nullptr};
     QDoubleSpinBox* keepPercent_{nullptr};
     QSpinBox* maxFrames_{nullptr};
     QCheckBox* cropToLock_{nullptr};

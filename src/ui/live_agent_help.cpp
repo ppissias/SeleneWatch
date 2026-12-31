@@ -43,7 +43,8 @@ QJsonObject LiveAgent::help(const QStringList& args) const
             "last a single frame. filterLunarArtifacts (shadows): leave out triggers that the moving picture itself makes."},
         {"timelapse", "timelapse NAME=VALUE ...",
             "In the mode Time-lapse: preset moon or planet, intervalSeconds, burstSeconds, keepPercent, mostFramesPerBurst, alignTiles, "
-            "cropToLock, watchTransits, anchor X,Y,W,H or none."},
+            "cropToLock, watchTransits, anchor X,Y,W,H or none. For a planet with a live camera also longExposureMs (0 is off, at most 900) and "
+            "longBurstSeconds: a second burst in each interval with a longer exposure and the same gain, for the faint moons. The planet burns out in it."},
         {"noise", "noise", "Measures for about 20 seconds how high the noise reaches, for several minPixels, and which sigma stays just above it."},
         {"trial", "trial [--seconds 20-300] [--test-flashes N] [--test-area X,Y,W,H]",
             "Watches with the present settings as in a real night, but into a folder for trials, and ends by itself. The answer lists every trigger "

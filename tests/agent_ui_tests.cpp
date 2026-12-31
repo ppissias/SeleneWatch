@@ -416,6 +416,13 @@ void AgentUiTest::triesOneBurstOfATimelapse()
     QVERIFY(night.good("camera --aim 0,0,640,480")["reached"].toBool());
     const QJsonObject set = night.good("timelapse intervalSeconds=30 burstSeconds=3 keepPercent=40");
     QCOMPARE(set["timelapse"].toObject()["burstSeconds"].toDouble(), 3.0);
+    // Feature-141: two exposures, for a planet only and with room in the interval.
+    QVERIFY(night.ask("timelapse longExposureMs=300")["problem"].toString().contains("for a planet only"));
+    QVERIFY(night.ask("timelapse preset=planet burstSeconds=3 longExposureMs=300 longBurstSeconds=30")["problem"].toString().contains("at least 36.8"));
+    const QJsonObject two = night.good("timelapse preset=planet intervalSeconds=40 longExposureMs=300 longBurstSeconds=30")["timelapse"].toObject();
+    QCOMPARE(two["longExposureMs"].toDouble(), 300.0);
+    QCOMPARE(two["longBurstSeconds"].toDouble(), 30.0);
+    QVERIFY(night.good("timelapse preset=moon intervalSeconds=30 burstSeconds=3 keepPercent=40")["ok"].toBool());
     const QJsonObject trial = night.good("trial");
     QVERIFY(trial["ok"].toBool());
     QCOMPARE(trial["stacks"].toInt(), 1);

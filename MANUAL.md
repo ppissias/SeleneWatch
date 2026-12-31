@@ -688,9 +688,25 @@ For sunsets, moving clouds, or landscapes, choose **Fixed camera** under **Targe
    - **Stops** sets when capture ends. Choose when the session ends or after a number of stacks. [Ending a session by itself](#18-ending-a-session-by-itself)
    - **Also save raw SER bursts** keeps every stacked frame. It can fill a drive in one night, so it asks first and is off again the next time SeleneWatch starts.
    - **Multi-point alignment in each burst** (Moon): the air bends every part of a frame differently. This puts each part in place by itself before the frames are averaged, for sharper stacks. In three of the maintainer's recordings it kept 30 to 37% more fine detail. Stacking takes longer: about 5 s instead of 2 s for a burst of 113 frames of 1280 × 960. If there is not enough time or memory before the next burst, that burst uses one shift for the whole frame. The panel and `timelapse.txt` say so, and no frame is lost. It is off until you turn it on.
+   - **Long exposure** (Planet, with a live camera): a second burst in each interval for the faint moons. See [Two exposures](#two-exposures-for-a-planet-and-its-moons) below.
    - **Also watch for transits** (Moon or Planet): watches for shadows between the bursts, with the shadows watch's settings ([chapter 4](#4-shadows-crossing-the-moon)).
 4. Press **Start time-lapse** (on the command bar or in the right sidebar). Above the main preview, **Time-lapse view** switches between **Live camera**, **Latest stack**, and **Sequence loop** so you can inspect stacks or watch the sequence play back at full zoom and pan while capture continues. Below the preview, the collapsible **Latest stacks** thumbnail strip shows each completed stack—click any thumbnail to inspect it full-size in the main viewport. The sidebar shows each stack's progress, sharpness, shift, rotation, and any warnings.
 5. When capture ends, click **Process time-lapse…** on the panel to open the saved stacks. If you close SeleneWatch while capturing, **Stop and close** finishes saving the time-lapse before the app closes.
+
+### Two exposures for a planet and its moons
+
+An exposure that is right for Jupiter or Saturn is too short for most of their moons. With **Long exposure**, each interval has two bursts: one with the exposure of the camera panel, for the planet, and one with the long exposure, for the moons. The planet burns out in the second one, and that is expected.
+
+1. In Preview, set gain and exposure for the planet as always. SeleneWatch uses the same gain for both bursts.
+2. Choose **Planet** under **Target preset**, and set **Long exposure** to at least three times the exposure of the camera, up to 900 ms. **Its capture window** is the length of the second burst.
+3. If you guide, put the lock box around the whole planet with dark sky around it. Guiding goes on during the long bursts, on the middle of the burnt-out disk, and waits while the exposure changes. A lock on a detail of the planet is refused, because the detail burns out.
+4. Press **Start time-lapse**. The preview becomes brighter during the long bursts.
+
+- **The interval must have room** for both bursts and for two changes of the exposure. Each change takes 1 second and three times the long exposure. With bursts of 15 and 20 s and a long exposure of 900 ms, that is 42.4 s. The panel shows the shortest interval and raises yours if it is too short.
+- **What is saved:** the short stacks in `stacks/`, the long ones in `stacks_long/`. Every file carries its own exposure and times. Of the long exposure, every frame is stacked, at most 200, because the sharpness of a burnt-out disk says little.
+- **Frames that are too bright or too dark for their burst are left out,** for example when the camera still delivers frames with the exposure from before. If a whole burst does not fit, it is skipped. `timelapse.txt` names both.
+- **Your own exposure comes back** when the time-lapse ends.
+- **Not possible with two exposures:** a transit watch between the bursts, raw SER bursts, and recordings as the source.
 
 ### Improving it afterwards
 
@@ -779,6 +795,7 @@ With **Also watch for transits**, the shadows watch runs between the bursts. It 
 | **Target preset** | **Moon** fits shift and rotation. **Planet** centres the disk. **Fixed camera** keeps the camera framing. |
 | **Interval**, **Capture window** | How often a burst starts, and how long it collects frames. **Fixed camera** starts at 5 s and 1 s. |
 | **Keep best**, **Max frames/period** | The share of frames kept, and the most kept (up to 200). **Fixed camera** starts at 100% and one frame. |
+| **Long exposure**, **Its capture window** | Planet with a live camera: a second burst in each interval for the faint moons. Starts at **Off**. |
 | **Lunar anchor** | Moon: the area each stack is aligned on. Strongly recommended |
 | **Crop around locked feature** | Crops each stack around the lock. Available for **Moon** and **Planet**. |
 | **Stops** | When the session ends, or after a number of stacks |
@@ -1749,6 +1766,7 @@ Light from the Moon passes through moving air and the telescope, so a point of l
     recordings/<UTC>/                recordings made in Preview (`recording.ser`, `frames.txt`, `recording.txt`; plus `lunar_atlas_overlay.png`, `lunar_atlas.txt`, `lunar_atlas.json` when recorded in Lunar Atlas with an active solve). Replaying an undated file names the folder with the current UTC time (`recorded_at_utc`), keeps the source frame intervals in `recording.ser` anchored at save time, and records capture UTC as `unknown` in `recording.txt`.
     timelapses/<UTC start>/
         stacks/                      each stack, as 32-bit FITS
+        stacks_long/                 the stacks with the long exposure, when there are two exposures
         timelapse.txt                capture settings, stacks, skipped bursts, and why capture ended
         sharpening_profile.json     valid overlap and initial processing settings
         raw/                         optional lossless SER bursts

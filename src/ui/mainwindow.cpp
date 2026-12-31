@@ -4574,6 +4574,7 @@ void MainWindow::updateControls()
         timelapsePanel_->setStreamInfo(running, monitoring || pending || mountStartBlocked() || finishingSession,
             session_->recordingStatus().active || recordPending, timeLapsing,
             measuredFps_, lastFrameWidth_, lastFrameHeight_, lastFrameBpp_, lastFrameStackChannels_, hasLock, timeLapseFinalizing);
+        timelapsePanel_->setLiveCamera(!running || session_->streamInfo().liveExposureSeconds > 0);
         const bool transitStabilized = watch_ == Watch::MoonShadows
             ? detectionPanel_->settings().stabilizeDetection
             : savedDetectionSettings(Watch::MoonShadows).stabilizeDetection;

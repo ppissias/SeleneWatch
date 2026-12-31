@@ -1323,7 +1323,7 @@ This is written so that another agent can take over after any step. Each step is
 | [1. Ask a camera for an exposure](#step-1--ask-a-camera-for-an-exposure) | Done, 31 December 2026 |
 | [2. Guiding through a change of the exposure](#step-2--guiding-through-a-change-of-the-exposure) | Done, 31 December 2026 |
 | [3. Two bursts in one interval](#step-3--two-bursts-in-one-interval) | Done, 31 December 2026 |
-| [4. The panel, the agent and the manual](#step-4--the-panel-the-agent-and-the-manual) | Open. After this step, both exposures can be captured. |
+| [4. The panel, the agent and the manual](#step-4--the-panel-the-agent-and-the-manual) | Done, 31 December 2026. Both exposures can be captured. |
 | [5. Combine the two exposures](#step-5--combine-the-two-exposures) | Open. After this step, the video can be made. |
 | [6. The helper](#step-6--the-helper) | Open |
 | 7. The whole way with the simulated camera, all test suites, and a check of the list at the top of `AGENTS.md` | Open |
@@ -1380,7 +1380,7 @@ It is the same for every change of the exposure of a live camera, also in Previe
 
 #### Step 4 — The panel, the agent and the manual
 
-- `src/ui/timelapse_panel.*`: **Long exposure** in milliseconds, with **Off** as its lowest value, and its **Capture window**. Both are shown for the **Planet** preset only. With a recording, **Long exposure** is grey and says why. Both are saved with the other settings. A change of any time that needs a longer interval raises the interval. The line with the estimates names the shortest interval and counts both stacks. **Also watch for transits** and **Save raw SER bursts** are off while two exposures are on, and say why.
+- `src/ui/timelapse_panel.*`: **Long exposure** in milliseconds, with **Off** as its lowest value, and its **Capture window**. Both are shown for the **Planet** preset only. With a recording, **Long exposure** is grey and says why. Both are saved with the other settings. A change of any time that needs a longer interval raises the interval. The line with the estimates names the shortest interval and counts both stacks. **Also watch for transits** and **Save raw SER bursts** are hidden while two exposures are on, and a line under the two controls says why. The choice for the transit watch is kept.
 - `src/ui/live_agent_commands.cpp`: `longExposureMs` and `longBurstSeconds` for the observer's agent.
 - MANUAL chapter 3 with its table of controls, the list of saved files and the agent's settings, README if it lists the features, and `AGENTS.md` (the line under "Decisions that stand" and the picture of the modes).
 
