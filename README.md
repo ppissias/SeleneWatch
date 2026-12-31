@@ -144,6 +144,8 @@ Shadows lengthen across lunar craters, Jupiter turns, its moons move. A time-lap
 
 Switch to **Mode: Time-lapse**, preview and frame your target, and start a session. At a fixed interval, for example every minute, SeleneWatch captures a short burst of frames, keeps the sharpest, aligns and stacks them, and saves each stack as a 32-bit FITS file. Above the preview you can switch live between **Live camera**, **Latest stack**, and **Sequence loop**, and inspect completed frames from the collapsible **Latest stacks** strip below. A **feature lock** follows a crater or the planet's disk, and can guide your mount to keep it in the field for hours. A Moon time-lapse is aligned on a steady area you choose (the lunar anchor) rather than on the whole frame, where a passing cloud could turn the image; a planet is kept centred on its disk.
 
+The moons of a planet are often too faint for the exposure that suits the planet. With a live camera, each interval can have a second burst with a longer exposure, and SeleneWatch joins the two afterwards. *This is new and has only been tried with drawn planets so far.* [Two exposures in the manual](MANUAL.md#two-exposures-for-a-planet-and-its-moons)
+
 With **Also watch for transits** enabled, you get a nightly report of crossings detected between bursts when the time-lapse ends.
 
 Choose **Fixed camera** under **Target preset** for sunsets, moving clouds, or a landscape. The time-lapse keeps the camera framing and shows changes in light as the scene changes. [Time-lapse instructions](MANUAL.md#3-time-lapses-of-the-moon-and-the-planets)

@@ -1,3 +1,4 @@
+#include "autotune/planet_exposure.h"
 #include "cameras/zwo_source.h"
 #include "session/session.h"
 #include "timelapse/combine_exposures.h"
@@ -24,6 +25,7 @@
 #include <atomic>
 #include <cmath>
 #include <optional>
+#include <random>
 #include <vector>
 
 namespace {
@@ -258,6 +260,55 @@ double lightOf(const FitsImage& image, double x, double y, int channel = 0)
             else if (away >= 8 && away < 12) { ring += value; ++ringPixels; }
         }
     return moon - ring / ringPixels * moonPixels;
+}
+
+// Frames as a camera with 12 bits delivers them: a drawn picture and new noise in each.
+// The numbers are shares of the range. fixedNoise is the same in every frame.
+struct CameraNoise { double changing, fixed; };
+std::vector<FramePtr> framesOf(const FitsImage& picture, int count, CameraNoise noise, PixelFormat format, BayerPattern bayer = BayerPattern::None)
+{
+    std::mt19937 random(5);
+    std::normal_distribution<double> unit(0.0, 1.0);
+    std::vector<double> pattern(picture.pixels.size());
+    for (double& p : pattern) p = noise.fixed * unit(random);
+    const int channels = format == PixelFormat::RGB888 ? 3 : 1;
+    std::vector<FramePtr> out;
+    for (int n = 0; n < count; ++n)
+    {
+        auto frame = std::make_shared<Frame>();
+        frame->width = picture.width;
+        frame->height = picture.height;
+        frame->format = format;
+        frame->bayer = bayer;
+        frame->significantBits = format == PixelFormat::Mono16 ? 12 : 8;
+        frame->alignment = BitAlignment::High;
+        frame->data.resize(frameBytes(frame->width, frame->height, format));
+        for (size_t i = 0; i < picture.pixels.size(); ++i)
+        {
+            // The red and blue pixels of a colour camera get half of the light.
+            const bool green = bayer == BayerPattern::None || ((i % picture.width) + (i / picture.width)) % 2 == 1;
+            for (int c = 0; c < channels; ++c)
+            {
+                const double value = std::clamp((green ? 1.0 : 0.5) * picture.pixels[i] + pattern[i] + noise.changing * unit(random), 0.0, 1.0);
+                if (format == PixelFormat::Mono16)
+                    reinterpret_cast<uint16_t*>(frame->data.data())[i] = static_cast<uint16_t>(std::lround(value * 4095) << 4);
+                else frame->data[i * channels + c] = static_cast<uint8_t>(std::lround(value * 255));
+            }
+        }
+        out.push_back(frame);
+    }
+    return out;
+}
+
+// The planet in the middle and one spot at (92, 70).
+FitsImage planetAndSpot(double planet, double spot, double sky = 0.03) { return drawnPlanet(120, 60, 60, 8, 3, planet, {{32, 10, spot}}, sky, 0); }
+
+SpotExposure spotIn(const std::vector<FramePtr>& frames, double x, double y, double seconds, const LongBurstPlan& plan = {})
+{
+    SpotMeasurement spot(x, y);
+    for (const FramePtr& frame : frames)
+        if (!spot.add(*frame)) qFatal("the spot could not be measured");
+    return spot.result(seconds, plan).value();
 }
 
 } // namespace
@@ -639,6 +690,136 @@ private slots:
             const double moon = lightOf(joined, 78, 60);
             QVERIFY2(moon > 0.016 && moon < 0.025, qPrintable(QString::number(moon)));
         }
+    }
+
+    // Step 6, the helper: the planet's brightest part, and the exposure for 70%.
+    void theHelperMeasuresThePlanet_data()
+    {
+        QTest::addColumn<PixelFormat>("format");
+        QTest::addColumn<BayerPattern>("bayer");
+        QTest::newRow("mono, 12 bits") << PixelFormat::Mono16 << BayerPattern::None;
+        QTest::newRow("mono, 8 bits") << PixelFormat::Mono8 << BayerPattern::None;
+        QTest::newRow("raw colour") << PixelFormat::Mono16 << BayerPattern::GRBG;
+        QTest::newRow("RGB") << PixelFormat::RGB888 << BayerPattern::None;
+    }
+    void theHelperMeasuresThePlanet()
+    {
+        QFETCH(PixelFormat, format);
+        QFETCH(BayerPattern, bayer);
+        const CameraNoise noise{0.008, 0.001};
+        const auto measured = [&](double level) { return measurePlanet(*framesOf(planetAndSpot(level, 0.5), 1, noise, format, bayer).front(), 0.01); };
+        for (const double level : {0.15, 0.4, 0.6})
+        {
+            const auto planet = measured(level);
+            QVERIFY(planet && !planet->burntOut);
+            QVERIFY2(std::abs(planet->level - level - 0.03) < 0.03, qPrintable(QString("%1: %2").arg(level).arg(planet->level)));
+            // With the exposure it names, the planet has about 70%. The aim is 50 to 75%.
+            const auto aimed = measured(level * planet->secondsForAim / 0.01);
+            QVERIFY2(aimed && std::abs(aimed->level - PlanetExposure::kAim) < 0.05, qPrintable(QString("%1: %2").arg(level).arg(aimed->level)));
+        }
+        const auto burnt = measured(3);
+        QVERIFY(burnt && burnt->burntOut);
+        QCOMPARE(burnt->secondsForAim, 0.005);
+        // No planet: only noise, or one hot pixel.
+        QVERIFY(!measurePlanet(*framesOf(drawnPlanet(120, 60, 60, 0.4, 3, 0, {}, 0.03, 0), 1, noise, format, bayer).front(), 0.01));
+    }
+
+    void theHelperJudgesASpot_data()
+    {
+        QTest::addColumn<PixelFormat>("format");
+        QTest::addColumn<BayerPattern>("bayer");
+        QTest::newRow("mono, 12 bits") << PixelFormat::Mono16 << BayerPattern::None;
+        QTest::newRow("raw colour") << PixelFormat::Mono16 << BayerPattern::RGGB;
+        QTest::newRow("RGB") << PixelFormat::RGB888 << BayerPattern::None;
+    }
+    void theHelperJudgesASpot()
+    {
+        using State = SpotExposure::State;
+        QFETCH(PixelFormat, format);
+        QFETCH(BayerPattern, bayer);
+        const CameraNoise noise{0.008, 0.001};
+        const LongBurstPlan plan; // 20 s
+        QCOMPARE(plan.frames(0.2), 100.0);
+        QCOMPARE(plan.frames(0.01), 200.0);
+
+        // Burnt out: named, with a shorter exposure. The click is two pixels beside it.
+        const SpotExposure bright = spotIn(framesOf(planetAndSpot(12, 60), 10, noise, format, bayer), 94, 69, 0.2, plan);
+        QCOMPARE(bright.state, State::BurntOut);
+        QCOMPARE(bright.secondsToTry, 0.1);
+
+        // Clear, although it fills only a few percent of the range, and the click is not exact.
+        const SpotExposure clear = spotIn(framesOf(planetAndSpot(12, 0.4), 10, noise, format, bayer), 89, 72, 0.2, plan);
+        QVERIFY2(clear.state == State::Clear, qPrintable(QString::number(clear.signalToNoise)));
+        QVERIFY2(std::hypot(clear.x - 92, clear.y - 70) < 2.1, qPrintable(QString("%1, %2").arg(clear.x).arg(clear.y)));
+
+        // The number is what a real stack of these frames has. Measured in stacks of 100 frames, without the camera's pattern.
+        if (bayer == BayerPattern::None && format == PixelFormat::Mono16)
+        {
+            const SpotExposure faint = spotIn(framesOf(planetAndSpot(12, 0.1), 40, {0.008, 0}, format), 92, 70, 0.2, plan);
+            const double noiseInStack = 0.008 / std::sqrt(100.0);
+            double best = 0;
+            const FitsImage drawn = planetAndSpot(0, 0.1, 0);
+            for (const double radius : {1.5, 2.5, 3.5, 5.0})
+            {
+                double light = 0;
+                int pixels = 0;
+                for (int v = -5; v <= 5; ++v)
+                    for (int u = -5; u <= 5; ++u)
+                        if (std::hypot(u, v) <= radius) { light += at(drawn, 92 + u, 70 + v); ++pixels; }
+                best = std::max(best, light / std::sqrt(pixels) / noiseInStack);
+            }
+            QVERIFY2(std::abs(faint.signalToNoise / best - 1) < 0.25, qPrintable(QString("%1 instead of %2").arg(faint.signalToNoise).arg(best)));
+        }
+
+        // Too faint: with the exposure it names, the spot is clear.
+        const double faintLight = format == PixelFormat::RGB888 ? 0.030 : bayer == BayerPattern::None ? 0.070 : 0.100;
+        const SpotExposure faint = spotIn(framesOf(planetAndSpot(3, faintLight), 60, noise, format, bayer), 92, 70, 0.05, plan);
+        QVERIFY2(faint.state == State::TooFaint && faint.secondsToTry > 0.05 && faint.secondsToTry <= 0.9,
+            qPrintable(QString("state %1, S/N %2, %3 s").arg(int(faint.state)).arg(faint.signalToNoise).arg(faint.secondsToTry)));
+        const double times = faint.secondsToTry / 0.05;
+        const SpotExposure longer = spotIn(framesOf(planetAndSpot(3 * times, faintLight * times), 30, noise, format, bayer), 92, 70, faint.secondsToTry, plan);
+        QVERIFY2(longer.state == State::Clear, qPrintable(QString::number(longer.signalToNoise)));
+
+        // Nothing there, and nothing to measure.
+        const SpotExposure nothing = spotIn(framesOf(planetAndSpot(12, 0), 10, noise, format, bayer), 92, 70, 0.2, plan);
+        QVERIFY2(nothing.state == State::Nothing, qPrintable(QString("state %1, S/N %2").arg(int(nothing.state)).arg(nothing.signalToNoise)));
+        SpotMeasurement early(92, 70);
+        QVERIFY(early.add(*framesOf(planetAndSpot(12, 0.4), 1, noise, format, bayer).front()) && !early.result(0.2, plan));
+        QVERIFY(!early.add(*framesOf(drawnPlanet(90, 45, 45, 8, 3, 1), 1, noise, format, bayer).front()));
+        // A click in the corner is harmless.
+        (void)spotIn(framesOf(planetAndSpot(12, 0.4), 3, noise, format, bayer), 0, 119, 0.2, plan);
+    }
+
+    // Many faint spots: how often a clear one is called too faint, and the other way round.
+    void theHelperIsRarelyWrong()
+    {
+        const LongBurstPlan plan;
+        int wrong = 0, clearOnes = 0;
+        for (int i = 0; i < 40; ++i)
+        {
+            FitsImage picture = drawnPlanet(120, 60, 60, 8, 3, 12, {{32, 10, 0.05 + 0.01 * i}}, 0.03, 0.0);
+            std::mt19937 random(static_cast<unsigned>(100 + i));
+            std::normal_distribution<float> pattern(0.f, 0.001f);
+            for (float& p : picture.pixels) p += pattern(random);
+            const SpotExposure spot = spotIn(framesOf(picture, 8, {0.008, 0}, PixelFormat::Mono16), 92, 70, 0.2, plan);
+            // Its true signal-to-noise: the best of the apertures, as above, with the pattern.
+            const FitsImage drawn = drawnPlanet(120, 60, 60, 8, 3, 0, {{32, 10, 0.05 + 0.01 * i}}, 0, 0);
+            double best = 0;
+            for (const double radius : {1.5, 2.5, 3.5, 5.0})
+            {
+                double light = 0;
+                int pixels = 0;
+                for (int v = -5; v <= 5; ++v)
+                    for (int u = -5; u <= 5; ++u)
+                        if (std::hypot(u, v) <= radius) { light += at(drawn, 92 + u, 70 + v); ++pixels; }
+                best = std::max(best, light / std::sqrt(pixels) / std::sqrt(0.001 * 0.001 + 0.008 * 0.008 / 100));
+            }
+            clearOnes += best >= 10;
+            if (best >= 13 && spot.state != SpotExposure::State::Clear) ++wrong;
+            if (best < 7.5 && spot.state == SpotExposure::State::Clear) ++wrong;
+        }
+        QVERIFY2(clearOnes > 5 && clearOnes < 40, qPrintable(QString::number(clearOnes)));
+        QVERIFY2(wrong == 0, qPrintable(QString::number(wrong)));
     }
 
     // The same through the program: a camera, its worker, Session and the time-lapse.

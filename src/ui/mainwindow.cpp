@@ -43,6 +43,7 @@
 #include "ui/polar_alignment_dialog.h"
 #include "ui/polar_sequence_dialog.h"
 #include "mounts/polar_turn.h"
+#include "ui/planet_exposure_dialog.h"
 #include "ui/plate_solve_dialog.h"
 #include "ui/plate_solve_settings_dialog.h"
 #include "detection/target_defaults.h"
@@ -262,6 +263,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
         syncEffectiveSite();
         detectionPanel_->setNoiseMeasurement({}); // It belonged to the old camera settings.
         if (plateSolve_) plateSolve_->readback(session_->streamInfo().liveExposureSeconds);
+        if (planetExposure_) planetExposure_->readback(session_->streamInfo().liveExposureSeconds);
         showMessage("Camera controls read back. Preview is settling and relearning.",4000);
     };
     notifications.autoTuneChanged = [this] {
@@ -2180,6 +2182,7 @@ void MainWindow::setupTimelapsePanel()
     connect(timelapsePanel_, &TimelapsePanel::startRequested, this, &MainWindow::onStartTimeLapse);
     connect(timelapsePanel_, &TimelapsePanel::stopRequested, this, &MainWindow::onStopTimeLapse);
     connect(timelapsePanel_, &TimelapsePanel::processRequested, this, &MainWindow::onProcessTimeLapse);
+    connect(timelapsePanel_, &TimelapsePanel::findExposuresRequested, this, &MainWindow::findTheTwoExposures);
     connect(timelapsePanel_, &TimelapsePanel::configureTransitsRequested, this, [this] {
         selectWorkspace(Workspace::Shadows);
     });
@@ -2399,6 +2402,12 @@ void MainWindow::closeEvent(QCloseEvent* event)
     {
         event->ignore();
         plateSolve_->reject();
+        return;
+    }
+    if (planetExposure_)
+    {
+        event->ignore();
+        planetExposure_->reject();
         return;
     }
     if (mountDialog_)
@@ -3824,6 +3833,7 @@ void MainWindow::renderPreview()
     {
         DisplayLevels levels;
         QImage image = frameToPreviewImage(*latestFrame_, displayPanel_->displaySettings(), &levels);
+        if (planetExposure_) planetExposure_->setPicture(image);
         ui_->previewWidget->setImage(std::move(image));
         displayPanel_->showLevels(levels);
     }
@@ -5616,6 +5626,7 @@ void MainWindow::showLatestFrame()
         latestFrame_ = frame;
         if (changed) resetMeasurements();
         if (plateSolve_ && packet.detection) plateSolve_->preview(frame, packet.detection->settling);
+        if (planetExposure_ && packet.detection) planetExposure_->addFrame(*frame, packet.detection->settling);
         if (firstFrame) updateMeasure();
         if (const int side = std::min(frame->width, frame->height); side != frameShortSide_)
         {

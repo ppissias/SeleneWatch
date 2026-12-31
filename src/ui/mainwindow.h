@@ -64,6 +64,7 @@ class SyntheticFrameSource;
 class CaptureStorageDialog;
 class DetectionPanel;
 class FlashReadyDialog;
+class PlanetExposureDialog;
 class DisplayPanel;
 class HistogramPanel;
 class GuidingPanel;
@@ -483,6 +484,7 @@ private:
     PlateSolveSettings plateSolveSettings_;
     QDialog* mountDialog_ = nullptr; // The open window that may move the telescope.
     PlateSolveDialog* plateSolve_ = nullptr;
+    PlanetExposureDialog* planetExposure_ = nullptr;
     std::optional<PlateSolveSettings> testedSettings_;
     uint64_t testedRun_ = 0;
     bool testPassed_ = false;
@@ -514,6 +516,7 @@ private:
     void updateFlashReady();
     void openFlashReady();
     void onReadyStep(FlashReadiness::Step step);
+    void findTheTwoExposures(); // Feature-141 (mainwindow_planet.cpp)
     void solveFlashesStack();
     void onFlashesSkySolverFinished(const LunarView& lv);
     void acceptFlashesLunarSolveResult(uint64_t gen, double baseDx, double baseDy,

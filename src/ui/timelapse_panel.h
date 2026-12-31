@@ -39,6 +39,7 @@ public:
     void setTransitOptions(bool moonWatch, bool hasSavedSettings, bool editable, bool stabilized = false);
     // Feature-141: only a live camera can change its exposure between two bursts.
     void setLiveCamera(bool live);
+    void setLongExposure(double seconds);
 
     void setStreamInfo(bool running, bool monitoring, bool recording, bool timeLapsing,
         double estimatedFps, int frameWidth, int frameHeight, int bytesPerPixel, int stackChannels, bool hasLock,
@@ -59,6 +60,7 @@ signals:
     void stopRequested();
     void processRequested(const QString& sessionDir);
     void configureTransitsRequested();
+    void findExposuresRequested();
     void anchorSelectionChanged(bool active);
     void anchorChanged(const std::optional<QRect>& rect);
     void stackCompleted(int stackNumber, const QImage& image, const QString& summary);
@@ -108,6 +110,7 @@ private:
     QDoubleSpinBox* longExposure_{nullptr}; // ms
     QDoubleSpinBox* longWindow_{nullptr};
     QLabel* longHelp_{nullptr};
+    QPushButton* findExposures_{nullptr};
     QDoubleSpinBox* keepPercent_{nullptr};
     QSpinBox* maxFrames_{nullptr};
     QCheckBox* cropToLock_{nullptr};

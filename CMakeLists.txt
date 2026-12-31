@@ -70,7 +70,7 @@ add_library(selenewatch_core STATIC
     src/recording/collab_recovery_checker.h src/recording/collab_recovery_checker.cpp
     src/sky/moon_position.cpp src/sky/sky_schedule.cpp src/sky/sky_exposure.cpp src/sky/equator.cpp src/sky/planet_position.cpp src/sky/target_aim.cpp
     src/sky/plate_solve.cpp src/sky/horizon.cpp src/sky/polar_alignment.cpp src/sky/point_spread.cpp
-    src/autotune/auto_tune.cpp src/autotune/auto_tune_watch.cpp
+    src/autotune/auto_tune.cpp src/autotune/auto_tune_watch.cpp src/autotune/planet_exposure.cpp
     src/mounts/simulated_mount.cpp src/mounts/ascom_mount.cpp src/mounts/polar_turn.cpp src/mounts/slew_watch.cpp
     src/simulation/simulated_sky.cpp src/simulation/simulated_camera.cpp src/simulation/telescope_follower.cpp
     src/simulation/star_catalogue.cpp src/simulation/star_direction.cpp
@@ -308,6 +308,7 @@ add_library(selenewatch_ui STATIC
     src/ui/polar_sequence_dialog.cpp src/ui/polar_sequence_dialog.h
     src/ui/goto_dialog.cpp src/ui/goto_dialog.h
     src/ui/flash_ready.cpp src/ui/flash_ready.h src/ui/flash_ready_dialog.cpp src/ui/flash_ready_dialog.h
+    src/ui/planet_exposure_dialog.cpp src/ui/planet_exposure_dialog.h src/ui/mainwindow_planet.cpp
     src/ui/polar_projection.cpp src/ui/polar_projection.h
     src/ui/polar_guide_dialog.cpp src/ui/polar_guide_dialog.h
     src/ui/polar_visuals.cpp src/ui/polar_visuals.h

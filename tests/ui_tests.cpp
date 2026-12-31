@@ -41,6 +41,7 @@
 #include "sources/synthetic_scene.h"
 
 #include "drawn_planet.h"
+#include "ui/planet_exposure_dialog.h"
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -249,6 +250,8 @@ private slots:
     void aSecondExposureIsForAPlanetAndALiveCamera();
     void stacksAreRebuiltFromRawSerInTheWindow();
     void bothExposuresAreCombinedInTheWindow();
+    void theHelperFindsTheTwoExposures();
+    void theHelperGivesTheExposureBack();
     void closingDuringTimelapseWaitsForTheCaptureLog();
     void userManualAndStartupTipsWorkflow();
     void recreateFolderWhilePreviewRunningAndWheelGuard();
@@ -5191,6 +5194,166 @@ void UiTest::bothExposuresAreCombinedInTheWindow()
     QVERIFY(!combine->isVisible());
     const QString status = dlg.findChild<QLabel*>("resharpenStatus")->text();
     QVERIFY2(status.startsWith("2 pairs combined. Saved to ") && status.contains("1 left out") && status.contains("period 1: no long stack"), qPrintable(status));
+}
+
+// Feature-141: the whole way with a camera that shows a planet and a moon, 56 pixels apart.
+void UiTest::theHelperFindsTheTwoExposures()
+{
+    QSettings().remove("timelapse");
+    QTemporaryDir dir;
+    auto api = std::make_shared<FakeZwoApi>();
+    const FitsImage light = drawnPlanet(128, 40, 64, 6, 3, 0.1, {{56, 0, 5}}, 0, 0); // at 1 ms, in shares of the range
+    std::mt19937 random(3);
+    std::normal_distribution<double> noise(0, 1.5);
+    api->customFrame = [&](std::span<uint8_t> bytes, int width, int height, PixelFormat format) {
+        const double ms = std::ranges::find(api->caps, ZwoControl::Exposure, &ZwoControlInfo::kind)->value / 1000.0;
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x)
+            {
+                const double planet = light.pixels[static_cast<size_t>(y + 32) * 128 + x];
+                // The moon is 100 times fainter than drawn.
+                const double value = std::clamp(255 * (0.03 + ms * planet * (x > 70 ? 0.01 : 0.35)) + noise(random), 0.0, 255.0);
+                const size_t i = static_cast<size_t>(y) * width + x;
+                if (format == PixelFormat::Mono8) bytes[i] = static_cast<uint8_t>(std::lround(value));
+                else reinterpret_cast<uint16_t*>(bytes.data())[i] = static_cast<uint16_t>(std::lround(value * 16) << 4);
+            }
+    };
+    MainWindow window(nullptr, dir.path(), api);
+    window.show();
+    auto* camera = window.findChild<CameraPanel*>();
+    chooseSource(window, "zwo");
+    QVERIFY(camera && camera->hasCamera());
+    camera->findChild<QDoubleSpinBox*>("cameraControl0")->setValue(10);
+    auto* panel = window.findChild<TimelapsePanel*>("timelapsePanel");
+    auto* open = window.findChild<QPushButton*>("timelapseFindExposures");
+    QVERIFY(panel && open);
+    TimelapseSettings settings = defaultTimelapseSettings(TimelapsePreset::Planet);
+    settings.intervalSeconds = 120;
+    panel->setSettings(settings);
+    QVERIFY(!open->isEnabled()); // no Preview yet
+    window.findChild<QPushButton*>("startButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(api->delivered >= 5 && open->isEnabled(), 5000);
+    const auto cameraMs = [&] { return camera->profile().current.controls.at(ZwoControl::Exposure) / 1000.0; };
+    QCOMPARE(cameraMs(), 10.0);
+
+    bool finished = false;
+    const auto inside = [&](const std::function<void(QDialog&)>& steps) {
+        QTimer::singleShot(0, &window, [&, steps] {
+            auto* dialog = window.findChild<QDialog*>("planetExposureDialog");
+            QVERIFY(dialog && dialog->isModal());
+            steps(*dialog);
+            if (dialog->isVisible()) dialog->reject();
+        });
+        open->click();
+    };
+    inside([&](QDialog& dialog) {
+        const auto label = [&](const char* name) { return dialog.findChild<QLabel*>(name)->text(); };
+        const auto press = [&](const char* name) { return dialog.findChild<QPushButton*>(name); };
+        auto* use = press("planetExposureUse");
+        // The planet has 35% + 3%, and 20 ms would give about 70%.
+        QTRY_VERIFY2_WITH_TIMEOUT(use->isEnabled(), qPrintable(label("planetExposurePlanet")), 8000);
+        QVERIFY2(label("planetExposurePlanet").contains("Aim: 50% to 75%"), qPrintable(label("planetExposurePlanet")));
+        use->click();
+        QTRY_VERIFY_WITH_TIMEOUT(label("planetExposurePlanet").endsWith("Good."), 8000);
+        QVERIFY2(cameraMs() > 15 && cameraMs() < 25, qPrintable(QString::number(cameraMs())));
+        const double own = cameraMs();
+
+        auto* longMs = dialog.findChild<QDoubleSpinBox*>("planetExposureLongMs");
+        QCOMPARE(longMs->value(), 100.0); // ten times the exposure at the start
+        QVERIFY(longMs->minimum() >= 3 * own);
+        auto* tryIt = press("planetExposureTry");
+        QCOMPARE(tryIt->text(), QString("Try 100 ms"));
+        tryIt->click();
+        QTRY_COMPARE_WITH_TIMEOUT(tryIt->text(), QString("100 ms is on"), 8000);
+        // A click two pixels beside the moon.
+        auto* picture = dialog.findChild<PreviewWidget*>("planetExposurePicture");
+        const double scale = std::min(picture->width() / 128.0, picture->height() / 64.0);
+        const QPointF moon(picture->width() / 2.0 + (96.5 + 2 - 64) * scale, picture->height() / 2.0 + (32.5 - 32) * scale);
+        QTest::mouseClick(picture, Qt::LeftButton, Qt::NoModifier, moon.toPoint());
+        QTRY_VERIFY2_WITH_TIMEOUT(label("planetExposureSpot").startsWith("Clear at 100 ms: signal-to-noise"),
+            qPrintable(label("planetExposureSpot")), 15000);
+        press("planetExposureTake")->click();
+        if (qEnvironmentVariableIsSet("SELENEWATCH_SAVE_UI")) dialog.grab().save(QString(SELENEWATCH_UI_QA_DIR) + "/two-exposures.png");
+        QCOMPARE(window.findChild<QDoubleSpinBox*>("timelapseLongExposure")->value(), 100.0);
+
+        // The same moon again with a longer exposure, without a new click.
+        longMs->setValue(900);
+        tryIt->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(label("planetExposureSpot").startsWith("Burnt out at 900 ms"),
+            qPrintable(label("planetExposureSpot")), 20000);
+        QCOMPARE(longMs->value(), 450.0);
+        QCOMPARE(cameraMs(), 900.0); // A suggestion changes nothing by itself.
+        dialog.reject();
+        QVERIFY(dialog.isVisible()); // It waits for the camera.
+        QTRY_VERIFY_WITH_TIMEOUT(!dialog.isVisible(), 15000);
+        QVERIFY(std::abs(cameraMs() - own) < 0.002);
+        QCOMPARE(camera->findChild<QDoubleSpinBox*>("cameraControl0")->value(), cameraMs());
+        finished = true;
+    });
+    QVERIFY(finished);
+    QCOMPARE(panel->settings().longExposureSeconds, 0.1);
+
+    // The camera goes away while the long exposure is on: the window closes and says why.
+    finished = false;
+    inside([&](QDialog& dialog) {
+        auto* tryIt = dialog.findChild<QPushButton*>("planetExposureTry");
+        QTRY_VERIFY_WITH_TIMEOUT(tryIt->isEnabled(), 3000);
+        tryIt->click();
+        QTRY_COMPARE_WITH_TIMEOUT(tryIt->text(), QString("100 ms is on"), 8000);
+        api->connected = false;
+        QTRY_VERIFY_WITH_TIMEOUT(!dialog.isVisible(), 5000);
+        finished = true;
+    });
+    QVERIFY(finished);
+    window.close();
+}
+
+void UiTest::theHelperGivesTheExposureBack()
+{
+    std::vector<double> asked;
+    bool available = true;
+    PlanetExposureDialog::Input input;
+    input.ownSeconds = 0.01;
+    input.shortest = 0.0001;
+    input.longest = 10;
+    input.answerMs = 200;
+    input.available = [&] { return available; };
+    input.tryExposure = input.setExposure = [&](double seconds) { asked.push_back(seconds); };
+    input.setLongExposure = [](double) {};
+    const auto press = [](QDialog& dialog, const char* name) { dialog.findChild<QPushButton*>(name)->click(); };
+
+    // Closed while the change is still under way: first the change, then back, then it closes.
+    PlanetExposureDialog dialog(input, nullptr);
+    dialog.show();
+    press(dialog, "planetExposureTry");
+    QCOMPARE(asked, (std::vector<double>{0.1}));
+    dialog.reject();
+    QVERIFY(dialog.isVisible());
+    dialog.readback(0.01); // a change from before
+    QCOMPARE(asked.size(), size_t{1});
+    dialog.readback(0.1);
+    QCOMPARE(asked, (std::vector<double>{0.1, 0.01}));
+    QVERIFY(dialog.isVisible());
+    dialog.readback(0.01);
+    QVERIFY(!dialog.isVisible() && !dialog.previewEnded());
+
+    // A camera that does not answer: said once, and the window can be closed.
+    asked.clear();
+    PlanetExposureDialog silent(input, nullptr);
+    silent.show();
+    press(silent, "planetExposureTry");
+    auto* state = silent.findChild<QLabel*>("planetExposureState");
+    QTRY_VERIFY_WITH_TIMEOUT(state->text().startsWith("The camera did not confirm the exposure."), 5000);
+    QVERIFY(!silent.findChild<QPushButton*>("planetExposureTry")->isEnabled());
+    silent.reject();
+    QVERIFY(!silent.isVisible());
+
+    // Preview ends.
+    PlanetExposureDialog ended(input, nullptr);
+    ended.show();
+    available = false;
+    QTRY_VERIFY_WITH_TIMEOUT(!ended.isVisible(), 2000);
+    QVERIFY(ended.previewEnded());
 }
 
 void UiTest::closingDuringTimelapseWaitsForTheCaptureLog()

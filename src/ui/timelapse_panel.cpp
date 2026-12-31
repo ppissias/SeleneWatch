@@ -105,6 +105,10 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
     longExposure_->setSpecialValueText("Off");
     longExposure_->setKeyboardTracking(false);
     form->addRow("Long exposure", longExposure_);
+    findExposures_ = new QPushButton("Find the exposures…", body);
+    findExposures_->setObjectName("timelapseFindExposures");
+    form->addRow(findExposures_);
+    connect(findExposures_, &QPushButton::clicked, this, &TimelapsePanel::findExposuresRequested);
 
     longWindow_ = new QDoubleSpinBox(body);
     longWindow_->setObjectName("timelapseLongWindow");
@@ -430,6 +434,11 @@ void TimelapsePanel::setLiveCamera(bool live)
     updateEstimates();
 }
 
+void TimelapsePanel::setLongExposure(double seconds)
+{
+    longExposure_->setValue(1000 * seconds);
+}
+
 bool TimelapsePanel::twoExposures() const
 {
     return liveCamera_ && selectedPreset() == TimelapsePreset::Planet && longExposure_->value() > 0;
@@ -441,10 +450,14 @@ void TimelapsePanel::updateLongExposureControls()
     const bool two = twoExposures();
     const bool editable = !timeLapsing_ && !finalizing_;
     form_->setRowVisible(longExposure_, planet);
+    form_->setRowVisible(findExposures_, planet);
     form_->setRowVisible(longWindow_, two);
     form_->setRowVisible(longHelp_, two);
     longExposure_->setEnabled(editable && liveCamera_);
     longWindow_->setEnabled(editable);
+    findExposures_->setEnabled(running_ && liveCamera_ && !monitoring_ && !recording_ && editable);
+    findExposures_->setToolTip("Measures how well the planet is exposed, and helps to find the long exposure for its moons. "
+        "Works in Preview with a live camera.");
     longExposure_->setToolTip(liveCamera_
         ? "For the faint moons of the planet: a second burst in each interval, with this exposure and the same gain. The planet burns out in it. "
           "Its stacks are saved separately. Off: one exposure."

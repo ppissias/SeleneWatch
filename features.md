@@ -1325,7 +1325,7 @@ This is written so that another agent can take over after any step. Each step is
 | [3. Two bursts in one interval](#step-3--two-bursts-in-one-interval) | Done, 31 December 2026 |
 | [4. The panel, the agent and the manual](#step-4--the-panel-the-agent-and-the-manual) | Done, 31 December 2026. Both exposures can be captured. |
 | [5. Combine the two exposures](#step-5--combine-the-two-exposures) | Done, 31 December 2026. The video can be made. |
-| [6. The helper](#step-6--the-helper) | Open |
+| [6. The helper](#step-6--the-helper) | Done, 31 December 2026 |
 | 7. The whole way with the simulated camera, all test suites, and a check of the list at the top of `AGENTS.md` | Open |
 | 8. A real evening, by the maintainer | Open |
 
@@ -1397,6 +1397,14 @@ It is the same for every change of the exposure of a live camera, also in Previe
 - The measurements are pure functions in `src/autotune/`, beside `areaHistogram()`: the planet (largest bright area, its brightest part, the exposure for 70%), and a spot in an average of several frames (light above the ring around it, its noise, burnt out or not).
 - A spot is **clear** from a signal-to-noise of 10 in the stack that the settings would give, **too faint** below it, and **burnt out** when its brightest pixels reach the end of the range. The exposure to try is calculated from the measured light. For a spot that is too faint, it is never more than 0.9 s.
 - The window collects the frames of Preview, only while the helper is open. The exposure is asked for through step 1. When the helper is closed, the observer's own exposure comes back.
+
+**As built.** `src/autotune/planet_exposure`, `src/ui/planet_exposure_dialog` and `src/ui/mainwindow_planet.cpp`.
+
+- The helper is a modal window with its own picture, not a part of the panel. So no recording, watch or time-lapse can start while the long exposure is being tried, and a click on a moon does not compete with the drawing tools of the preview.
+- **Use** for the planet is an edit of the observer's exposure, like in the camera panel. **Try** changes only the camera, as the plate solver does, and closing waits until the camera has confirmed the observer's exposure.
+- The noise around a spot has two parts. One changes from frame to frame and becomes less in a stack, the other is the pattern of the camera and stays. The glow of the planet is fitted as a curved surface: with a tilted plane, the curve of the glow counted as noise and clear moons were called too faint.
+- The light of a spot that is barely visible is only known to about a fifth. The longer exposure is therefore chosen for a signal-to-noise of 12.5, not 10.
+- In 40 drawn spots around the limit, no spot well above it (13 or more) was called too faint, and none well below it (7.5 or less) clear.
 
 ### Acceptance
 

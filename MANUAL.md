@@ -698,7 +698,7 @@ For sunsets, moving clouds, or landscapes, choose **Fixed camera** under **Targe
 An exposure that is right for Jupiter or Saturn is too short for most of their moons. With **Long exposure**, each interval has two bursts: one with the exposure of the camera panel, for the planet, and one with the long exposure, for the moons. The planet burns out in the second one, and that is expected.
 
 1. In Preview, set gain and exposure for the planet as always. SeleneWatch uses the same gain for both bursts.
-2. Choose **Planet** under **Target preset**, and set **Long exposure** to at least three times the exposure of the camera, up to 900 ms. **Its capture window** is the length of the second burst.
+2. Choose **Planet** under **Target preset**, and set **Long exposure** to at least three times the exposure of the camera, up to 900 ms. **Its capture window** is the length of the second burst. **[Find the exposures…](#finding-the-two-exposures)** helps with both exposures.
 3. If you guide, put the lock box around the whole planet with dark sky around it. Guiding goes on during the long bursts, on the middle of the burnt-out disk, and waits while the exposure changes. A lock on a detail of the planet is refused, because the detail burns out.
 4. Press **Start time-lapse**. The preview becomes brighter during the long bursts.
 
@@ -711,6 +711,23 @@ An exposure that is right for Jupiter or Saturn is too short for most of their m
 - **A hot pixel can look like a moon,** because time-lapses use no dark frames and good guiding keeps it at the same place. Compare with a sky chart, or with a moon's movement from stack to stack.
 - *Tried only with drawn planets and a simulated camera so far, not on the sky.*
 - **Not possible with two exposures:** a transit watch between the bursts, raw SER bursts, and recordings as the source.
+
+#### Finding the two exposures
+
+**Find the exposures…** in the Time-lapse panel works in Preview, with a live camera and the **Planet** preset. It opens a window with the live picture. It measures and shows, and the camera changes only when you press a button.
+
+1. **The planet.** SeleneWatch finds the planet and shows its brightest part as a share of the range. Aim for 50 to 75%. If it is outside, the window names the exposure that would give 70%, and **Use** sets it. If that exposure becomes long, close the window and raise the gain instead, because short exposures keep the planet sharp.
+2. **The moons.** Set a long exposure and press **Try**. When the picture has settled, click a moon. SeleneWatch adds up the frames of 3 to 10 seconds and says one of these:
+   - **Clear,** with the signal-to-noise that one stack of your long bursts would have. From 10 on, a moon counts as clear.
+   - **Too faint,** with a longer exposure to try, or that even 900 ms is not enough.
+   - **Burnt out,** with a shorter exposure to try if you want detail on this moon. If not, leave it: in the joined picture, burnt-out places come from the short stacks.
+   - **Nothing stands out here.** Click closer to the moon, or try a longer exposure.
+3. After another **Try**, the same moon is measured again. **Use … as long exposure** puts the value into the Time-lapse panel.
+
+- **A faint moon may fill only 1 or 2% of the range and still be clear,** because a stack has far less noise than one frame. That is why the window judges a moon by its signal-to-noise, not by the histogram.
+- **A star or a hot pixel looks the same** to this measurement. Check with a sky chart that you clicked a moon.
+- **When you close the window, the camera gets your own exposure back.** The window waits until the camera has confirmed it. The rest of SeleneWatch is locked while the window is open, so nothing can start with the long exposure by mistake. Guiding goes on.
+- *Tried only with drawn planets and moons so far, not on the sky.*
 
 ### Improving it afterwards
 
