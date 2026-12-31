@@ -97,17 +97,16 @@ class ToupTekApi;
 class QDockWidget;
 namespace Ui { class MainWindowClass; }
 
-// The polar alignment assistant is switched off in releases until it has been
-// tested on a real mount. Set true to let its Tools button and Session →
-// Polar alignment… open it.
-inline constexpr bool kPolarAlignmentEnabled = false;
+// True lets the Tools button and Session → Polar alignment… open the assistant. It is
+// on while the maintainer tries it on a real mount. Whether it is on in a release is
+// the maintainer's decision: ask before the packages are built.
+inline constexpr bool kPolarAlignmentEnabled = true;
 inline constexpr const char* kPolarAlignmentDisabledTip =
     "The polar alignment assistant is still under test and is switched off in this release.";
 
 // Feature-129, the same for Go to the Moon: true lets its Tools button and Session →
-// Go to the Moon… open it for a real mount. The maintainer sets it to true to try it.
-// It is false in every release until it has worked on a real mount.
-inline constexpr bool kMoonSlewEnabled = false;
+// Go to the Moon… open it for a real mount. On for the same reason.
+inline constexpr bool kMoonSlewEnabled = true;
 inline constexpr const char* kMoonSlewDisabledTip =
     "Go to the Moon is still under test and is switched off in this release.";
 

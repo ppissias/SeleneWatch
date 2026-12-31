@@ -663,7 +663,7 @@ Releases are named `YYYY.MM-NN`: the year, the month, and the release number wit
 - the `software:` line in every `event.txt` and `recording.txt`;
 - the CPack package filenames.
 
-**Before you build the packages that are published,** look at the switches in [mainwindow.h](src/ui/mainwindow.h). What nobody has tried on a real mount stays off in a release: `kPolarAlignmentEnabled` and `kMoonSlewEnabled` must be `false`. The maintainer sets `kMoonSlewEnabled` to `true` to try **Go to the Moon** (Feature-129).
+**Before you build the packages that are published,** look at the switches in [mainwindow.h](src/ui/mainwindow.h). `kPolarAlignmentEnabled` and `kMoonSlewEnabled` are `true` in the source since 31 December 2026, while the maintainer tries both on a real mount. What nobody has tried on a real mount stays off in a release, so ask the maintainer before you build one.
 
 Tag the release commit `vYYYY.MM-NN` (e.g. `v2026.11-01`).
 
