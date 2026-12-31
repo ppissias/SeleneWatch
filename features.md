@@ -14,7 +14,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-136 — Export a flash candidate for the LIF website](#feature-136--export-a-flash-candidate-for-the-lif-website) | **Proposed.** Review one candidate in SeleneWatch and save its original frames, pictures, analysis and LIF form data in a ZIP for manual upload. Confirm the import rules with LIF. |
 | Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Built, for planets only:** a smooth picture of a planet and its moons in **Process time-lapse**, a second, longer exposure for the moons in each interval, and a helper that finds the two exposures. **Open:** [an evening with a real planet](#work-plan-for-part-b). |
 | Future enhancements | [Feature-143 — Go to the Moon and the planets](#feature-143--go-to-the-moon-and-the-planets) | **Built, waiting for a real mount.** One button for the Moon, Jupiter, Saturn, Uranus and Neptune: solve, one Sync, slew, and correct until the target is near the middle. |
-| Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **Proposed and reviewed twice. Three small corrections before it [are built](#step-1-is-built-31-december-2026); one decision open.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Waits for the test of Feature-143 on a real mount; measuring the delay of the cameras can start before. |
+| Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **Decided on 31 December 2026 and [being built](#the-design-that-is-built).** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Waits for the test of Feature-143 on a real mount; measuring the delay of the cameras can start before. |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -1658,9 +1658,9 @@ Found while testing, and corrected:
 
 ## Feature-144 — Asteroid occultations: go to the star, know it, and time it
 
-**Status: proposed on 31 December 2026. No code has been written.** It builds on **Go to…** ([Feature-143](#feature-143--go-to-the-moon-and-the-planets)), so it waits for the test of that feature on a real mount. [An independent review](#independent-review-of-feature-144-31-december-2026) and [comments on it](#comments-on-the-independent-review-31-december-2026) follow at the end. Where they differ from the proposal, the comments are newer.
+**Status: the maintainer decided on 31 December 2026 to build it, with what is best from the reviews. [The design that is built](#the-design-that-is-built) at the end is what counts.** The sections before it are the proposal and its history. **Go to…** ([Feature-143](#feature-143--go-to-the-moon-and-the-planets)), which it uses, still waits for its test on a real mount. [An independent review](#independent-review-of-feature-144-31-december-2026) and [comments on it](#comments-on-the-independent-review-31-december-2026) follow at the end. Where they differ from the proposal, the comments are newer.
 
-The [second review](#second-review-of-feature-144-31-december-2026) tests the revised plan. Both decisions remain with the maintainer.
+The [second review](#second-review-of-feature-144-31-december-2026) tests the revised plan.
 
 An asteroid passes in front of a star, and the star disappears for some seconds. Where and when is predicted. The observer has to point at the right star, record it with trustworthy times, and measure the video afterwards.
 
@@ -1776,6 +1776,9 @@ What follows from this:
 - **Other programs measure the video,** at least in the beginning.
 - **It must stay easy:** choose the star, go there, record.
 - **The same catalogue copies as in SpacePixels.**
+- **An occultation is recorded in Preview,** switched on by the observer after pointing and setting the exposure.
+- **A running recording keeps its own end,** whatever happens to the schedule meanwhile.
+- **Build it, with what is best from the reviews.**
 
 ### Open questions on Feature-144
 
@@ -1975,7 +1978,7 @@ The review expects its reference to wander within 4 minutes, because it replaces
 
 #### For the maintainer to decide
 
-- Shall the recording of an occultation run in Preview (point 5)?
+- ~~Shall the recording of an occultation run in Preview (point 5)?~~ Yes, decided on 31 December 2026.
 - ~~Shall the three small corrections of step 1 be made now, before the feature?~~ Yes, and [they are built](#step-1-is-built-31-december-2026).
 
 ### Second review of Feature-144 (31 December 2026)
@@ -2094,6 +2097,56 @@ The maintainer agreed to the three small corrections. They help every watch, not
 **Tests.** A pretend QHY camera that delivers a frame every 37 ms: the median frame must be stamped within 4 ms, and SeleneWatch must not ask without a pause. Time servers that are right, wrong and silent. A recording in Preview with the simulated mount: it must hold every pulse of a calibration, and one that starts during guiding must name the pulse before it.
 
 **Still open from the second review, and not part of this step:** all other findings. R1 concerns the program as it is today: clearing or changing the schedule while its recording runs also removes or changes the end of that recording.
+
+### The design that is built
+
+*31 December 2026. Written before the code, so that anybody can continue. The table at the end shows how far it is.*
+
+**What the observer does:** **Session → Asteroid occultation…** opens one window beside the main window. It has the steps from top to bottom: the star and the time, find it, exposure, guiding, time, record. The main window stays usable.
+
+| Part | What it does | Where |
+| --- | --- | --- |
+| Name to star | Understands UCAC4, TYC, HIP, HD and Gaia DR3 numbers, proper names, and coordinates in the usual ways of writing. Asks the catalogue copies in the decided order. When one does not answer within 4 seconds, the next one is asked as well, and the first good answer counts. | `sky/star_lookup` (names, questions, answers; no network), `ui/star_lookup_client` |
+| Star database of ASTAP | Moves from `simulation/` to `sky/`, because it is no longer for the simulation only | `sky/star_catalogue` |
+| Stars in a frame | Finds stars and measures their light, their place and their brightest pixel, also overexposed ones and on raw Bayer. The place of a star in a solved picture, made exact with the stars of D50 around it. | `sky/star_field` |
+| Which one is it | Compares place and brightness. The name is only given to a star that is there, alone and about as bright as expected. Otherwise the place is shown as calculated, with the reason. | `sky/star_field` |
+| The mark stays on the star | Compares the stars of each frame with those of the solved picture. So nothing can creep, and after a cloud the field has to be recognised again before the mark is back. | `sky/star_field` |
+| Go to… | One more target: the chosen star. The picture that was solved last also gives the mark. | `sky/target_aim`, `session/goto_run`, `ui/goto_dialog` |
+| Recording in Preview | The schedule can belong to Preview. It then ends with that Preview, visibly. A running recording has its own end. | `session/session` |
+| Clock | Compared with the time server shortly before and right after the recording, whatever the setting for a watch is | `session/session` |
+| Files | In the folder of the recording: `occultation.txt`, `star.png`, `star_marked.png`, beside what is there today | `recording/occultation_note`, written by the thread of the recording |
+| The run | Holds star, mark, recording, clock checks and files together, also while its window is closed | `ui/occultation_watch`, shown by `ui/occultation_dialog` |
+
+**What is taken from the reviews**
+
+| Finding | What is done |
+| --- | --- |
+| First review: Preview, the mark from the last solved picture, single frames for the exposure, only bright neighbours, the star's own motion, 1 or 2 neighbours, signs of the terms in the text file | All of it |
+| Second review, T1 and G3 | Built in step 1 |
+| T2, the delay needs a place on the sensor | The delay is entered with a note where on the sensor it was measured. SeleneWatch keeps the settings of that moment and says when those of the recording differ. |
+| T3, a finished video can miss the event | `occultation.txt` shows asked and real first and last times, the reason of the end, losses, the longest gap and the largest jump of the clock. `frames.txt` gets the steady time of each live frame. |
+| R1, a cleared schedule removes the end | The running recording keeps a copy of its end. |
+| R2, the exposure can change before the start | **Partly.** The recording belongs to its Preview, waits for a settled camera, and the exposure follower pauses. The settings are *not* locked while it waits. Over an evening the sky changes, and an observer who has to cancel the recording for a new exposure may forget to switch it on again. That would lose the event. They lock when the recording starts, as today. |
+| S1, the neighbour gets the name | Overexposed stars are found too, and the name needs place and brightness. |
+| S2, a new lock has a new zero | Does not arise: the stars are compared with the solved picture itself. |
+| G1, guiding can be refused | The limit of 0.25 pixels a frame protects the flash search. With a guide star of this window nothing is searched, so it does not apply. Guiding is offered with every watch while the window is open. Boxes: 10 pixels, 16 on raw Bayer. |
+| G2, guiding changes to the target | SeleneWatch offers only a guide star that has no other star within the 64 pixels in which the lock searches. When there is none, it says so. |
+
+**Practice.** With the simulated camera and its stars, the star disappears for 5 seconds at the predicted time. Everything is marked as simulated.
+
+**What stays out:** a list of coming events, a light curve, the measurement of the delay itself, and a guide lock on several stars.
+
+| Step | Contents | State |
+| --- | --- | --- |
+| 2 | Schedule in Preview with its own end, steady times in `frames.txt` | |
+| 3 | Name to star | |
+| 4 | Stars in a frame, which one it is, the mark | |
+| 5 | **Go to…** a star | |
+| 6 | The window, the run and the files; practice | |
+| 7 | Guide star | |
+| 8 | Manual and other documents, whole runs with drawn stars | |
+
+**Waiting for the observer:** a video opened in PyMovie and Tangra, the delay of both cameras with a GPS light, a real star at night.
 
 ## Ideas not yet proposed
 
