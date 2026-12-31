@@ -14,6 +14,8 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
+#include <QtCore/QFile>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QThread>
 #include <QtGui/QGuiApplication>
@@ -681,13 +683,36 @@ void SimulatedCameraTest::twoExposuresOfASmallDiskWhileGuiding()
     guider.requestLock({140, 60, 360, 360});
     QTRY_VERIFY2_WITH_TIMEOUT(guider.status().lock.state == LockState::Locked, guider.status().lock.message.c_str(), 10000);
     QCOMPARE(guider.status().lock.method, LockMethod::DiskCentroid);
+    // Feature-144: a recording in Preview keeps every pulse beside its video.
+    QVERIFY(session.requestRecording(true));
+    QTRY_VERIFY_WITH_TIMEOUT(session.recordingStatus().frames > 0, 5000);
     guider.requestCalibration();
     QTRY_VERIFY2_WITH_TIMEOUT(guide().mode == GuideMode::Calibrating, guide().message.c_str(), 5000);
     QTRY_VERIFY_WITH_TIMEOUT(guide().mode == GuideMode::Idle, 90000);
     QVERIFY2(guide().calibration, guide().message.c_str());
+    const int calibrationPulses = guide().pulses;
+    QVERIFY(session.requestRecording(false));
+    QTRY_VERIFY_WITH_TIMEOUT(!session.recordingStatus().active, 5000);
+    session.recordingWriter().waitIdle();
+    QFile guiding(QDir(directory.path()).filePath("recordings/" + session.recordingStatus().name + "/guiding.txt"));
+    QVERIFY2(guiding.open(QIODevice::ReadOnly), qPrintable(guiding.fileName()));
+    const QString guidingLog = QString::fromUtf8(guiding.readAll());
+    QVERIFY2(calibrationPulses > 0 && guidingLog.count(" guide_pulse purpose=calibration ") == calibrationPulses, qPrintable(guidingLog));
+    QVERIFY(guidingLog.contains(" guide_calibration_start"));
+    QVERIFY2(guidingLog.section('\n', 0, 0).contains(" guide_status mode=idle mount=") && guidingLog.contains(" last_pulse=none"), qPrintable(guidingLog));
     guider.setTolerance(5);
     guider.requestGuiding(true);
     QTRY_VERIFY2_WITH_TIMEOUT(guide().mode == GuideMode::Guiding, guide().message.c_str(), 5000);
+
+    // A recording that starts while guiding is on names the pulse before it.
+    QTRY_VERIFY_WITH_TIMEOUT(guide().lastPulse, 30000);
+    QVERIFY(session.requestRecording(true, 5));
+    QTRY_VERIFY_WITH_TIMEOUT(session.recordingStatus().frames == 5 && !session.recordingStatus().active, 5000);
+    session.recordingWriter().waitIdle();
+    QFile later(QDir(directory.path()).filePath("recordings/" + session.recordingStatus().name + "/guiding.txt"));
+    QVERIFY2(later.open(QIODevice::ReadOnly), qPrintable(later.fileName()));
+    const QString first = QString::fromUtf8(later.readLine());
+    QVERIFY2(QRegularExpression(R"( guide_status mode=guiding mount=.* last_pulse=\S+Z direction=\w+ ms=\d+)").match(first).hasMatch(), qPrintable(first));
 
     TimelapseSettings lapse = defaultTimelapseSettings(TimelapsePreset::Planet);
     lapse.captureWindowSeconds = lapse.longWindowSeconds = 1.5;

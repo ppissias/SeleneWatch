@@ -100,6 +100,8 @@ struct RecordingWriter::Open
     std::unique_ptr<SerWriter> ser;
     QFile framesFile;
     QFile noteFile;
+    QFile guidingFile; // Made with its first line.
+    bool guidingFailed{false};
     FrameTimingMeter timing;
     uint64_t position{0};
     std::optional<uint64_t> lastIndex;
@@ -206,6 +208,17 @@ void RecordingWriter::clearLunarAtlas(std::string reason)
     ready_.notify_one();
 }
 
+void RecordingWriter::logGuiding(const QString& lines)
+{
+    std::lock_guard lock(mutex_);
+    if (!accepting_ || lines.isEmpty()) return;
+    Job job;
+    job.generation = generation_;
+    job.guidingLines = lines;
+    queue_.push_back(std::move(job));
+    ready_.notify_one();
+}
+
 void RecordingWriter::endItself(uint64_t generation, const std::string& reason)
 {
     std::lock_guard lock(mutex_);
@@ -300,6 +313,8 @@ void RecordingWriter::run(std::stop_token stopToken)
                 out << "write_MB_per_second: "
                     << QString::number(open->writeSeconds > 0 ? static_cast<double>(open->bytes) / open->writeSeconds / 1e6 : 0, 'f', 1) << "\n";
                 out << "ended: " << QString::fromStdString(reason) << "\n";
+                if (open->guidingFailed) out << "guiding_log: failed, lines are missing in guiding.txt\n";
+                else if (open->guidingFile.isOpen()) out << "guiding_log: guiding.txt\n";
                 if (atlasSaved)
                     out << "lunar_atlas_files: lunar_atlas_overlay.png, lunar_atlas.txt, lunar_atlas.json\n";
                 else if (!skipReason.empty())
@@ -376,6 +391,19 @@ void RecordingWriter::run(std::stop_token stopToken)
         {
             if (open && open->generation == job.generation && open->start.lunarAtlasSkipReason.empty())
                 open->start.lunarAtlas = std::move(*job.lunarAtlas);
+            continue;
+        }
+        if (!job.guidingLines.isEmpty())
+        {
+            if (!open || open->failed || open->generation != job.generation) continue;
+            QFile& file = open->guidingFile;
+            if (!file.isOpen())
+            {
+                file.setFileName(QDir(open->folder).filePath("guiding.txt"));
+                if (!file.open(QIODevice::WriteOnly | QIODevice::Append)) open->guidingFailed = true;
+            }
+            const QByteArray bytes = job.guidingLines.toUtf8();
+            if (!file.isOpen() || file.write(bytes) != bytes.size() || !file.flush()) open->guidingFailed = true;
             continue;
         }
         if (job.end)

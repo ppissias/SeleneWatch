@@ -101,7 +101,7 @@ Session::Session(QObject* context, QString outputRoot, Notifications notificatio
               if (auto cb = notifications_.collabCheckFinished)
                   post([cb, outcome] { cb(outcome); });
           })
-    , guider_(writer_, [this] { post(notifications_.lockChanged); })
+    , guider_(writer_, [this] { post(notifications_.lockChanged); }, [this](const QString& lines) { recorder_.logGuiding(lines); })
     , outputRoot_(std::move(outputRoot))
     , recorder_([this](const RecordingWriter::Status& status) {
           // Writer thread: the recording ended, by a stop or by itself.
@@ -598,7 +598,7 @@ void Session::startClockCheck()
     if (clockBusy_.exchange(true)) return;
     if (clockThread_.joinable()) clockThread_.join();
     clockThread_ = std::jthread([this, server] {
-        const std::string windows = windowsTimeStatus();
+        const std::string windows = timeServiceStatus(windowsTimeStatus());
         std::optional<NtpResult> ntp;
         if (!server.empty()) ntp = queryNtp(server, 123, 4, std::chrono::milliseconds{800});
         const std::string text = clockCheckText(windows, ntp ? &*ntp : nullptr, std::chrono::system_clock::now());
@@ -888,6 +888,7 @@ void Session::beginRecording(const FramePtr& first, const std::string& startedBy
             .arg(utcText(folderTime), QString::fromStdString(recordingName_)).arg(first->frameIndex)
             .arg(QString::fromStdString(startedBy), QDir::toNativeSeparators(start.folder)));
     }
+    else recorder_.logGuiding(guider_.stateLine()); // The log of the watch does not cover it.
     if (recordingMaxFrames_ > 0 && recordingFrames_ >= recordingMaxFrames_)
         endRecording("reached frame limit");
     post(notifications_.recordingChanged);

@@ -64,9 +64,10 @@ const char* guideModeName(GuideMode mode)
     return "unknown";
 }
 
-Guider::Guider(EventWriter& writer, std::function<void()> statusChanged)
+Guider::Guider(EventWriter& writer, std::function<void()> statusChanged, std::function<void(const QString&)> logOutsideWatch)
     : writer_(writer)
     , statusChanged_(std::move(statusChanged))
+    , logOutsideWatch_(std::move(logOutsideWatch))
     , thread_([this](std::stop_token stopToken) { run(stopToken); })
 {
 }
@@ -425,9 +426,24 @@ auto Guider::mountCall(Call&& call)
     return call();
 }
 
+QString Guider::stateLine() const
+{
+    const GuiderStatus now = status();
+    if (!now.guide.mountConnected) return {};
+    QString line = hostTime() + QString(" guide_status mode=%1 mount=%2 lock=\"%3\"")
+        .arg(guideModeName(now.guide.mode), quotedText(now.guide.mountName), lockStateName(now.lock.state));
+    if (const auto& pulse = now.guide.lastPulse)
+        line += QString(" last_pulse=%1 direction=%2 ms=%3").arg(utcText(now.guide.lastPulseTime), guideDirectionName(pulse->direction))
+            .arg(pulse->milliseconds);
+    else line += " last_pulse=none";
+    return line + "\n";
+}
+
 void Guider::log(const QString& lines, bool recording)
 {
-    if (recording && !lines.isEmpty()) writer_.logGuiding(lines);
+    if (lines.isEmpty()) return;
+    if (recording) writer_.logGuiding(lines);
+    else if (logOutsideWatch_) logOutsideWatch_(lines);
 }
 
 void Guider::noteFrame(const Frame& frame)
@@ -1034,8 +1050,14 @@ void Guider::execute(const GuideDecision& decision, bool calibration, bool recor
     record.settleSeconds = settle;
     record.direction = guideDirectionName(pulse.direction);
     record.calibration = calibration;
-    // The pulse is always kept for the clips; its line is written while Monitoring.
+    // The pulse is always kept for the clips. Its line goes into the watch or into a recording in Preview.
     writer_.logGuiding(recording ? line : QString(), record);
+    if (!recording)
+    {
+        // Published first: a recording that starts now finds the pulse in stateLine().
+        publish();
+        log(line, false);
+    }
 }
 
 bool Guider::stepMount(bool recording)

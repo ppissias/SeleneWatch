@@ -159,8 +159,14 @@ public:
 
     // statusChanged runs on the guide thread and must only post. It is called
     // again only after status() has been read, so a slow reader is not flooded.
-    Guider(EventWriter& writer, std::function<void()> statusChanged);
+    // logOutsideWatch runs on the guide thread, with the lines about pulses, calibration and the
+    // mount that are not written into a watch: a recording in Preview keeps them.
+    Guider(EventWriter& writer, std::function<void()> statusChanged, std::function<void(const QString&)> logOutsideWatch = {});
     ~Guider();
+
+    // Any thread. One line about the guiding at this moment, with the last pulse, which may
+    // still be moving the picture. Empty without a mount.
+    [[nodiscard]] QString stateLine() const;
 
     Guider(const Guider&) = delete;
     Guider& operator=(const Guider&) = delete;
@@ -312,6 +318,7 @@ private:
 
     EventWriter& writer_;
     std::function<void()> statusChanged_;
+    std::function<void(const QString&)> logOutsideWatch_;
 
     mutable std::mutex mutex_;
     std::condition_variable_any wake_;

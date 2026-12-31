@@ -30,6 +30,8 @@ The inspected live-read interface does not supply a decoded per-frame loss count
 
 `GetQHYCCDLiveFrame` has no timeout parameter in the installed header. The source retries generic error/not-ready results for twice the actual exposure plus five seconds and processes mode changes between those returned calls. Other errors end acquisition. A driver call that blocks can delay mode changes and Stop. Physical stop, removal and reconnect behavior need testing.
 
+The read returns after about 1 ms when no frame is ready, and it waits with the timer of Windows. `QhySource::run` therefore holds `FineSleepResolution` while it captures, and sleeps 1 ms itself only when the read came back faster than that. Measured on 31 December 2026 with the maintainer's QHY camera, RAW8 1280 × 960, 10 ms exposure: arrival times lay within 31 ms with the usual timer and within 3 ms with the fine one ([Feature-144](../features.md#step-1-is-built-31-december-2026)).
+
 ## Shared code and tests
 
 The second adapter provided concrete shared responsibilities: one settings form for native-unit editing and geometry bounds, one Bayer-phase helper, and one diagnostic runner for periodic/manual capture, resource limits, writer drain and SER verification. The form preserves fractional readbacks, including values offset from a reported step grid. Each vendor retains its own discovery, control/readback profile and SDK lifecycle/error policy. No additional production worker hierarchy is introduced for their different read/telemetry contracts.

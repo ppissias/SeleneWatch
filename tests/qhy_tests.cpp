@@ -58,6 +58,27 @@ private slots:
         api->shortBuffer=true; QhySource shortBuffer(api,p,p.current); std::string error;
         QVERIFY(!shortBuffer.open(error)); QCOMPARE(api->starts.load(),0);
     }
+    // Feature-144: a frame is stamped soon after it is ready. With Windows' usual timer each
+    // wait lasted about 16 ms, and the times of a real camera scattered over 30 ms.
+    void aFrameIsStampedSoonAfterItIsReady()
+    {
+        for (const bool atOnce:{false,true})
+        {
+            auto api=std::make_shared<FakeQhyApi>(); const auto p=QhySource::inspect(api,"TEST-QHY-ID");
+            api->period=std::chrono::milliseconds{37}; api->answersAtOnce=atOnce;
+            Receiver sink; QhySource source(api,p,p.current); std::string error;
+            QVERIFY2(source.open(error),error.c_str()); source.start(sink);
+            QTRY_VERIFY_WITH_TIMEOUT(sink.count()>=25,5000); source.stop(); QVERIFY(sink.error.empty());
+            std::vector<double> late;
+            for (size_t i=0;i<sink.frames.size();++i)
+                late.push_back(std::chrono::duration<double,std::milli>(sink.frames[i]->steadyTimestamp-api->readyAt[i]).count());
+            std::sort(late.begin(),late.end());
+            const double usual=late[late.size()/2];
+            QVERIFY2(usual>=0 && usual<4,qPrintable(QString("usually %1 ms late").arg(usual)));
+            // It must not ask without a pause either.
+            QVERIFY2(api->reads<static_cast<int>(sink.frames.size())*37*2,qPrintable(QString::number(api->reads)));
+        }
+    }
     void nativeWordsReadbacksBayerAndChargedSdkTail()
     {
         for (bool raw16:{false,true})

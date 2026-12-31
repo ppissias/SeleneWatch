@@ -121,7 +121,7 @@ QDir recordingFolder(const QString& outputRoot)
 class TestNtpServer
 {
 public:
-    explicit TestNtpServer(double offsetMs) : offsetMs_(offsetMs)
+    explicit TestNtpServer(double offsetMs, uint8_t stratum = 2) : offsetMs_(offsetMs), stratum_(stratum)
     {
         WSADATA wsa{};
         WSAStartup(MAKEWORD(2, 2), &wsa);
@@ -159,7 +159,7 @@ private:
             if (received < 48) continue;
             uint8_t reply[48]{};
             reply[0] = 0x24; // Version 4, server.
-            reply[1] = 2;    // Stratum.
+            reply[1] = stratum_;
             std::copy_n(packet + 40, 8, reply + 24); // Their transmit time is our origin.
             const auto now = system_clock::now() + duration_cast<system_clock::duration>(duration<double, std::milli>(offsetMs_));
             const auto since = now.time_since_epoch();
@@ -171,6 +171,7 @@ private:
         }
     }
     double offsetMs_;
+    uint8_t stratum_;
     SOCKET socket_{INVALID_SOCKET};
     uint16_t port_{0};
     std::jthread thread_;
@@ -247,6 +248,7 @@ private slots:
 
     void processingTracksFrameBudgetAndRecovery();
     void processingSeparatesCameraLossAndUnpacedPlayback();
+    void aRecordingKeepsTheLinesAboutGuiding();
     void consecutiveRecordingsKeepTheirOwnWatch();
     void aScheduledRecordingTakesEveryFrameInItsSpan();
     void aStoppedScheduledRecordingStaysStopped_data();
@@ -334,6 +336,36 @@ void SessionRecordTest::processingSeparatesCameraLossAndUnpacedPlayback()
     QCOMPARE(monitor.reading(now).recentDrops, uint64_t{0});
     QCOMPARE(monitor.totals().budgetMs, budget);
     QCOMPARE(monitor.reading(now).mean.total, 250.0);
+}
+
+// Feature-144: what guiding did during a recording in Preview stands beside its video.
+void SessionRecordTest::aRecordingKeepsTheLinesAboutGuiding()
+{
+    QTemporaryDir temp;
+    std::vector<RecordingWriter::Status> ended;
+    RecordingWriter writer([&](const RecordingWriter::Status& status) { ended.push_back(status); });
+    std::mt19937 random(7);
+    RecordingWriter::Start start;
+    start.folder = temp.path();
+    start.queueBytes = 1 << 20;
+    writer.logGuiding("before\n");
+    QVERIFY(writer.start(start, makeFrame(1, random)));
+    writer.logGuiding("first pulse\n");
+    QVERIFY(writer.push(makeFrame(2, random)));
+    writer.logGuiding("second pulse\n");
+    writer.stop("done");
+    writer.logGuiding("after\n");
+    writer.waitIdle();
+    QVERIFY(writer.start(start, makeFrame(1, random))); // Without guiding.
+    writer.stop("done");
+    writer.waitIdle();
+    QCOMPARE(ended.size(), size_t{2});
+    const QDir guided(temp.filePath(ended[0].name)), plain(temp.filePath(ended[1].name));
+    QCOMPARE(contents(guided.filePath("guiding.txt")), QString("first pulse\nsecond pulse\n"));
+    QVERIFY(contents(guided.filePath("recording.txt")).contains("guiding_log: guiding.txt"));
+    QVERIFY(contents(guided.filePath("recording.txt")).contains("complete: yes"));
+    QVERIFY(!QFile::exists(plain.filePath("guiding.txt")));
+    QVERIFY(!contents(plain.filePath("recording.txt")).contains("guiding_log"));
 }
 
 void SessionRecordTest::consecutiveRecordingsKeepTheirOwnWatch()
@@ -746,6 +778,19 @@ void SessionRecordTest::theClockIsComparedWithAnNtpServer()
         const std::string text = clockCheckText("status: test", &result, system_clock::now());
         QVERIFY(text.find("ntp_server=127.0.0.1 server_minus_pc_ms=25") != std::string::npos);
     }
+    // Feature-144: with Meinberg's program the service of Windows is off, and that is no fault.
+    {
+        const std::string off = "unavailable: the service has not been started";
+        TestNtpServer keeper(0);
+        const std::string kept = timeServiceStatus(off, keeper.port());
+        QVERIFY2(kept.starts_with("status: an NTP program") && kept.ends_with(off), kept.c_str());
+        QCOMPARE(clockWarning(clockCheckText(kept, nullptr, system_clock::now())).find("Windows Time"), std::string::npos);
+        QCOMPARE(timeServiceStatus("status: Windows keeps it", keeper.port()), std::string("status: Windows keeps it"));
+        // One that has no right time itself does not count.
+        TestNtpServer lost(0, 16);
+        QCOMPARE(timeServiceStatus(off, lost.port()), off);
+        QCOMPARE(queryNtp("127.0.0.1", lost.port(), 1, milliseconds{300}).error, std::string("the server's own clock is not synchronized"));
+    }
     // Nothing listens on this port any more.
     TestNtpServer gone(0);
     const uint16_t port = gone.port();
@@ -1073,19 +1118,24 @@ void SessionRecordTest::aFlashWatchIsWarnedAboutAnUncheckedClock()
         "The service has not been started. (0x80070426)\" ntp=off";
     const std::string both = clockWarning(night);
     QVERIFY(both.find("Windows Time service is not running") != std::string::npos);
+    QVERIFY(both.find("If no other time program does") != std::string::npos);
     QVERIFY(both.find("not compared with a time server") != std::string::npos);
     // The session start's field, whose inner quotes are single.
     std::string single = night;
     std::replace(single.begin(), single.end(), '"', '\'');
     QCOMPARE(clockWarning(single), both);
     const std::string checked = "at=2026-12-14T01:00:00.000Z windows_time=\"status: Leap Indicator: 0(no warning)\" "
-        "ntp_server=pool.ntp.org server_minus_pc_ms=%1 round_trip_ms=30.0 (the true offset is within half the round trip)";
+        "ntp_server=pool.ntp.org server_minus_pc_ms=%1 round_trip_ms=30.0 (the true offset is within half the round trip, if the server is right)";
     QVERIFY(clockWarning(QString::fromStdString(checked).arg("12.5").toStdString()).empty());
     const std::string behind = clockWarning(QString::fromStdString(checked).arg("250.0").toStdString());
     QVERIFY2(behind.find("250 ms behind the time server") != std::string::npos, behind.c_str());
     QVERIFY(behind.find("Windows Time") == std::string::npos);
     QVERIFY(clockWarning("at=2026-12-14T01:00:00.000Z windows_time=\"status: ok\" ntp_server=pool.ntp.org "
         "ntp=\"no answer\"").find("did not answer") != std::string::npos);
+    const std::string wrongServer = "at=2026-12-14T01:00:00.000Z windows_time=\"status: ok\" ntp_server=pool.ntp.org "
+        "ntp=\"the server's own clock is not synchronized\"";
+    QVERIFY(clockWarning(wrongServer).find("The time server is not synchronized itself") != std::string::npos);
+    QVERIFY(clockCheckSummary(wrongServer).ends_with("time server is not synchronized itself"));
     QVERIFY(clockWarning({}).empty());
 
     // Feature-134: structured clock-check summary never exposes localized w32tm text or server IP.

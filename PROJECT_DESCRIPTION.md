@@ -238,7 +238,7 @@ Continuous recording is implemented (Feature-14), by the Record button or a sche
 
 Alongside the clips, `candidates.txt` keeps each candidate's time, frames, and measured values (Evidence rule 5). When the writer consumes a finished clip job, it flushes a pending line before writing pixels and appends the saved/not-saved outcome afterwards, associated by a record ID. An interrupted write can leave a pending line without an outcome. An open clip and jobs still waiting in RAM can be lost in a crash; the journal is not an immediate durable record of the trigger. Clips can overlap in time; that is accepted, because losing frames is worse than storing some twice. In memory the overlapping frames are shared; on disk they are written twice.
 
-While a feature lock is held, `guiding.txt` keeps the measured field offset once a second and every guide pulse sent to the mount (Evidence rule 9).
+While a feature lock is held, `guiding.txt` keeps the measured field offset once a second and every guide pulse sent to the mount (Evidence rule 9). That file belongs to a watch. A recording in Preview gets a `guiding.txt` of its own beside the video, with the state and the last pulse at its start, then the pulses, the calibration and what happened to the mount, but without the offsets.
 
 All outputs live under a single configurable **Output folder** (**Settings → Output folder…**, defaulting to `<user folder>/SeleneWatch/`): `events/moon/` and `events/sky/` (one folder per monitoring session with its clips, journals, and `report.html`), `recordings/`, `timelapses/`, and (when experimental collaborative watching is used) `collab/` logs/reports and auto-cleaned `collab_cache/` scratch holds.
 

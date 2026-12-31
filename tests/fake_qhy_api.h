@@ -32,6 +32,11 @@ public:
     std::atomic<bool> connected{true}, notReady{false};
     std::atomic<int> delivered{0}, reads{0}, opened{0}, closed{0}, starts{0}, stops{0};
     std::atomic<int> disconnectAt{-1}, frameLimit{-1};
+    // One frame in this time, as a camera delivers them, and the SDK answers at once or waits
+    // a little itself. readyAt: when each delivered frame was ready.
+    std::chrono::milliseconds period{0};
+    bool answersAtOnce{false};
+    std::vector<std::chrono::steady_clock::time_point> readyAt;
     void setRuntimeOverride(const QString& path) override { runtimeOverride=path; }
     QString loadedRuntimePath() const override { return runtimeOverride; }
     std::string version() override { return state.sdkVersion; }
@@ -64,7 +69,15 @@ public:
     void startVideo() override { check("start"); ++starts; }
     QhyRead read(std::span<uint8_t> destination) override
     {
-        ++reads; std::this_thread::sleep_for(std::chrono::milliseconds{2});
+        ++reads;
+        if (period.count()>0)
+        {
+            if (nextReady_==std::chrono::steady_clock::time_point{}) nextReady_=std::chrono::steady_clock::now()+period;
+            if (!answersAtOnce) std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            if (std::chrono::steady_clock::now()<nextReady_) return {};
+            readyAt.push_back(nextReady_); nextReady_+=period;
+        }
+        else std::this_thread::sleep_for(std::chrono::milliseconds{2});
         if (!connected || (disconnectAt>=0 && delivered>=disconnectAt)) throw std::runtime_error("TEST QHY disconnected");
         if (notReady || (frameLimit>=0 && delivered>=frameLimit)) return {};
         if (destination.size()<bufferBytes()) throw std::runtime_error("QHY destination omitted SDK padding");
@@ -81,6 +94,7 @@ public:
     void stopVideo() noexcept override { ++stops; }
     void close() noexcept override { ++closed; }
 private:
+    std::chrono::steady_clock::time_point nextReady_{};
     void check(const char* operation)
     {
         if (failOperation==operation) throw std::runtime_error(std::string("TEST QHY ")+operation+" failed");

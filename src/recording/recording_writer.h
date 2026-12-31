@@ -110,6 +110,10 @@ public:
     // Any thread. Cancels Lunar Atlas sidecar export for the active recording
     // (e.g. when the telescope slewed or moved during capture) and records reason.
     void clearLunarAtlas(std::string reason);
+    // Any thread. Lines about the guiding during a recording in Preview, for guiding.txt
+    // beside the video. A watch has a guiding.txt of its own. Nothing happens when no
+    // recording takes frames.
+    void logGuiding(const QString& lines);
     [[nodiscard]] Status status() const;
 
     // Tests: the drive query, and a pause per frame for a slow disk.
@@ -134,6 +138,7 @@ private:
         bool failed{false};
         std::optional<LunarAtlasRecordingSnapshot> lunarAtlas;
         std::optional<std::string> lunarAtlasSkipReason;
+        QString guidingLines;
     };
     // Writer-thread state of the recording being written.
     struct Open;

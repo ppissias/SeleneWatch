@@ -29,6 +29,12 @@ struct NtpResult
 // line, or why it is not available. Waits at most a few seconds.
 [[nodiscard]] std::string windowsTimeStatus();
 
+// What keeps the PC clock. windows is the text of windowsTimeStatus(). When Windows does
+// not keep it, an NTP program on this computer may, such as Meinberg's, which switches the
+// service of Windows off. It is asked at localPort. If it answers and its own clock is
+// synchronized, the text begins with "status:" as well.
+[[nodiscard]] std::string timeServiceStatus(const std::string& windows, uint16_t localPort = 123);
+
 // What one clock check found, as a clip's clock_check: line.
 [[nodiscard]] std::string clockCheckText(const std::string& windowsStatus, const NtpResult* ntp,
     std::chrono::system_clock::time_point at);

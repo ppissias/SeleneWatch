@@ -115,9 +115,15 @@ NtpResult queryNtp(const std::string& host, uint16_t port, int attempts, std::ch
         }
         // A server's reply to this query: mode 4, a stratum, and our time echoed.
         const int mode = answer[0] & 0x7;
-        if (mode != 4 || answer[1] == 0 || getBigEndian(answer.data() + 24) != origin)
+        if (mode != 4 || answer[1] == 0 || getBigEndian(answer.data() + 24) != origin || getBigEndian(answer.data() + 40) == 0)
         {
             if (!result.answered) result.error = "an answer that was not a server's reply to this query";
+            continue;
+        }
+        // The server says that it has no right time itself.
+        if (answer[0] >> 6 == 3 || answer[1] > 15)
+        {
+            if (!result.answered) result.error = "the server's own clock is not synchronized";
             continue;
         }
         const double t1 = secondsOf(sent), t4 = secondsOf(arrived);
@@ -164,6 +170,13 @@ std::string windowsTimeStatus()
     return std::format("{}: {}", kind.toStdString(), text.left(400).toStdString());
 }
 
+std::string timeServiceStatus(const std::string& windows, uint16_t localPort)
+{
+    if (windows.starts_with("status:")) return windows;
+    if (!queryNtp("127.0.0.1", localPort, 1, std::chrono::milliseconds{300}).answered) return windows;
+    return "status: an NTP program on this computer answers that its clock is synchronized; Windows: " + windows;
+}
+
 std::string clockCheckText(const std::string& windowsStatus, const NtpResult* ntp, std::chrono::system_clock::time_point at)
 {
     const QString when = QDateTime::fromMSecsSinceEpoch(
@@ -173,5 +186,5 @@ std::string clockCheckText(const std::string& windowsStatus, const NtpResult* nt
     if (!ntp) return text + " ntp=off";
     if (!ntp->answered) return text + std::format(" ntp_server={} ntp=\"{}\"", ntp->server, ntp->error);
     return text + std::format(" ntp_server={} server_minus_pc_ms={:.1f} round_trip_ms={:.1f} "
-        "(the true offset is within half the round trip)", ntp->server, ntp->offsetMs, ntp->roundTripMs);
+        "(the true offset is within half the round trip, if the server is right)", ntp->server, ntp->offsetMs, ntp->roundTripMs);
 }

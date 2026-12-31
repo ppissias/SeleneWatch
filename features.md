@@ -14,7 +14,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-136 — Export a flash candidate for the LIF website](#feature-136--export-a-flash-candidate-for-the-lif-website) | **Proposed.** Review one candidate in SeleneWatch and save its original frames, pictures, analysis and LIF form data in a ZIP for manual upload. Confirm the import rules with LIF. |
 | Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Built, for planets only:** a smooth picture of a planet and its moons in **Process time-lapse**, a second, longer exposure for the moons in each interval, and a helper that finds the two exposures. **Open:** [an evening with a real planet](#work-plan-for-part-b). |
 | Future enhancements | [Feature-143 — Go to the Moon and the planets](#feature-143--go-to-the-moon-and-the-planets) | **Built, waiting for a real mount.** One button for the Moon, Jupiter, Saturn, Uranus and Neptune: solve, one Sync, slew, and correct until the target is near the middle. |
-| Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **Proposed, reviewed and commented; two decisions open.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Waits for the test of Feature-143 on a real mount; measuring the delay of the cameras can start before. |
+| Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **Proposed and reviewed twice. Three small corrections before it [are built](#step-1-is-built-31-december-2026); one decision open.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Waits for the test of Feature-143 on a real mount; measuring the delay of the cameras can start before. |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -1914,7 +1914,7 @@ Reviewed against the current code at `236a3d5`, [PROJECT_DESCRIPTION.md](PROJECT
 
 | Point | Keep? | Comment |
 | --- | --- | --- |
-| 1. QHY frame times | **Yes, and now** | Confirmed. The wait of 2 ms in [qhy_source.cpp](src/cameras/qhy_source.cpp) lasted 15.8 ms (median) on the maintainer's PC, and 2.2 ms with the fine timer. So a frame can be stamped up to 16 ms late, at random. This concerns the times of flashes too, not only occultations. Measured in a small program, not with the camera. |
+| 1. QHY frame times | **Yes, and now** | Confirmed. The wait of 2 ms in [qhy_source.cpp](src/cameras/qhy_source.cpp) lasted 15.8 ms (median) on the maintainer's PC, and 2.2 ms with the fine timer. So a frame can be stamped up to 16 ms late, at random. This concerns the times of flashes too, not only occultations. Measured in a small program, not with the camera. *Later measured with the camera: [31 ms, now 3 ms](#step-1-is-built-31-december-2026).* |
 | 2. The delay depends on the settings | **Yes, but simpler** | Right, and *camera and format* in the table of the proposal was too short. No collection of calibrations and no row formula at first: measure with the settings of the evening, save these settings beside the value, and write "not measured with these settings" when they differ. |
 | 3. Meinberg and the clock warning | **Yes** | Confirmed in [metadata_text.cpp](src/recording/metadata_text.cpp): when Windows' time service does not run, SeleneWatch advises to start it. [Meinberg writes](https://www.meinbergglobal.com/english/info/ntp-w32time.htm) that its installer will probably have switched that service off. Asking Meinberg's program with `ntpq` can be left out: our own comparison with a time server already measures the error. The proposal also contradicted itself. *Nothing needs the internet* is true for the star, not for the clock check. |
 | 4. GPS light instead of a USB light | **Yes** | The USB idea of the proposal is dropped. But the measurement is not free of work: somebody has to find the frame and the row in which the light goes on, and to subtract the clock error of that moment. A small script outside SeleneWatch is enough. Writing each term with its sign into the text file is right. |
@@ -1976,7 +1976,7 @@ The review expects its reference to wander within 4 minutes, because it replaces
 #### For the maintainer to decide
 
 - Shall the recording of an occultation run in Preview (point 5)?
-- Shall the three small corrections of step 1 be made now, before the feature?
+- ~~Shall the three small corrections of step 1 be made now, before the feature?~~ Yes, and [they are built](#step-1-is-built-31-december-2026).
 
 ### Second review of Feature-144 (31 December 2026)
 
@@ -2070,6 +2070,30 @@ Reviewed the proposal and the comments above against `4cad022`. **I recommend re
 4. Try optional guiding last, including a partial cloud and the first frame of the video (G1–G3).
 
 Nine existing recording, timing and disk test cases passed. The extra probes used temporary programs outside the repository. No live camera, mount, GPS light, online star lookup or photometry import was used. No change to detection, mount limits, SER timestamps or group messages is proposed here.
+
+### Step 1 is built (31 December 2026)
+
+The maintainer agreed to the three small corrections. They help every watch, not only occultations. The feature itself is not built.
+
+**1. The QHY camera's frame times.** SeleneWatch asks the camera again and again whether a frame is there. It now uses the fine timer of Windows for this, and adds no wait of its own when the QHY software has already waited. Measured with the maintainer's two cameras: 1280 × 960 pixels, 8 bits, 10 ms exposure, about 235 frames in each run, the QHY twice before and twice after:
+
+| Camera | One frame in | Arrival times lie within | Scatter |
+| --- | ---: | ---: | ---: |
+| QHY before | 34.02 ms | 31.3 and 31.7 ms | 9.0 ms |
+| **QHY now** | 34.02 ms | **2.2 and 2.8 ms** | **0.6 ms** |
+| ZWO, not changed | 33.43 ms | 1.1 ms | 0.1 ms |
+
+- The fault was about twice as large as the reviews and the comments had calculated, because the QHY software waits with the same coarse timer.
+- No frame was lost in these runs. The work for the processor rose from about 1.5% to about 3% of one core.
+- **What this does not say:** how late *all* frames are. That fixed delay still has to be measured with a GPS light, and only now is it worth measuring. Only this one QHY model was tried.
+
+**2. The advice about the clock.** When the time service of Windows does not run, SeleneWatch asks this computer whether another time program keeps the clock, such as Meinberg's. If one answers that it is synchronized, there is no warning. Otherwise the advice to start the service of Windows now begins with "If no other time program does". From finding T1 of the second review: a time server that says that its own clock is not synchronized is refused, and the warning and the report give that reason. The note about half the round trip now says "if the server is right". Tried with small time servers made for the test, not yet with Meinberg's program.
+
+**3. The guide pulses of a recording in Preview.** They are now written into a `guiding.txt` beside the video, with the calibration and what happened to the mount. From finding G3 of the second review: its first line tells the state of the guiding when the recording starts, and the last pulse before it, which may still be moving the picture. Without a mount there is no such file. `recording.txt` names the file, and says so when a line could not be written. A watch keeps its own `guiding.txt` as before. The measured offsets, one a second, are still written only in a watch.
+
+**Tests.** A pretend QHY camera that delivers a frame every 37 ms: the median frame must be stamped within 4 ms, and SeleneWatch must not ask without a pause. Time servers that are right, wrong and silent. A recording in Preview with the simulated mount: it must hold every pulse of a calibration, and one that starts during guiding must name the pulse before it.
+
+**Still open from the second review, and not part of this step:** all other findings. R1 concerns the program as it is today: clearing or changing the schedule while its recording runs also removes or changes the end of that recording.
 
 ## Ideas not yet proposed
 

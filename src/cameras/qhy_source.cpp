@@ -1,6 +1,7 @@
 #include "cameras/qhy_source.h"
 #include "cameras/live_exposure.h"
 #include "cameras/raw_camera_layout.h"
+#include "sources/fine_sleep.h"
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -204,6 +205,9 @@ std::optional<double> QhySource::applyLiveControls(FrameSourceListener& listener
 }
 void QhySource::run(std::stop_token stop,FrameSourceListener& listener)
 {
+    // The SDK only says whether a frame is there. With Windows' usual timer each wait between two
+    // questions lasts about 16 ms, in the SDK too, and the frame is stamped that much too late.
+    const FineSleepResolution fineSleep;
     try
     {
         api_->startVideo(); capturing_=true;
@@ -221,14 +225,17 @@ void QhySource::run(std::stop_token stop,FrameSourceListener& listener)
                     std::chrono::duration<double>{*allowance}));
             }
             auto f=pool_.acquire(bufferBytes_);
+            const auto asked=std::chrono::steady_clock::now();
             const auto result=api_->read(std::span<uint8_t>(f->data.data(),f->data.size()));
+            const bool sdkWaited=std::chrono::steady_clock::now()-asked>=std::chrono::milliseconds{1};
             if (!result.ready)
             {
                 listener.onIdle();
                 const auto now=std::chrono::steady_clock::now();
                 if (now>=controlDeadline && std::chrono::duration<double>(now-last).count()>2*exposureSeconds(actual_.current)+5)
                     throw std::runtime_error("QHY returned no frame within twice its exposure plus five seconds. Check the camera connection.");
-                std::this_thread::sleep_for(std::chrono::milliseconds{2}); continue;
+                if (!sdkWaited) std::this_thread::sleep_for(std::chrono::milliseconds{1});
+                continue;
             }
             f->timestamp=std::chrono::system_clock::now(); f->timestampKnown=true; f->steadyTimestamp=std::chrono::steady_clock::now(); last=f->steadyTimestamp;
             if (result.width!=s.width || result.height!=s.height || result.channels!=1

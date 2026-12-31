@@ -150,6 +150,12 @@ std::optional<std::string> clockField(const std::string& record, const std::stri
     return record.substr(from + 1, end == std::string::npos ? std::string::npos : end - from - 1);
 }
 
+// What the error of queryNtp() says about the server, in the words of a report.
+const char* serverProblem(const std::string& error)
+{
+    return error.find("not synchronized") != std::string::npos ? "is not synchronized itself" : "did not answer";
+}
+
 } // namespace
 
 std::string clockWarning(const std::string& record)
@@ -158,13 +164,13 @@ std::string clockWarning(const std::string& record)
     std::vector<std::string> problems;
     if (!clockField(record, "windows_time").value_or("").starts_with("status:"))
         problems.push_back("The Windows Time service is not running, so Windows is not keeping the PC clock to time. "
-            "Start it from an administrator command prompt (net start w32time).");
+            "If no other time program does, start it from an administrator command prompt (net start w32time).");
     const auto ntp = clockField(record, "ntp");
     if (ntp && *ntp == "off")
         problems.push_back("The PC clock is not compared with a time server. Turn on the comparison in "
             "Settings → Site and instrument…");
     else if (ntp)
-        problems.push_back("The time server did not answer, so the PC clock is unchecked.");
+        problems.push_back(std::format("The time server {}, so the PC clock is unchecked.", serverProblem(*ntp)));
     else if (const auto offset = clockField(record, "server_minus_pc_ms"))
     {
         const double ms = std::strtod(offset->c_str(), nullptr);
@@ -218,7 +224,7 @@ std::string clockCheckSummary(const std::string& record)
     }
     else if (ntp)
     {
-        summary += " · time server did not answer";
+        summary += std::format(" · time server {}", serverProblem(*ntp));
     }
 
     if (windowsTime && !windowsTime->starts_with("status:"))
