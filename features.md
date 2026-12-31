@@ -13,7 +13,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Built with [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch): the prompt for a question. Proposal: commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
 | Future enhancements | [Feature-136 — Export a flash candidate for the LIF website](#feature-136--export-a-flash-candidate-for-the-lif-website) | **Proposed.** Review one candidate in SeleneWatch and save its original frames, pictures, analysis and LIF form data in a ZIP for manual upload. Confirm the import rules with LIF. |
 | Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Proposed, for planets only.** A short and a long exposure in each interval, combined afterwards. First a test whether one exposure is enough for Uranus. [Two decisions are open](#open-decisions). |
-| Future enhancements | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Proposed.** Each Flash Analysis page also gives the light left in the next exposure, the measured movement and the distance to the edge of the Moon. Every candidate is kept, including those outside the lunar disk. |
+| Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1257,7 +1257,17 @@ Both are recommendations until the maintainer decides them, before any code is w
 
 ## Feature-142 — Flash persistence, motion and the lunar limb
 
-**Proposed on 31 December 2026, made smaller the same day after a review.** Three additions to the [Flash Analysis page](MANUAL.md#the-flash-page), almost entirely from what SeleneWatch already measures. Not built yet.
+**Status: set aside by the maintainer on 31 December 2026. Not built.** The three parts add too little to what the observer already has:
+
+| Part | What SeleneWatch shows already |
+| --- | --- |
+| Light left in the next exposure | **Flash evidence** gives the σ of the frames before and after the flash, and the light curve gives the brightness of every frame. The new line would only divide two of these numbers. |
+| Movement | The nightly report |
+| Distance to the edge of the Moon | The page says when a flash is outside the lunar disk |
+
+The decision to [keep flashes outside the lunar disk](#3-where-it-was-relative-to-the-edge-of-the-moon) stays in force. The proposal is kept below as it was.
+
+**Proposed on 31 December 2026, made smaller the same day after a review.** Three additions to the [Flash Analysis page](MANUAL.md#the-flash-page), almost entirely from what SeleneWatch already measures.
 
 ### How it fits
 
