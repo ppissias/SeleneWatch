@@ -13,6 +13,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Built with [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch): the prompt for a question. Proposal: commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
 | Future enhancements | [Feature-136 — Export a flash candidate for the LIF website](#feature-136--export-a-flash-candidate-for-the-lif-website) | **Proposed.** Review one candidate in SeleneWatch and save its original frames, pictures, analysis and LIF form data in a ZIP for manual upload. Confirm the import rules with LIF. |
 | Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Proposed, for planets only.** A short and a long exposure in each interval, combined afterwards. First a test whether one exposure is enough for Uranus. [Two decisions are open](#open-decisions). |
+| Future enhancements | [Feature-143 — Go to the Moon and the planets](#feature-143--go-to-the-moon-and-the-planets) | **Agreed in outline, not built.** One button for the Moon, Jupiter, Saturn, Uranus and Neptune: solve, one Sync, slew, and correct until the target is near the middle. |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -1345,6 +1346,105 @@ One line in **Lunar position**: **Inside lunar disk**, **Outside lunar disk**, *
 2. **Movement.** The values on the page agree with `event.txt` and the nightly report, for a stationary flash, a crossing and a streak.
 3. **Edge of the Moon.** Known places inside, outside and near the edge, on a partial disk, after a late solution and without one. Every candidate stays as visible as before, also one outside the disk.
 4. **Nothing else changes.** The same frames give the same clips, scores, labels, counts and graphs as before, in Monitoring and in a batch scan. Pages of earlier watches are not touched.
+
+## Feature-143 — Go to the Moon and the planets
+
+**Status: agreed in outline with the maintainer on 31 December 2026. Not built.** It extends [Go to the Moon](implemented%20features.md#feature-129--go-to-the-moon), so that one button also finds Jupiter, Saturn, Uranus and Neptune, for example for the [HDR time-lapse](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons). The idea of repeating solve and GoTo until the target is close to the middle comes from GoTo++ in PointCraft of APT (Astro Photography Tool). When this is built, APT is thanked in the README and under **Help → Acknowledgements**.
+
+### How it fits
+
+**1. What the observer gets.** One button **Go to…** with a list of targets. SeleneWatch solves the stars to find out where the telescope looks, tells the mount, slews after one approval, and corrects until the target is close to the middle of the picture.
+
+**2. Where it joins.** In the window and the steps of **Go to the Moon** ([MoonSlew](src/session/moon_slew.h), [moon_aim](src/sky/moon_aim.h), `Guider::requestSlew`), which then serve every target. New are:
+
+- the positions of the planets, in `src/sky/`;
+- one Sync, through the same narrow way to the mount as the slew (`SetupMotion`);
+- the repetition, and the check at the end.
+
+**3. Checks against the project rules**
+
+| Row | Answer |
+| --- | --- |
+| Safety (not in the list) | As in **Go to the Moon**: the Sun below the horizon, the target at least 10° high, the mount unparked and tracking, guiding off, and **STOP** at any time. New: no slew without a solve, and none when the mount refuses the Sync. |
+| Evidence, modes and watches | Preview only, and never while something is recorded or watched. The command line, the phone and the observer's agent cannot start it. |
+| Frame path, window | Solving runs in a worker, as today. |
+| Ending | An approval counts for one run on one connection. After **STOP**, an error or a closed window nothing starts again by itself. |
+| Settings | None are new. |
+| Output | Nothing is written into a watch. MANUAL, "Go to the Moon", and its sentence that nothing is changed in the mount. |
+| Privacy | Everything is calculated on this computer. The place is not sent anywhere. |
+
+The other rows do not apply.
+
+**4. What could be left out.** The Moon's stop beside it (step 5 below), if a real night shows that the stars can be solved close to the Moon.
+
+### One run
+
+1. **The observer starts near home.** Before the mount is switched on, the tube is moved by hand to about the home position: counterweight down, tube towards the pole. Then the mount is switched on and its tracking started.
+2. **Where am I?** One picture is solved. The search goes on around the mount's own position, far enough for a wrong start.
+3. **Approve.** The window shows how far off the mount was, where the target is, how far the telescope will travel, and on which side of the pier the mount believes the tube to be, now and after the slew. The observer compares this with the real mount. One picture of the stars cannot tell the two sides apart.
+4. **Sync once, then slew.** The Sync is sent after the first solve that is at least 15° from the pole. SeleneWatch reads the position back, and stops if it does not agree. Closer to the pole right ascension says little about the axis, so a run that starts at home slews first with today's correction and sends the Sync at the end of that slew.
+5. **Solve again and correct,** up to three times without a new question, as long as a correction is shorter than 5° and stays on the same side of the pier. Otherwise the window asks again. These corrections send no further Sync.
+6. **Arrived** means that the target is within a quarter of the picture's shorter side from the middle. For the Moon the last solve is made about 5° beside it, away from its glare, followed by one short move. A short exposure then checks that the Moon is in the picture.
+
+Guiding is not needed. The mount only has to track, because the exposures last a few seconds.
+
+### Why the start has to be near home
+
+Asked by the maintainer, who used to move the tube by hand to any place before switching the mount on. Tried with the EQMOD ASCOM simulator 1.0:
+
+| Situation | Result |
+| --- | --- |
+| Sync up to 22° away on one axis | Accepted |
+| Sync 25° away or more on one axis | Refused. The mount keeps its wrong position. |
+| The tube was moved 3 h and 70° by hand before switching on | Sync refused. A slew was accepted afterwards as if nothing were wrong. A real tube would have ended as far off as it started. |
+| One Sync 0.8 h and 12° away, then a slew | Arrived at the right coordinates |
+| A small second Sync, then a slew to the other side of the pier | Arrived at the right coordinates |
+| About fifteen contradictory Syncs one after another | The next slews ended far from their targets |
+
+- **EQMOD keeps each Sync as an alignment point.** So one run sends one Sync, never one in every round.
+- **EQMOD counts its RA limits in motor steps from the place where the mount was switched on.** A start far from home would shift the limits as well, and a Sync does not put that right.
+- Go to the Moon refuses a mount that is more than 10° off. This limit stays.
+
+### Can the stars be solved at a long focal length?
+
+Pictures drawn from real Gaia stars at eight places near the four planets in January 2027, solved with ASTAP at full resolution, with a hint 0.5° away. A 200 mm telescope and a mono camera with 1280 × 960 pixels of 3.75 µm:
+
+| Focal length | Picture | 2 s | 3 s | 5 s | 10 s |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1260 mm | 13.1′ × 9.8′ | 3 of 8 | 5 of 8 | 8 of 8 | 8 of 8 |
+| 2000 mm | 8.3′ × 6.2′ | 0 of 8 | 0 of 8 | 1 of 8 | 2 of 8 |
+
+- **The large star database D80 gave the same numbers as D50.** It is not needed for this.
+- With a start position that was wrong by 10° the solver needed 3 to 8 seconds, and with 20° between 12 and 26 seconds. At 20° one of four places was not found.
+- *A simulation: seeing of 3″, a sky of magnitude 19.5 per square arc-second, a read noise of 5 e⁻, no tracking errors, and no glare from a bright planet.* A real night has to confirm it.
+
+### Positions of the planets without the internet
+
+Compared with JPL Horizons for the centre of the Earth, on 487 dates from 2026 to 2045. Largest error in arc-minutes:
+
+| Method | Jupiter | Saturn | Uranus | Neptune |
+| --- | ---: | ---: | ---: | ---: |
+| Simple orbits (JPL, "Approximate Positions of the Planets") | 6.6 | 7.8 | 2.0 | 1.0 |
+| Compact theory of Simon and others, 1994 (`plan94` in ERFA) | 0.6 | 1.1 | 1.1 | 0.1 |
+
+The second is accurate enough for the 13.1′ × 9.8′ picture above. ERFA has a BSD-3-Clause licence. If its code is used, it is listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+### Decisions of the maintainer on Feature-143
+
+31 December 2026:
+
+- **One button** for the Moon and the planets.
+- **One approval for a whole run.** Until now each slew needs its own.
+- **The first Sync is essential,** so that the mount knows where it is before it turns. The first proposal had no Sync.
+- **Starting close to the home position is an acceptable limit.**
+- **For the maintainer only, for now.** Like Go to the Moon it stays switched off in releases until it has worked on a real mount.
+
+### Checks before accepting it
+
+1. The planets agree with Horizons to 2′ on dates that were not used for the comparison above.
+2. Whole runs with drawn stars and the simulators of ASCOM and EQMOD: from home, from another place, with the mount 9° and 11° off, with a refused Sync, with a change of the pier side, with a failed second solve, and with **STOP** in every step.
+3. On a real night, first without any movement: **Test plate solving…** at the planet's focal length with 3, 5 and 10 seconds.
+4. On the real mount, with a hand on the switch: a short run first, then the Moon and one planet. Is Jupiter's glare a problem for the solver?
 
 ## Ideas not yet proposed
 
