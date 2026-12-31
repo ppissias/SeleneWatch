@@ -38,7 +38,7 @@ system_clock::time_point at(const char* utc)
 
 // Invented: a place where the target stands two hours past the meridian now. It is
 // practice, so the Sun does not matter.
-TargetSite siteUnder(SkyTarget target)
+TargetSite siteUnder(const GotoTarget& target)
 {
     const auto now = system_clock::now();
     const double ra = equatorOfDate(targetPlace(target, {10, 0, true}, now).j2000, now).raDeg;
@@ -149,7 +149,7 @@ struct Fixture
     Guider guider{writer, {}};
     std::unique_ptr<GotoRun> run;
 
-    SkyTarget target = SkyTarget::Saturn;
+    GotoTarget target = SkyTarget::Saturn;
 
     void start(std::optional<double> dec = {})
     {
@@ -478,6 +478,34 @@ private slots:
         QVERIFY(f.reaches(State::Idle));
         QCOMPARE(f.run->outcome(), Outcome::Near);
         QCOMPARE(f.script.sent.load(), 2);
+    }
+
+    // Feature-144: a star is one more target, with its own place.
+    void goesToAStar()
+    {
+        const auto when = at("2026-12-17T21:00:00Z");
+        const GotoTarget star("UCAC4 560-000001", {80, 25});
+        QCOMPARE(targetName(star), QString("UCAC4 560-000001"));
+        const TargetPlace place = targetPlace(star, {50, 10}, when);
+        QVERIFY(place.j2000.raDeg == 80 && place.j2000.decDeg == 25 && place.direction.altitude > 40);
+        const QString down = targetProblem(star, {50, 10}, at("2026-12-17T17:00:00Z"));
+        QVERIFY2(down.isEmpty() || down.contains("UCAC4"), qPrintable(down));
+        QVERIFY2(targetProblem(GotoTarget("X 1", {260, 25}), {50, 10}, when).contains("below the horizon. It reaches 10°"), "a star that is down");
+
+        Fixture f;
+        f.target = star;
+        f.script.raOff = 2;
+        f.script.raLeft = 0.8;
+        f.start();
+        QVERIFY2(f.toApproval(), qPrintable(f.run->message()));
+        QVERIFY(!f.run->plan()->aim.beside); // The stars around it can be solved.
+        QVERIFY(f.toNextPicture());
+        f.solve();
+        QVERIFY(f.reaches(State::Moving) && f.reaches(State::Solve, 20000));
+        f.solve();
+        QVERIFY(f.reaches(State::Idle));
+        QCOMPARE(f.run->outcome(), Outcome::Near);
+        QCOMPARE(f.run->target().star, star.star);
     }
 
     void goesToTheMoonInTwoSteps()

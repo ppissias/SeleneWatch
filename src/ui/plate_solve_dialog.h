@@ -35,6 +35,7 @@ struct PolarCapture
     QImage preview;
     QSize native;
     std::vector<QPointF> stars;
+    FramePtr frame; // The one of the sample.
 };
 
 // Modal Preview tool. Camera requests stay on the GUI thread. One async

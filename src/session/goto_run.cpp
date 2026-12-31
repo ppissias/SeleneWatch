@@ -80,7 +80,7 @@ void GotoRun::read(Reading reading)
         ? guider_.requestPointing(SlewTarget{plan_->aim.slewTo.raDeg, plan_->aim.slewTo.decDeg}) : guider_.requestPointing();
 }
 
-void GotoRun::look(SkyTarget target)
+void GotoRun::look(const GotoTarget& target)
 {
     if (state_ != State::Idle && state_ != State::Approval) return;
     target_ = target;
@@ -248,7 +248,7 @@ void GotoRun::finished(const SetupResult& result)
         ++slews_;
         if (stopped) return end("Stopped. The slew had just finished.", Outcome::Slewed);
         // On the Moon itself there are no stars to solve.
-        if (target_ == SkyTarget::Moon && !plan_->aim.beside) return end({}, Outcome::Slewed);
+        if (target_.kind == SkyTarget::Moon && !plan_->aim.beside) return end({}, Outcome::Slewed);
         return read(Reading::BeforeSolve);
     }
     if (result.state == Result::Refused) return end(stopped ? stoodStill() : reason, soFar());

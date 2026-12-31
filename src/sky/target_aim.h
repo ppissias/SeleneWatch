@@ -7,12 +7,22 @@
 
 #include <chrono>
 
-// Features 129 and 143: where to send a mount so that the camera looks at the Moon or at
-// a planet. Pure geometry, angles in degrees. No mount, camera or clock access.
+// Features 129, 143 and 144: where to send a mount so that the camera looks at the Moon, at
+// a planet or at a star. Pure geometry, angles in degrees. No mount, camera or clock access.
 
-enum class SkyTarget { Moon, Jupiter, Saturn, Uranus, Neptune };
-// In a sentence: "the Moon", "Jupiter".
-[[nodiscard]] QString targetName(SkyTarget target);
+enum class SkyTarget { Moon, Jupiter, Saturn, Uranus, Neptune, Star };
+// The Moon and the planets are calculated. A star comes with its name and place.
+struct GotoTarget
+{
+    GotoTarget(SkyTarget body = SkyTarget::Moon) : kind(body) {}
+    // j2000: with the star's own motion until tonight.
+    GotoTarget(QString name, StarPosition j2000) : kind(SkyTarget::Star), star(std::move(name)), place(j2000) {}
+    SkyTarget kind;
+    QString star;
+    StarPosition place{};
+};
+// In a sentence: "the Moon", "Jupiter", "UCAC4 380-168166".
+[[nodiscard]] QString targetName(const GotoTarget& target);
 
 // Lower down the air, houses and trees are in the way.
 constexpr double kTargetLowestDegrees = 10;
@@ -36,10 +46,10 @@ struct TargetPlace
     StarPosition j2000{};
     SkyDirection direction{}; // Without refraction.
 };
-[[nodiscard]] TargetPlace targetPlace(SkyTarget target, const TargetSite& site, std::chrono::system_clock::time_point utc);
+[[nodiscard]] TargetPlace targetPlace(const GotoTarget& target, const TargetSite& site, std::chrono::system_clock::time_point utc);
 
 // Why no slew to it is possible now. Empty when it is.
-[[nodiscard]] QString targetProblem(SkyTarget target, const TargetSite& site, std::chrono::system_clock::time_point utc);
+[[nodiscard]] QString targetProblem(const GotoTarget& target, const TargetSite& site, std::chrono::system_clock::time_point utc);
 
 // What a slew has to do, from one solved picture.
 struct TargetAim
@@ -59,7 +69,7 @@ struct TargetAim
 // its error everywhere. Near the solved place that is exact. Far from it the target can
 // be missed by up to twice the error, and a second solve beside the target corrects this.
 // After a Sync the reading is the solved place, and nothing is left to correct.
-[[nodiscard]] TargetAim aimAt(SkyTarget target, const TargetSite& site, StarPosition solved, StarPosition mount,
+[[nodiscard]] TargetAim aimAt(const GotoTarget& target, const TargetSite& site, StarPosition solved, StarPosition mount,
     int equatorialSystem, std::chrono::system_clock::time_point utc);
 
 // Between J2000 and the mount's own coordinates.

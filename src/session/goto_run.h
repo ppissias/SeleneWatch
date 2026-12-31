@@ -4,7 +4,7 @@
 #include "sky/polar_alignment.h"
 #include "sky/target_aim.h"
 
-// Features 129 and 143, Go to…: solves the stars where the telescope looks, tells the
+// Features 129, 143 and 144, Go to…: solves the stars where the telescope looks, tells the
 // mount, slews to the target after one approval, and solves and corrects again until the
 // target is near the middle of the picture. The caller owns the Guider, polls on one
 // thread and supplies each solved exposure. After an end nothing starts by itself.
@@ -50,7 +50,7 @@ public:
     GotoRun(Guider& guider, TargetSite site, std::uint64_t connection);
     ~GotoRun();
 
-    void look(SkyTarget target);
+    void look(const GotoTarget& target);
     // Empty when no stars were found. nearEnoughDeg: the target counts as centred.
     void solved(std::optional<PolarSample> sample, const QString& problem = {}, double nearEnoughDeg = 0);
     void approve();
@@ -61,7 +61,7 @@ public:
     [[nodiscard]] State state() const { return state_; }
     [[nodiscard]] bool busy() const { return state_ != State::Idle && state_ != State::Unknown; }
     [[nodiscard]] Outcome outcome() const { return outcome_; }
-    [[nodiscard]] SkyTarget target() const { return target_; }
+    [[nodiscard]] const GotoTarget& target() const { return target_; }
     [[nodiscard]] const QString& message() const { return message_; }
     [[nodiscard]] const std::optional<Plan>& plan() const { return plan_; }
     // Where the mount looks, to help the solver. J2000.
@@ -82,7 +82,7 @@ private:
     Guider& guider_;
     const TargetSite site_;
     const std::uint64_t connection_;
-    SkyTarget target_ = SkyTarget::Moon;
+    GotoTarget target_;
     State state_ = State::Idle;
     Outcome outcome_ = Outcome::None;
     Reading reads_ = Reading::BeforeSolve;

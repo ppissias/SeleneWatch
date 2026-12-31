@@ -2141,7 +2141,7 @@ The maintainer agreed to the three small corrections. They help every watch, not
 | 2 | Schedule in Preview with its own end, steady times in `frames.txt` | built |
 | 3 | Name to star | built |
 | 4 | Stars in a frame, which one it is, the mark | built. In seven fields drawn from D50 and solved by ASTAP, north and south, turned and mirrored, all 28 tried stars got their name, at most 0.4 pixels from where they were drawn. Following takes about 0.7 ms a frame |
-| 5 | **Go to…** a star | |
+| 5 | **Go to…** a star | built, tried with the simulated mount; the entry follows with the window |
 | 6 | The window, the run and the files; practice | |
 | 7 | Guide star | |
 | 8 | Manual and other documents, whole runs with drawn stars | |

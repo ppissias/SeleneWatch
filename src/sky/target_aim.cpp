@@ -43,9 +43,9 @@ cv::Vec3d carried(const cv::Vec3d& v, const cv::Vec3d& a, const cv::Vec3d& b)
 
 // The next time that the target stands this high, by the hour angle alone: in a day even
 // the Moon is only some minutes later, and a planet some seconds.
-std::optional<system_clock::time_point> rises(SkyTarget target, const TargetSite& site, system_clock::time_point utc)
+std::optional<system_clock::time_point> rises(const GotoTarget& target, const TargetSite& site, system_clock::time_point utc)
 {
-    if (target == SkyTarget::Moon) return nextMoonCrossing(site.latitude, site.longitude, kTargetLowestDegrees, utc, Crossing::Rising);
+    if (target.kind == SkyTarget::Moon) return nextMoonCrossing(site.latitude, site.longitude, kTargetLowestDegrees, utc, Crossing::Rising);
     const StarPosition p = equatorOfDate(targetPlace(target, site, utc).j2000, utc);
     const double lat = site.latitude * kDegree, dec = p.decDeg * kDegree;
     const double cosine = (std::sin(kTargetLowestDegrees * kDegree) - std::sin(lat) * std::sin(dec)) / (std::cos(lat) * std::cos(dec));
@@ -57,33 +57,35 @@ std::optional<system_clock::time_point> rises(SkyTarget target, const TargetSite
 
 } // namespace
 
-QString targetName(SkyTarget target)
+QString targetName(const GotoTarget& target)
 {
+    if (target.kind == SkyTarget::Star) return target.star;
     static const char* const names[] = {"the Moon", "Jupiter", "Saturn", "Uranus", "Neptune"};
-    return names[static_cast<int>(target)];
+    return names[static_cast<int>(target.kind)];
 }
 
-TargetPlace targetPlace(SkyTarget target, const TargetSite& site, system_clock::time_point utc)
+TargetPlace targetPlace(const GotoTarget& target, const TargetSite& site, system_clock::time_point utc)
 {
-    if (target == SkyTarget::Moon)
+    if (target.kind == SkyTarget::Moon)
     {
         const TopocentricMoon moon = topocentricMoon(geocentricMoon(utc), site.latitude, site.longitude);
         return {equatorOf2000({moon.rightAscensionDeg, moon.declinationDeg}, utc), moon.direction};
     }
-    const StarPosition p = planetPosition(static_cast<Planet>(static_cast<int>(target) - 1), utc);
+    const StarPosition p = target.kind == SkyTarget::Star ? target.place
+        : planetPosition(static_cast<Planet>(static_cast<int>(target.kind) - 1), utc);
     return {p, directionOf(equatorOfDate(p, utc), site.latitude, site.longitude, utc)};
 }
 static_assert(static_cast<int>(SkyTarget::Jupiter) - 1 == static_cast<int>(Planet::Jupiter)
     && static_cast<int>(SkyTarget::Neptune) - 1 == static_cast<int>(Planet::Neptune));
 
-QString targetProblem(SkyTarget target, const TargetSite& site, system_clock::time_point utc)
+QString targetProblem(const GotoTarget& target, const TargetSite& site, system_clock::time_point utc)
 {
     if (!site.simulated && sunAltitudeDegrees(site.latitude, site.longitude, utc) >= 0)
         return "The Sun is above the horizon. SeleneWatch does not know which way a mount turns, and it could pass the Sun. Wait for night.";
     const double height = targetPlace(target, site, utc).direction.altitude;
     if (height >= kTargetLowestDegrees) return {};
     QString name = targetName(target);
-    name[0] = name[0].toUpper();
+    if (!name.isEmpty()) name[0] = name[0].toUpper();
     QString text = name + (height < 0 ? QString(" is below the horizon.") : QString(" is only %1° high.").arg(height, 0, 'f', 0));
     if (const auto next = rises(target, site, utc))
         text += QString(" It reaches %1° at %2 UTC.").arg(kTargetLowestDegrees).arg(QDateTime::fromSecsSinceEpoch(
@@ -101,7 +103,7 @@ StarPosition mountFromJ2000(StarPosition j2000, int equatorialSystem, system_clo
     return equatorialSystem == kAscomJ2000 ? j2000 : equatorOfDate(j2000, utc);
 }
 
-TargetAim aimAt(SkyTarget target, const TargetSite& site, StarPosition solved, StarPosition mount, int equatorialSystem,
+TargetAim aimAt(const GotoTarget& target, const TargetSite& site, StarPosition solved, StarPosition mount, int equatorialSystem,
     system_clock::time_point utc)
 {
     TargetAim aim;
@@ -118,7 +120,7 @@ TargetAim aimAt(SkyTarget target, const TargetSite& site, StarPosition solved, S
     aim.fromCamera = equatorialFieldDistance(solved, aim.place.j2000);
     StarPosition wanted = aim.place.j2000;
     // The stars of a picture this close to the Moon were solved, so from here the way is short enough.
-    if (target == SkyTarget::Moon && aim.fromCamera > 1.6 * kBesideMoonDegrees)
+    if (target.kind == SkyTarget::Moon && aim.fromCamera > 1.6 * kBesideMoonDegrees)
     {
         // On the same hour angle, so on the same side of the pier, and higher in the sky.
         aim.beside = true;

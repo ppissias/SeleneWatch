@@ -234,9 +234,18 @@ void GotoDialog::reject()
     if (!run_.busy()) QDialog::reject();
 }
 
-SkyTarget GotoDialog::chosen() const
+GotoTarget GotoDialog::chosen() const
 {
-    return static_cast<SkyTarget>(target_->currentData().toInt());
+    const auto kind = static_cast<SkyTarget>(target_->currentData().toInt());
+    return kind == SkyTarget::Star ? star_ : GotoTarget{kind};
+}
+
+void GotoDialog::offerStar(const GotoTarget& star, bool wanted)
+{
+    star_ = star;
+    target_->insertItem(0, star.star, static_cast<int>(SkyTarget::Star));
+    if (wanted) target_->setCurrentIndex(0);
+    poll();
 }
 
 QString GotoDialog::syncText() const
@@ -354,7 +363,7 @@ void GotoDialog::poll()
         else if (!still.isEmpty()) tell(PolarStage::Attention, "Needs your attention", still);
         else if (run_.outcome() == GotoRun::Outcome::Near)
             tell(PolarStage::Adjust, "The telescope looks at " + targetName(run_.target()), QString("By the stars, the middle of the picture is %1 from %2. "
-                "Close this window and set the exposure for it.").arg(angle(run_.plan()->aim.fromCamera), targetName(run_.target())));
+                + QString(run_.target().kind == SkyTarget::Star ? "Close this window. The star is then marked in the picture." : "Close this window and set the exposure for it.")).arg(angle(run_.plan()->aim.fromCamera), targetName(run_.target())));
         else if (arrived)
             tell(PolarStage::Adjust, "The slew has finished", !run_.message().isEmpty() ? run_.message()
                 : site_.simulated ? QString("The drawn sky has no Moon. Press Solve again here to see how far the middle of the picture is from it.")
@@ -391,6 +400,7 @@ void GotoDialog::poll()
         tell(PolarStage::Waiting, "Telling the mount where it looks", "The telescope does not move for this.");
         break;
     case State::Moving:
+        solved_.reset();
         if (changed)
         {
             record(run_.plan()->correction ? QString("Correcting by %1.").arg(angle(run_.plan()->travel))
@@ -450,7 +460,8 @@ void GotoDialog::capture()
     else
     {
         const double shortSide = picture.sample ? std::min(picture.native.width(), picture.native.height()) * picture.sample->solution.arcsecPerPixel / 3600 : 0;
-        run_.solved(picture.sample, picture.message + (site_.simulated ? QString()
+        if (picture.sample) solved_ = Solved{picture.frame, *picture.sample};
+        run_.solved(picture.sample, picture.message + (site_.simulated || run_.target().kind == SkyTarget::Star ? QString()
             : " If " + targetName(run_.target()) + " or its glare is in the picture already, you are there: close this window."), kNearShare * shortSide);
     }
     poll();
