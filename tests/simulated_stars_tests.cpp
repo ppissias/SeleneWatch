@@ -1,6 +1,8 @@
 #include "mounts/ascom_mount.h"
 #include "simulation/simulated_sky.h"
 #include "sky/star_catalogue.h"
+#include "sky/star_finder.h"
+#include "sky/star_lookup.h"
 #include "simulation/telescope_follower.h"
 #include "simulator_place.h"
 #include "sky/plate_solve.h"
@@ -604,6 +606,32 @@ void SimulatedStarsTest::astapSolvesTheField()
     const double top = northAngle({axes.centre, axes.up});
     QVERIFY2(std::abs(std::remainder(result.solution->upAngleDeg - top, 360.0)) < 0.05,
         qPrintable(QString("%1 against %2").arg(result.solution->upAngleDeg).arg(top)));
+
+    // Feature-144: with this solution, stars of the database are found at their places in the
+    // picture. The places here are those with which the simulation drew them.
+    const double half = sensor.height * scale / 7200;
+    const auto around = StarCatalogue(QFileInfo(astap()).path().toStdWString()).around(pose->centre, 2 * half);
+    int tried = 0, named = 0;
+    double worst = 0;
+    for (const CatalogueStar& star : around)
+    {
+        const double depth = dot(star.direction, axes.centre), pixels = 3600 / kDegrees / scale;
+        const QPointF drawn{sensor.width / 2.0 + pixels * dot(star.direction, axes.right) / depth, sensor.height / 2.0 - pixels * dot(star.direction, axes.up) / depth};
+        if (std::hypot(drawn.x() - sensor.width / 2.0, drawn.y() - sensor.height / 2.0) > 0.3 * sensor.height || star.magnitude > 12.5 || star.magnitude < 8 || tried == 6) continue;
+        ++tried;
+        KnownStar known;
+        const StarPosition place = placeOf(star.direction);
+        known.raDeg = place.raDeg;
+        known.decDeg = place.decDeg;
+        const StarMark mark = markStar(*taken, known, *result.solution, std::chrono::system_clock::now(), around);
+        named += mark.identified;
+        if (mark.identified) worst = std::max(worst, std::hypot(mark.place.x() - drawn.x(), mark.place.y() - drawn.y()));
+        else qInfo("magnitude %.1f: %s", star.magnitude, qPrintable(mark.reason));
+        QVERIFY(mark.inPicture && std::hypot(mark.place.x() - drawn.x(), mark.place.y() - drawn.y()) < 4);
+        if (tried == 1) qInfo("compared with %d stars", mark.compared);
+    }
+    qInfo("%d of %d stars got their name, at most %.2f pixels off", named, tried, worst);
+    QVERIFY(tried == 0 || named >= tried - 1);
 }
 
 void SimulatedStarsTest::followsATelescopeSimulator()

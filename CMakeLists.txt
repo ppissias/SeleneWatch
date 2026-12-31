@@ -70,7 +70,7 @@ add_library(selenewatch_core STATIC
     src/recording/collab_recovery_checker.h src/recording/collab_recovery_checker.cpp
     src/sky/moon_position.cpp src/sky/sky_schedule.cpp src/sky/sky_exposure.cpp src/sky/equator.cpp src/sky/planet_position.cpp src/sky/target_aim.cpp
     src/sky/plate_solve.cpp src/sky/horizon.cpp src/sky/polar_alignment.cpp src/sky/point_spread.cpp
-    src/sky/star_catalogue.cpp src/sky/star_lookup.cpp
+    src/sky/star_catalogue.cpp src/sky/star_lookup.cpp src/sky/star_finder.cpp
     src/autotune/auto_tune.cpp src/autotune/auto_tune_watch.cpp src/autotune/planet_exposure.cpp
     src/mounts/simulated_mount.cpp src/mounts/ascom_mount.cpp src/mounts/polar_turn.cpp src/mounts/slew_watch.cpp
     src/simulation/simulated_sky.cpp src/simulation/simulated_camera.cpp src/simulation/telescope_follower.cpp
@@ -506,6 +506,11 @@ target_link_libraries(SeleneWatchStarLookupTests PRIVATE selenewatch_ui Qt6::Net
 selenewatch_compile_options(SeleneWatchStarLookupTests)
 add_test(NAME star_lookup COMMAND SeleneWatchStarLookupTests -o -,tap)
 set_tests_properties(star_lookup PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(SeleneWatchStarFinderTests tests/star_finder_tests.cpp)
+target_link_libraries(SeleneWatchStarFinderTests PRIVATE selenewatch_core Qt6::Test)
+selenewatch_compile_options(SeleneWatchStarFinderTests)
+add_test(NAME star_finder COMMAND SeleneWatchStarFinderTests -o -,tap)
 
 add_executable(SeleneWatchReleaseTests tests/release_checker_tests.cpp src/ui/release_checker.h src/ui/release_checker.cpp)
 target_include_directories(SeleneWatchReleaseTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

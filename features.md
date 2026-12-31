@@ -2108,9 +2108,9 @@ The maintainer agreed to the three small corrections. They help every watch, not
 | --- | --- | --- |
 | Name to star | Understands UCAC4, TYC, HIP, HD and Gaia DR3 numbers, proper names, and coordinates in the usual ways of writing. Asks the catalogue copies in the decided order. When one does not answer within 4 seconds, the next one is asked as well, and the first good answer counts. When no copy of Gaia answers within 20 seconds, ASTAP's star database on this computer gives the brightness and the close stars. (On the evening of 31 December 2026 Strasbourg was down, ESA answered with an error and Harvard redirected in a circle.) | `sky/star_lookup` (names, questions, answers; no network), `ui/star_lookup_client` |
 | Star database of ASTAP | Moves from `simulation/` to `sky/`, because it is no longer for the simulation only | `sky/star_catalogue` |
-| Stars in a frame | Finds stars and measures their light, their place and their brightest pixel, also overexposed ones and on raw Bayer. The place of a star in a solved picture, made exact with the stars of D50 around it. | `sky/star_field` |
-| Which one is it | Compares place and brightness. The name is only given to a star that is there, alone and about as bright as expected. Otherwise the place is shown as calculated, with the reason. | `sky/star_field` |
-| The mark stays on the star | Compares the stars of each frame with those of the solved picture. So nothing can creep, and after a cloud the field has to be recognised again before the mark is back. | `sky/star_field` |
+| Stars in a frame | Finds stars and measures their light, their place and their brightest pixel, also overexposed ones and on raw Bayer. The place of a star in a solved picture, made exact with the stars of D50 around it. | `sky/star_finder` |
+| Which one is it | Compares place and brightness. The name is only given to a star that is there, alone and about as bright as expected. Otherwise the place is shown as calculated, with the reason. | `sky/star_finder` |
+| The mark stays on the star | Compares the stars of each frame with those of the solved picture. So nothing can creep, and after a cloud the field has to be recognised again, by at least three stars, before the mark is back. A short exposure shows fewer stars than the solved picture: one other star is enough to go on, and with none the mark waits at its place for 15 seconds. | `sky/star_finder` |
 | Go to… | One more target: the chosen star. The picture that was solved last also gives the mark. | `sky/target_aim`, `session/goto_run`, `ui/goto_dialog` |
 | Recording in Preview | The schedule can belong to Preview. It then ends with that Preview, visibly. A running recording has its own end. | `session/session` |
 | Clock | Compared with the time server shortly before and right after the recording, whatever the setting for a watch is | `session/session` |
@@ -2140,7 +2140,7 @@ The maintainer agreed to the three small corrections. They help every watch, not
 | --- | --- | --- |
 | 2 | Schedule in Preview with its own end, steady times in `frames.txt` | built |
 | 3 | Name to star | built |
-| 4 | Stars in a frame, which one it is, the mark | |
+| 4 | Stars in a frame, which one it is, the mark | built. In seven fields drawn from D50 and solved by ASTAP, north and south, turned and mirrored, all 28 tried stars got their name, at most 0.4 pixels from where they were drawn. Following takes about 0.7 ms a frame |
 | 5 | **Go to…** a star | |
 | 6 | The window, the run and the files; practice | |
 | 7 | Guide star | |
