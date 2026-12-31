@@ -1660,6 +1660,8 @@ Found while testing, and corrected:
 
 **Status: proposed on 31 December 2026. No code has been written.** It builds on **Go to…** ([Feature-143](#feature-143--go-to-the-moon-and-the-planets)), so it waits for the test of that feature on a real mount. [An independent review](#independent-review-of-feature-144-31-december-2026) and [comments on it](#comments-on-the-independent-review-31-december-2026) follow at the end. Where they differ from the proposal, the comments are newer.
 
+The [second review](#second-review-of-feature-144-31-december-2026) tests the revised plan. Both decisions remain with the maintainer.
+
 An asteroid passes in front of a star, and the star disappears for some seconds. Where and when is predicted. The observer has to point at the right star, record it with trustworthy times, and measure the video afterwards.
 
 ### How it fits
@@ -1975,6 +1977,99 @@ The review expects its reference to wander within 4 minutes, because it replaces
 
 - Shall the recording of an occultation run in Preview (point 5)?
 - Shall the three small corrections of step 1 be made now, before the feature?
+
+### Second review of Feature-144 (31 December 2026)
+
+Reviewed the proposal and the comments above against `4cad022`. **I recommend recording in Preview, with the observer arming this recording after pointing and setting the exposure.** Keep the existing Monitoring schedule for its present uses. The main risks are putting a name on the wrong star and giving a more precise time than the observation supports.
+
+**On the three early corrections**, change the clock advice and check the replies together. Test the finer QHY wait before measuring camera delay, so the calibration describes the program that will record the event. The sleep measurement above shows a reason to try it. Only a camera test can show the change in arrival times. I would do the guide log with the recording work below. A change to the logging switch alone would put the pulses in the wrong folder.
+
+#### Time and coverage
+
+##### T1. A time server can answer while its own clock is out of sync
+
+- **When it happens** — Occasionally, for example when a local time server is starting up or has lost its reference. The proposed checks before and after the event both depend on this.
+- **What happens** — SeleneWatch can quote a very small uncertainty for a bad comparison. A short journey across the network says nothing about the error of the clock at the other end.
+- **How to reproduce it** — Reproduced with [`queryNtp` and `clockCheckText`](src/session/clock_check.cpp) and a server on this PC. Echo the request time, set server mode, leap indicator 3 and stratum 16, and put the server one second ahead. The result was `server_minus_pc_ms=999.0 round_trip_ms=2.0` with the assurance that the true offset was within half the round trip. Both flags mean unsynchronised under [RFC 5905, section 7.3](https://www.rfc-editor.org/rfc/rfc5905.html#section-7.3). The code checks only for a nonzero stratum, server mode and the echoed time.
+- **Fix** — Reject unsynchronised replies, strata outside 1–15 and unusable timestamps before choosing the shortest trip. Keep the comparison time, offset and round trip. Remove the unconditional accuracy claim. The simple first version can report just those measurements and leave absolute accuracy unknown. Give a failed check its own reason in [the clock summary](src/recording/metadata_text.cpp).
+
+##### T2. One delay for the evening still needs a place on the sensor
+
+- **When it happens** — On a rolling-shutter camera, even with identical settings, when the star falls on a different row from the calibration light. The telescope can stop up to a quarter of the short side from the centre, or 240 pixels on a 1280 × 960 frame.
+- **What happens** — The measured delay may be right for the light and wrong for the star. Also, a GPS flash compared with the PC includes the PC clock error at calibration. Counting that error again on the night can move every time in the same direction.
+- **How to reproduce it** — Found by comparing [the pointing tolerance](src/ui/goto_dialog.cpp) with [IOTA's rolling-shutter instructions, page 5](https://occultations.org/documents/LimovieTutorialRollingShutter.pdf#page=5). On each camera, measure the same unsaturated GPS transitions in narrow strips at the top, middle and bottom, twice, at the recording settings. This hardware test is outstanding.
+- **Fix** — Keep one calibration as proposed. Record the rows tested, scatter, exposure and clock comparison used to separate camera delay from total error. If the rows differ, measure near the star's row or include the measured spread in the uncertainty. Outside the tested range say what is unknown. No fitted row formula is needed for that. For example, with server minus PC **+10 ms**, end-of-exposure to arrival **15 ms** and exposure **80 ms**, midpoint minus SER time is **+10 − 15 − 40 = −45 ms**. Check that result in the receiving program as well as the raw ticks.
+
+##### T3. A finished video can miss the event
+
+- **When it happens** — A late start, an early Stop, a disk reaching its reserve, or a gap near the prediction. Especially important when the star appears never to have dimmed.
+- **What happens** — `complete: yes` means the SER closed successfully. The observer could still have missed part or all of the requested interval. On [QHY](src/cameras/qhy_source.cpp) the host numbers delivered frames consecutively, so zero index gaps cannot establish uninterrupted exposure. Interpolating between two GPS flashes by frame number alone can also misplace a disappearance across a missing frame.
+- **How to reproduce it** — Ran the disk-reserve case of [`aStoppedScheduledRecordingStaysStopped`](tests/session_record_tests.cpp). It deliberately stops inside the requested interval and checks for `complete: yes`. For the proposed GPS alternative, omit one exposure between the flashes at 10 fps. A frame counted straight across that gap is 100 ms out at the nominal rate. See [Camilleri on dropped frames](https://occultations.org.nz/meetings/TTSO18/Camilleri%20-%20Flash%20Timing.pdf#page=19).
+- **Fix** — Keep the completion marker. Show requested and actual first and last times, stop reason, known losses and uncertain intervals together. [`FrameTimingMeter`](src/recording/frame_timing.cpp) keeps the largest absolute clock step but loses its sign and location. [`Session`](src/session/session.cpp) logs individual large steps only in Monitoring. Add elapsed monotonic time beside each live frame in [`frames.txt`](src/recording/recording_writer.cpp) so a reviewer can locate a clock change or pause. Leave the SER untouched and the conclusion about a miss to the observer.
+
+#### Recording in Preview
+
+##### R1. Clearing the schedule can remove the stopping time of a running recording
+
+- **When it happens** — The observer clears the schedule after recording starts, or enters a second event while the first is running. This is possible in Monitoring today.
+- **What happens** — Clearing lets the video run past its end. Replacing the schedule gives the first video the second event's end. At the proposed rate each extra minute costs about 1.5 GB.
+- **How to reproduce it** — Reproduced using a temporary variant of [the scheduled recording test](tests/session_record_tests.cpp). Schedule frames 1 through 29, call `cancelSchedule()` after at least four saved frames, and keep replaying. The schedule was empty and recording was still active after 61 saved frames. [`updateRecording`](src/session/session.cpp) reads the end from the current schedule. [Clear the schedule](src/ui/mainwindow.cpp) removes it.
+- **Fix** — Copy the end and event details into the running recording when it starts. Let **Stop** end it early. Simpler if only one event is needed at a time, disable editing and clearing while that recording runs and explain how to stop it. The observer then has to wait to enter another schedule.
+
+##### R2. The exposure can change between arming and the first frame
+
+- **When it happens** — A late exposure adjustment, or **Follow the sky's brightness** left on from a sky watch. This is a risk when extending the schedule to Preview.
+- **What happens** — The star and camera delay were checked with one exposure. Recording may start with another, even while old frames are still arriving. A pending schedule can also survive a change of source.
+- **How to reproduce it** — Found by reading [`checkSkyExposure`](src/ui/mainwindow.cpp) and [`cameraSettingsEditable`, `onSettingsChanged` and `updateRecording`](src/session/session.cpp). A future schedule leaves the controls editable. Only the manual start request checks `settlingUntil_`. [QHY](src/cameras/qhy_source.cpp) estimates settling at twice the longer exposure plus one second, 11 seconds for a change from 5 s to 0.1 s. [`Schedule`](src/session/session.h) holds only two times.
+- **Fix** — Keep a saved prediction separate from an armed recording. Arm after the camera settles and guiding calibration ends, if used. Bind the recording to this live Preview run, star and camera readback. Pause the follower and lock the settings until cancelled or finished. Cancel visibly on a source change. Test with delayed camera readback and a switch to a dated replay. Start from the first eligible frame even if the clock check is late. Attach each check to its recording so a late answer cannot replace the next event's result.
+
+#### Finding and following the star
+
+##### S1. The nearest star offered by the solver can be the neighbour
+
+- **When it happens** — A bright target clips in the long solve exposure, with another star close by. Particularly easy to miss offline when the 20″ neighbour query was never made.
+- **What happens** — Snapping to the nearest listed star can give the neighbour the target's name in both the live picture and the saved finder. The offline coordinates alone cannot certify brightness or isolation.
+- **How to reproduce it** — Reproduced the input to the proposed snap. In a drawn 320 × 240 Mono8 frame, put two Gaussian peaks 10 pixels apart, background 30, width σ = 1.35 pixels, heights 230 and 130 above background, clipped at 255. [`measureStarField`](src/sky/plate_solve.cpp) counted two peaks but returned just the fainter one at (170.5, 120.5). [The solve dialog](src/ui/plate_solve_dialog.cpp) passes that list on. The snap itself is still a proposal.
+- **Fix** — Keep the predicted position distinct from a measured match. Require a unique plausible match within a tested error limit on the short exposure before attaching the name to a measured star. Otherwise show an estimated position or an ambiguity. Never follow the nearest remaining star through a disappearance. Try this pair mirrored and rotated, and with no internet. A [Watney-only installation](MANUAL.md#plate-solve-a-star-field) need not have D50. Mark unavailable checks as such and still allow recording.
+
+##### S2. A new lock has a new zero
+
+- **When it happens** — After a cloud, when changing from the solve exposure to the recording exposure, or after enough drift for the detector to move its reference. No crop is required.
+- **What happens** — A lock can be good again while the old finder position is many pixels wrong. Hiding the mark just while the lock is lost does not solve this.
+- **How to reproduce it** — Reproduced with [`StarDriftTracker`](src/session/star_drift_tracker.cpp), five drawn stars in 480 × 360 at 10 fps, drifting right one pixel every five frames up to 40 pixels. At 32 pixels the tracker returned a recenter step of 32 and a shift close to zero. At 40 the shift was 7.99. After five blank seconds the stars returned at the same 40-pixel offset and the new lock reported zero. [A camera settings change](src/session/session.cpp) also resets the tracker.
+- **Fix** — Carry the accumulated recenter steps from the solved frame and invalidate that reference on a reset. Re-identify the field before restoring the name. If that fails, keep recording with the live mark hidden and retain the dated finder. For acceptance require the two-pixel limit while the reference holds, and no false identification after loss. Test sparse fields separately, including three neighbours sharing one of the tracker's nine tiles.
+
+#### Optional guiding
+
+##### G1. A good lock does not mean guiding can start
+
+- **When it happens** — At the proposed 10 fps with the example optics, or when the observer selects a sky watch to follow the stars.
+- **What happens** — [The window](src/ui/mainwindow.cpp) releases the lock and hides Guiding for both sky watches. [Session](src/session/session.cpp) uses the star tracker only for Sky with drift compensation enabled. Even with the controls available, the guider can refuse the measured speed after calibration.
+- **How to reproduce it** — Read the window paths and ran [`GuideController::refusal`](src/guiding/guide_controller.cpp) with a valid lock, equal axis speeds, 3.75 µm pixels, 100 ms intervals and the [simulated mount's](src/mounts/simulated_mount.h) 3.75″/s. At 1000, 1260 and 2350 mm the results were **0.48, 0.61 and 1.14 px/frame**. All exceeded [0.25](src/guiding/guide_controller.h). Also tried [the lock](src/guiding/feature_lock.cpp) on drawn stars. A 10 × 10 box worked on mono and was refused on raw Bayer because it becomes 5 × 5 cells. A 16 × 16 Bayer box worked.
+- **Fix** — Let the star mark use the tracker independently of the selected watch. Make the optional guiding controls available during star setup without changing normal sky watches. Use at least 16 × 16 on Bayer. Show likely refusal before calibration when the rate and scale are known, keep the measured speed check, and let the observer record unguided. Test **Calibrate** and **Start guiding** at the final cadence.
+
+##### G2. A passing cloud can transfer guiding to the target
+
+- **When it happens** — A fainter guide star is near the target and a cloud dims both. A completely opaque cloud, as in acceptance check 3, misses this case.
+- **What happens** — The field stood still in the test. The guider nevertheless requested a three-second correction and stayed on the target when the cloud cleared.
+- **How to reproduce it** — Reproduced with [`LockTracker`](src/guiding/lock_tracker.cpp) and [`GuideController`](src/guiding/guide_controller.cpp), without sending any pulse. Use 1280 × 960 Mono8, 10 fps, background 40, noise σ = 2 (`mt19937` seeded with 711 + frame index on MSVC), Gaussian stars σ = 1.35 pixels. Lock a 10 × 10 box on a peak of 50 above background at (600, 480), with a peak of 200 exactly 40 pixels to its right. Reduce all star signals tenfold on frames 30–79. At frame 58 the median offset was **39.98 px**. With 2 px/s along each image axis and 28.8 px tolerance the decision was **3000 ms**. The wider search accepts two matches at the same place, even on a different star.
+- **Fix** — For a suggested guide star check the whole [64-pixel search radius](src/guiding/lock_tracker.h) in the picture for competing stars, including the target. At 1000 mm that is about 50″, well outside the 20″ catalogue query. After loss, require agreement with the field before resuming. A simpler first version could stop guiding when the wide search begins and let the observer restart it. That gives up unattended recovery but keeps the video running.
+
+##### G3. A pulse can already be in progress at the first saved frame
+
+- **When it happens** — Guiding starts before the scheduled video, as proposed. A pulse or its settling time straddles the start.
+- **What happens** — Logging only commands issued during recording misses motion in the opening frames. Turning on the existing log alone writes to the event writer's current folder, separate from the Preview recording.
+- **How to reproduce it** — Found by tracing [`Guider::execute`](src/guiding/guider.cpp), [`EventWriter::logGuiding` and `appendLog`](src/recording/event_writer.cpp) and [`Session::beginRecording`](src/session/session.cpp). Test a 3 s pulse starting 1 s before the first frame, then two consecutive recordings. Check both folders.
+- **Fix** — Include the initial guiding state and any overlapping pulse and settling interval, then log subsequent corrections to that recording's own folder. Keep the existing Monitoring log. Check that a late write stays with its recording and a log failure is visible without stopping capture.
+
+#### Suggested order and limits of this review
+
+1. Check the clock replies and QHY polling, then measure the cameras and verify signed times in PyMovie and Tangra (T1–T2).
+2. Test the recording boundaries and coverage with a fake camera, including Stop, disk reserve and a delayed clock answer (R1–R2, T3).
+3. Test identification and recovery first with a single solve, then with **Go to…** after Feature-143's real mount trial (S1–S2). Keep name lookup and the agreed catalogue copies.
+4. Try optional guiding last, including a partial cloud and the first frame of the video (G1–G3).
+
+Nine existing recording, timing and disk test cases passed. The extra probes used temporary programs outside the repository. No live camera, mount, GPS light, online star lookup or photometry import was used. No change to detection, mount limits, SER timestamps or group messages is proposed here.
 
 ## Ideas not yet proposed
 
