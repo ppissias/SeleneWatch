@@ -4787,6 +4787,8 @@ Without the rule about the dark place, the aircraft gave four false meteors. The
 
 One aircraft of that night still keeps its video, as a fast track within a mixed clip. That is another part of the filter, and it was not changed.
 
+**A few false ones are fine (decision of the maintainer, 31 December 2026).** At the end of that night 19 of 1,112 clips had kept their video: 12 with a clear streak, 6 with a bright twinkling star and one with a blinking aircraft. The maintainer leaves the filter as it is. A stricter rule for lights that wobble by a few pixels was offered and not built: with a wider field or a faster camera a real meteor moves fewer pixels from frame to frame, and such a rule could lose it.
+
 **What can still be lost.** A meteor on a single frame, and one too faint to stand out on the frames beside it.
 
 **Checked.** The retention test has 18 cases. Five are new. The filter before fails the three with meteors, and the aircraft case fails without the rule about the dark place. After the watch had ended, all 56 test suites of the Release build and the desktop test passed.
