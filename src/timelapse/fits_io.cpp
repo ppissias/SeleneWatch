@@ -134,6 +134,15 @@ void readMetadataKeys(fitsfile* fptr, FitsMetadata& m)
     m.sharpeningProfile = readStrKey(fptr, "SHARPPRO");
     if (m.sharpeningProfile.empty()) m.sharpeningProfile = "none";
     (void)readDoubleKey(fptr, "RAWSCALE", m.rawMaxAdu);
+    if (FitsMetadata::JoinedExposures joined; readDoubleKey(fptr, "LONGEXP", joined.longExptimeSeconds))
+    {
+        joined.shortFile = readStrKey(fptr, "SRCSHORT");
+        joined.longFile = readStrKey(fptr, "SRCLONG");
+        joined.longDateObs = parseFitsUtc(readStrKey(fptr, "LONGOBS").c_str());
+        joined.longDateEnd = parseFitsUtc(readStrKey(fptr, "LONGEND").c_str());
+        (void)readLongKey(fptr, "LONGCNT", joined.longFramesKept);
+        m.joined = joined;
+    }
 }
 
 struct MallocGuard
@@ -289,6 +298,15 @@ bool writeFitsFloat(const QString& path, const FitsImage& image, QString& error)
         writeLongKey(fptr, "BURSTPTS", m.burstPoints, "Alignment points inside the burst", status);
     writeStrKey(fptr, "SHARPPRO", m.sharpeningProfile, "Sharpening profile applied", status);
     writeDoubleKey(fptr, "RAWSCALE", m.rawMaxAdu, "Native full-scale ADU corresponding to 1.0", status);
+    if (m.joined)
+    {
+        writeStrKey(fptr, "SRCSHORT", m.joined->shortFile, "Joined: stack with the short exposure", status);
+        writeStrKey(fptr, "SRCLONG", m.joined->longFile, "Joined: stack with the long exposure", status);
+        writeStrKey(fptr, "LONGOBS", formatFitsUtc(m.joined->longDateObs).toStdString(), "UTC start of the long burst", status);
+        writeStrKey(fptr, "LONGEND", formatFitsUtc(m.joined->longDateEnd).toStdString(), "UTC end of the long burst", status);
+        writeDoubleKey(fptr, "LONGEXP", m.joined->longExptimeSeconds, "Single frame long exposure in seconds", status);
+        writeLongKey(fptr, "LONGCNT", static_cast<long long>(m.joined->longFramesKept), "Frames stacked with the long exposure", status);
+    }
 
     fits_write_img(fptr, TFLOAT, 1, static_cast<LONGLONG>(image.pixels.size()),
         const_cast<float*>(image.pixels.data()), &status);

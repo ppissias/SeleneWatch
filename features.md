@@ -1324,7 +1324,7 @@ This is written so that another agent can take over after any step. Each step is
 | [2. Guiding through a change of the exposure](#step-2--guiding-through-a-change-of-the-exposure) | Done, 31 December 2026 |
 | [3. Two bursts in one interval](#step-3--two-bursts-in-one-interval) | Done, 31 December 2026 |
 | [4. The panel, the agent and the manual](#step-4--the-panel-the-agent-and-the-manual) | Done, 31 December 2026. Both exposures can be captured. |
-| [5. Combine the two exposures](#step-5--combine-the-two-exposures) | Open. After this step, the video can be made. |
+| [5. Combine the two exposures](#step-5--combine-the-two-exposures) | Done, 31 December 2026. The video can be made. |
 | [6. The helper](#step-6--the-helper) | Open |
 | 7. The whole way with the simulated camera, all test suites, and a check of the list at the top of `AGENTS.md` | Open |
 | 8. A real evening, by the maintainer | Open |
@@ -1387,10 +1387,10 @@ It is the same for every change of the exposure of a live camera, also in Previe
 #### Step 5 — Combine the two exposures
 
 - New files `src/timelapse/combine_exposures.{h,cpp}`, called from `ResharpenDialog` like `rebuildStacksFromRaw()`: a worker thread, progress and **Cancel**, a new session folder beside the old one, which is only read.
-- The part of `raw_rebuild.cpp` that reads `timelapse.txt` moves to a file of its own, so that both use it. **Rebuild stacks from raw SER…** leaves lines with `exposure=long` out.
-- The calculation is the one [below](#combining). Burnt out means that the long stack, lightly blurred, reaches 90% of the range in any colour. The sky of each stack and colour is the median of its border, without the areas that not every stack covers.
+- The part of `raw_rebuild.cpp` that reads `timelapse.txt` is in a file of its own, `session_log.{h,cpp}`, so that both use it. **Rebuild stacks from raw SER…** leaves lines with `exposure=long` out.
+- The calculation is the one [below](#combining). Burnt out means that the long stack, lightly blurred, reaches 90% of the range in any colour. If nothing does, everything above half of the brightest place counts instead, so that the planet always comes from the short, sharp stacks. The sky of each stack and colour is the median of its border, without the areas that not every stack covers.
 - The header of a combined stack takes times, exposure and gain from the short one, and adds the file names, times and exposures of both. Its line in the new `timelapse.txt` does the same. A period without both stacks is listed with the reason.
-- **Tests in `alignment_tests`,** with drawn pairs: a moon has the right brightness against the planet, the sky has no step at the seam, a burnt-out moon comes from the short stack, a missing partner is left out and named, and the old folder is unchanged.
+- **Tests in `two_exposure_tests` and `ui_tests`,** with drawn pairs: a moon has the right brightness against the planet, the sky has no step at the seam, a burnt-out moon comes from the short stack, a missing partner is left out and named, and the old folder is unchanged.
 
 #### Step 6 — The helper
 

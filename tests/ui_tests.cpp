@@ -40,6 +40,7 @@
 #include "settings/watch_settings.h"
 #include "sources/synthetic_scene.h"
 
+#include "drawn_planet.h"
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -247,6 +248,7 @@ private slots:
     void burstTilesAreForTheMoonAndCanRunWithTheTransitWatch();
     void aSecondExposureIsForAPlanetAndALiveCamera();
     void stacksAreRebuiltFromRawSerInTheWindow();
+    void bothExposuresAreCombinedInTheWindow();
     void closingDuringTimelapseWaitsForTheCaptureLog();
     void userManualAndStartupTipsWorkflow();
     void recreateFolderWhilePreviewRunningAndWheelGuard();
@@ -5148,6 +5150,47 @@ void UiTest::stacksAreRebuiltFromRawSerInTheWindow()
     const QString status = dlg.findChild<QLabel*>("resharpenStatus")->text();
     QVERIFY2(status.contains("1 stack rebuilt, 1 of them with multi-point alignment"), qPrintable(status));
     QCOMPARE(QDir(session.sessionDir() + "/raw").entryList({"*.ser"}).size(), 1);
+}
+
+// Feature-141: the button is there for a session with two exposures only, and opens the joined one.
+void UiTest::bothExposuresAreCombinedInTheWindow()
+{
+    QTemporaryDir tmp;
+    const QString session = tmp.filePath("20261231-200000-000");
+    QVERIFY(QDir().mkpath(session));
+    QString log = "preset: Planet\n", error;
+    for (int period = 0; period < 3; ++period)
+        for (const bool isLong : {false, true})
+        {
+            if (period == 1 && isLong) continue;
+            FitsImage stack = drawnPlanet(96, 48, 48, 7, 3, isLong ? 12 : 0.6, {{28, 8, isLong ? 0.4 : 0.02}}, isLong ? 0.05 : 0.02);
+            stack.meta.exptimeSeconds = isLong ? 0.2 : 0.01;
+            stack.meta.targetPreset = "Planet";
+            stack.meta.qualityScore = 0.5;
+            const QString file = (isLong ? "stacks_long/" : "") + QString("000%1_x.fits").arg(period + 1);
+            QVERIFY2(writeFitsFloat(session + (isLong ? "/" : "/stacks/") + file, stack, error), qPrintable(error));
+            log += QString("stack: index=1 file=%1 kept=9 quality=0.5 period=%2 exposure=%3 exptime_s=%4\n")
+                .arg(file).arg(period).arg(isLong ? "long" : "short").arg(stack.meta.exptimeSeconds);
+        }
+    QFile record(session + "/timelapse.txt");
+    QVERIFY(record.open(QIODevice::WriteOnly));
+    record.write(log.toUtf8());
+    record.close();
+
+    ResharpenDialog dlg(tmp.path(), session);
+    dlg.show();
+    auto* combine = dlg.findChild<QPushButton*>("resharpenCombine");
+    auto* folder = dlg.findChild<QLabel*>("resharpenSessionLabel");
+    auto* stacks = dlg.findChild<QComboBox*>("resharpenStackCombo");
+    QVERIFY(combine && folder && stacks);
+    QVERIFY(combine->isVisible() && combine->isEnabled());
+    QCOMPARE(stacks->count(), 3); // The long stacks are not mixed with the others.
+    combine->click();
+    QTRY_VERIFY_WITH_TIMEOUT(folder->text().endsWith("_combined"), 20000);
+    QCOMPARE(stacks->count(), 2);
+    QVERIFY(!combine->isVisible());
+    const QString status = dlg.findChild<QLabel*>("resharpenStatus")->text();
+    QVERIFY2(status.startsWith("2 pairs combined. Saved to ") && status.contains("1 left out") && status.contains("period 1: no long stack"), qPrintable(status));
 }
 
 void UiTest::closingDuringTimelapseWaitsForTheCaptureLog()

@@ -706,6 +706,10 @@ An exposure that is right for Jupiter or Saturn is too short for most of their m
 - **What is saved:** the short stacks in `stacks/`, the long ones in `stacks_long/`. Every file carries its own exposure and times. Of the long exposure, every frame is stacked, at most 200, because the sharpness of a burnt-out disk says little.
 - **Frames that are too bright or too dark for their burst are left out,** for example when the camera still delivers frames with the exposure from before. If a whole burst does not fit, it is skipped. `timelapse.txt` names both.
 - **Your own exposure comes back** when the time-lapse ends.
+- **Join the two** afterwards: click **Process time-lapse…**, then **Combine the two exposures…**. It makes a new session folder with the ending `_combined` and opens it. The planet comes from the short stacks, as does every place that is burnt out in a long one. All the rest comes from the long stacks, at the brightness of the short ones, so the moons are as bright beside the planet as they really are. There is nothing to set, and the captured stacks stay as they are. An interval in which one of the two stacks is missing is left out and named in `timelapse.txt`.
+- **Then make the moons visible** as for any planet, with **Outer gain** and **Outer asinh (moons)** under [Dual-region](#improving-it-afterwards). The sky has much less noise than with the short exposure alone, so they can be set higher.
+- **A hot pixel can look like a moon,** because time-lapses use no dark frames and good guiding keeps it at the same place. Compare with a sky chart, or with a moon's movement from stack to stack.
+- *Tried only with drawn planets and a simulated camera so far, not on the sky.*
 - **Not possible with two exposures:** a transit watch between the bursts, raw SER bursts, and recordings as the source.
 
 ### Improving it afterwards
@@ -1778,6 +1782,7 @@ Light from the Moon passes through moving air and the telescope, so a point of l
           report.html               Moon only: the Moon's distance and size during the time-lapse, first and last picture
         transits/                    crossings saved during a Moon time-lapse
           report.html                nightly transit report
+    timelapses/<UTC start>_combined/ made by Combine the two exposures: the joined stacks in stacks/, and a timelapse.txt that names both files of each
 ```
 
 **Each clip** holds:

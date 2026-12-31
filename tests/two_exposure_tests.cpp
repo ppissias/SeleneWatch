@@ -1,5 +1,6 @@
 #include "cameras/zwo_source.h"
 #include "session/session.h"
+#include "timelapse/combine_exposures.h"
 #include "timelapse/fits_io.h"
 #include "timelapse/timelapse_session.h"
 #include "timelapse/timelapse_settings.h"
@@ -8,7 +9,10 @@
 #include "fake_zwo_api.h"
 
 #include <QtCore/QDir>
+#include <QtCore/QDirIterator>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QMap>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QThread>
@@ -170,6 +174,90 @@ void checkStacks(const QString& session, const QString& folder, int count, doubl
         else QVERIFY2(planet > 0.55 && planet < 0.63 && moon < 0.03, qPrintable(what));
         QVERIFY(std::abs(image.meta.shiftX) < 1.1 && std::abs(image.meta.shiftY) < 1.1);
     }
+}
+
+// A captured session as files: a planet, a faint moon and one that burns out in the long
+// exposure, 20 times as long. The planet stands in the middle of the picture.
+constexpr double kRatio = 20;
+const std::vector<DrawnMoon> kMoons{{32, 10, 0.02}, {-30, -14, 1.5}};
+constexpr double kSkyShort = 0.02, kSkyLong = 0.05;
+
+FitsImage drawnStack(double exposureTimes, double sky, double fwhm, int channels = 1, double noise = 0.0004)
+{
+    std::vector<DrawnMoon> moons = kMoons;
+    for (DrawnMoon& moon : moons) moon.light *= exposureTimes;
+    FitsImage image = drawnPlanet(120, 60, 60, 8, fwhm, 0.6 * exposureTimes, moons, sky, noise);
+    // A colour camera: green is weaker, blue has another sky.
+    const std::vector<float> one = image.pixels;
+    for (int c = 1; c < channels; ++c)
+        for (const float v : one) image.pixels.push_back(static_cast<float>(c == 1 ? sky + 0.8 * (v - sky) : v + 0.03));
+    image.channels = channels;
+    image.meta.targetPreset = "Planet";
+    image.meta.gain = 32;
+    image.meta.hasGain = true;
+    image.meta.qualityScore = 0.5;
+    image.meta.validArea = QRect(3, 2, 114, 115);
+    return image;
+}
+
+struct LoggedPair { int period; bool hasShort, hasLong; };
+
+void writeSession(const QString& folder, const std::vector<LoggedPair>& pairs, int channels = 1)
+{
+    const auto start = std::chrono::sys_days{std::chrono::year{2026} / 12 / 31} + std::chrono::hours{20};
+    QString log = "preset: Planet\ninterval_seconds: 60\nstacks_completed: 9\nlong_stacks_completed: 9\ncommon_overlap: x=0 y=0 width=120 height=120\n"
+        "skip period=7 utc=x reason=\"window missed\"\n";
+    for (const LoggedPair& pair : pairs)
+        for (const bool isLong : {false, true})
+        {
+            if (!(isLong ? pair.hasLong : pair.hasShort)) continue;
+            // The seeing differs from burst to burst.
+            FitsImage stack = drawnStack(isLong ? kRatio : 1, isLong ? kSkyLong : kSkyShort, 3 + 0.1 * (pair.period % 3), channels);
+            stack.meta.exptimeSeconds = isLong ? 0.2 : 0.01;
+            stack.meta.dateObs = start + std::chrono::seconds{60 * pair.period + (isLong ? 20 : 0)};
+            stack.meta.dateEnd = stack.meta.dateObs + std::chrono::seconds{15};
+            stack.meta.framesKept = isLong ? 80 : 150;
+            if (isLong) stack.meta.validArea = QRect(0, 0, 118, 120);
+            const QString name = QString("%1_x.fits").arg(pair.period + 1, 4, 10, QChar('0'));
+            const QString file = (isLong ? "stacks_long/" : "") + name;
+            QString error;
+            QVERIFY2(writeFitsFloat(QDir(folder).filePath(isLong ? file : "stacks/" + name), stack, error), qPrintable(error));
+            log += QString("stack: index=1 file=%1 start=S%2 end=E%2 captured=200 kept=%3 quality=0.5 dx=0.00 dy=0.00 rot_deg=0.000 proc_s=0.1 "
+                "burst_alignment=\"single shift\" period=%4 exposure=%5 exptime_s=%6\n").arg(file).arg(isLong ? 2 : 1).arg(stack.meta.framesKept)
+                .arg(pair.period).arg(isLong ? "long" : "short").arg(stack.meta.exptimeSeconds);
+        }
+    QFile file(QDir(folder).filePath("timelapse.txt"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(log.toUtf8());
+}
+
+QMap<QString, QByteArray> everyFile(const QString& folder)
+{
+    QMap<QString, QByteArray> out;
+    QDirIterator it(folder, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext())
+    {
+        QFile file(it.next());
+        if (file.open(QIODevice::ReadOnly)) out[QDir(folder).relativeFilePath(file.fileName())] = file.readAll();
+    }
+    return out;
+}
+
+// The light of a moon, against the mean of the ring around it. (A middle value would shift with the
+// noise, because the planet's glow slopes through the ring.)
+double lightOf(const FitsImage& image, double x, double y, int channel = 0)
+{
+    double moon = 0, ring = 0;
+    int moonPixels = 0, ringPixels = 0;
+    for (int v = 0; v < image.height; ++v)
+        for (int u = 0; u < image.width; ++u)
+        {
+            const double away = std::hypot(u - x, v - y);
+            const double value = image.pixels[(static_cast<size_t>(channel) * image.height + v) * image.width + u];
+            if (away < 6) { moon += value; ++moonPixels; }
+            else if (away >= 8 && away < 12) { ring += value; ++ringPixels; }
+        }
+    return moon - ring / ringPixels * moonPixels;
 }
 
 } // namespace
@@ -406,6 +494,151 @@ private slots:
         checkStacks(session.sessionDir(), "stacks", 1, kShort);
         checkStacks(session.sessionDir(), "stacks_long", longStacks, kLong);
         QCOMPARE(session.status().periodsSkipped, 0);
+    }
+
+    // Step 5: the planet and what is burnt out from the short stack, the rest from the long one.
+    void bothExposuresBecomeOnePicture_data()
+    {
+        QTest::addColumn<int>("channels");
+        QTest::newRow("mono") << 1;
+        QTest::newRow("colour") << 3;
+    }
+    void bothExposuresBecomeOnePicture()
+    {
+        QFETCH(int, channels);
+        QTemporaryDir dir;
+        const QString session = QDir(dir.path()).filePath("20261231-200000-000");
+        QVERIFY(QDir().mkpath(session));
+        writeSession(session, {{0, true, true}, {1, true, false}, {2, true, true}, {3, false, true}, {4, true, true}}, channels);
+        if (QTest::currentTestFailed()) return;
+        const auto before = everyFile(session);
+        QVERIFY2(combineObstacle(session).isEmpty(), qPrintable(combineObstacle(session)));
+        int last = 0;
+        const CombineResult made = combineExposures(session, [&](int done, int total) { QVERIFY(done >= last && done <= total); last = done; });
+        QVERIFY2(made.ok, qPrintable(made.error));
+        QCOMPARE(everyFile(session), before);
+        QCOMPARE(made.stacks, 3);
+        QCOMPARE(made.leftOut, (QStringList{"period 1: no long stack", "period 3: no short stack"}));
+        QCOMPARE(QFileInfo(made.folder).fileName(), QFileInfo(session).fileName() + "_combined");
+        QCOMPARE(QDir(made.folder + "/stacks").entryList({"*.fits"}, QDir::Files, QDir::Name), (QStringList{"0001_x.fits", "0003_x.fits", "0005_x.fits"}));
+
+        for (const int period : {0, 2, 4})
+        {
+            FitsImage joined, planet;
+            QString error;
+            const QString name = QString("stacks/%1_x.fits").arg(period + 1, 4, 10, QChar('0'));
+            QVERIFY2(readFitsFloat(QDir(made.folder).filePath(name), joined, error), qPrintable(error));
+            QVERIFY2(readFitsFloat(QDir(session).filePath(name), planet, error), qPrintable(error));
+            QCOMPARE(joined.channels, channels);
+            // What a camera without noise and in which nothing burns out would show.
+            const FitsImage perfect = drawnStack(1, kSkyShort, 3 + 0.1 * (period % 3), channels, 0);
+            for (int c = 0; c < channels; ++c)
+            {
+                const size_t start = static_cast<size_t>(c) * 120 * 120;
+                double worst = 0;
+                for (int y = 0; y < 120; ++y)
+                    for (int x = 0; x < 120; ++x)
+                    {
+                        const size_t i = start + static_cast<size_t>(y) * 120 + x;
+                        if (std::hypot(x - 60, y - 60) < 8) QCOMPARE(joined.pixels[i], planet.pixels[i]);
+                        worst = std::max(worst, std::abs(static_cast<double>(joined.pixels[i]) - perfect.pixels[i]));
+                    }
+                // Far from the planet, the noise is that of the long stack, 20 times less than 0.0004.
+                double noise = 0;
+                for (int i = 0; i < 400; ++i)
+                {
+                    const size_t pixel = start + static_cast<size_t>(90 + i / 20) * 120 + 50 + i % 20;
+                    noise += std::pow(static_cast<double>(joined.pixels[pixel]) - perfect.pixels[pixel], 2) / 400;
+                }
+                QVERIFY2(std::sqrt(noise) < 0.00004, qPrintable(QString::number(std::sqrt(noise))));
+                // The noise of the short stack is 0.0004: no step anywhere.
+                QVERIFY2(worst < 0.0025, qPrintable(QString("channel %1: %2").arg(c).arg(worst)));
+                for (const DrawnMoon& moon : kMoons)
+                {
+                    const double got = lightOf(joined, 60 + moon.dx, 60 + moon.dy, c), right = lightOf(perfect, 60 + moon.dx, 60 + moon.dy, c);
+                    QVERIFY2(std::abs(got / right - 1) < 0.03, qPrintable(QString("moon of %1: %2 instead of %3").arg(moon.light).arg(got).arg(right)));
+                }
+            }
+            // The header is that of the short stack, and names the long one.
+            const FitsMetadata& meta = joined.meta;
+            QVERIFY(meta.dateObs == planet.meta.dateObs && meta.dateEnd == planet.meta.dateEnd && meta.gain == 32 && meta.qualityScore == 0.5);
+            QCOMPARE(meta.exptimeSeconds, 0.01);
+            QCOMPARE(meta.framesKept, uint64_t{150});
+            QCOMPARE(meta.validArea, std::optional(QRect(3, 2, 114, 115) & QRect(0, 0, 118, 120)));
+            QVERIFY(meta.joined);
+            QCOMPARE(QString::fromStdString(meta.joined->shortFile), name);
+            QCOMPARE(QString::fromStdString(meta.joined->longFile), QString(name).replace("stacks/", "stacks_long/"));
+            QVERIFY(meta.joined->longDateObs == planet.meta.dateObs + std::chrono::seconds{20});
+            QCOMPARE(meta.joined->longExptimeSeconds, 0.2);
+            QCOMPARE(meta.joined->longFramesKept, uint64_t{80});
+        }
+
+        QCOMPARE(logLines(made.folder, "combined_from: "), QStringList{"combined_from: 20261231-200000-000 (short and long exposures)"});
+        QCOMPARE(logLines(made.folder, "stacks_completed: "), QStringList{"stacks_completed: 3"});
+        QCOMPARE(logLines(made.folder, "long_stacks_completed: "), QStringList{});
+        QCOMPARE(logLines(made.folder, "common_overlap: "), QStringList{"common_overlap: x=3 y=2 width=114 height=115"});
+        QCOMPARE(logLines(made.folder, "skip ").size(), 1);
+        QCOMPARE(logLines(made.folder, "not_combined: "), (QStringList{"not_combined: period 1: no long stack", "not_combined: period 3: no short stack"}));
+        const QStringList stacks = logLines(made.folder, "stack: ");
+        QCOMPARE(stacks.size(), 3);
+        QVERIFY2(stacks[1].contains("file=0003_x.fits start=S1") && stacks[1].contains("period=2 exposure=combined exptime_s=0.01 ")
+            && stacks[1].endsWith("long_file=stacks_long/0003_x.fits long_start=S2 long_end=E2 long_kept=80 long_exptime_s=0.2"), qPrintable(stacks[1]));
+        // The new session has one exposure, and is not offered for combining again.
+        QVERIFY(!combineObstacle(made.folder).isEmpty());
+
+        // Cancelling, at the start or while files are written, leaves no folder behind.
+        const auto folders = [&] { return QDir(dir.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size(); };
+        const auto had = folders();
+        for (const int from : {0, 4})
+        {
+            std::atomic<bool> cancel{false};
+            QCOMPARE(combineExposures(session, [&](int done, int) { if (done >= from) cancel = true; }, &cancel).error, QString("cancelled"));
+            QCOMPARE(folders(), had);
+        }
+    }
+
+    // The planet is taken from the short, sharp stacks also when the long exposure does not burn it out.
+    void aPlanetThatDoesNotBurnOutStaysSharp()
+    {
+        QTemporaryDir dir;
+        const QString session = QDir(dir.path()).filePath("dim");
+        QVERIFY(QDir().mkpath(session));
+        writeSession(session, {{0, true, true}});
+        if (QTest::currentTestFailed()) return;
+        QString error;
+        FitsImage dim = drawnPlanet(120, 60, 60, 8, 5, 0.5, {}, kSkyLong), sharp, joined;
+        dim.meta.exptimeSeconds = 0.2;
+        QVERIFY(writeFitsFloat(session + "/stacks_long/0001_x.fits", dim, error));
+        const CombineResult made = combineExposures(session);
+        QVERIFY2(made.ok, qPrintable(made.error));
+        QVERIFY(readFitsFloat(session + "/stacks/0001_x.fits", sharp, error) && readFitsFloat(made.folder + "/stacks/0001_x.fits", joined, error));
+        for (int x = 53; x <= 67; ++x) QCOMPARE(at(joined, x, 60), at(sharp, x, 60));
+    }
+
+    // From the camera to the joined picture.
+    void aCapturedSessionCanBeCombined()
+    {
+        QTemporaryDir dir;
+        QObject context;
+        SimulatedTimeCamera camera;
+        TimelapseSession session(&context, configFor(dir.path(), pairSettings(), camera));
+        camera.session = &session;
+        camera.runUntil(115);
+        session.stop("test done");
+        session.waitFinished();
+        const CombineResult made = combineExposures(session.sessionDir());
+        QVERIFY2(made.ok && made.leftOut.isEmpty(), qPrintable(made.error + made.leftOut.join('\n')));
+        QCOMPARE(made.stacks, 3);
+        for (const QString& path : stacksIn(made.folder, "stacks"))
+        {
+            FitsImage joined;
+            QString error;
+            QVERIFY2(readFitsFloat(path, joined, error), qPrintable(error));
+            QVERIFY(at(joined, 48, 48) > 0.55 && at(joined, 48, 48) < 0.63);
+            // The moon has 0.02 of light.
+            const double moon = lightOf(joined, 78, 60);
+            QVERIFY2(moon > 0.016 && moon < 0.025, qPrintable(QString::number(moon)));
+        }
     }
 
     // The same through the program: a camera, its worker, Session and the time-lapse.

@@ -4,6 +4,7 @@
 #include "recording/recording_reader.h"
 #include "selenewatch_version.h"
 #include "timelapse/fits_io.h"
+#include "timelapse/session_log.h"
 #include "timelapse/stack_processor.h"
 #include "timelapse/stack_registration.h"
 
@@ -20,67 +21,6 @@
 #include <vector>
 
 namespace {
-
-// One "stack:" line of timelapse.txt.
-struct LoggedStack
-{
-    QString fits;
-    QString rawSer; // empty or "failed": there is none
-    int kept{0};
-    QString opening; // the line up to its measurements, which stay true
-    QString period;
-};
-
-// The part of timelapse.txt that a rebuild needs.
-struct SessionLog
-{
-    TimelapsePreset preset{TimelapsePreset::Moon};
-    bool cropKnown{false};
-    std::optional<QRect> crop, lunarAnchor, lockRegion;
-    std::vector<LoggedStack> stacks;
-    QStringList header; // every line that is not about one stack
-};
-
-QString fieldOf(const QString& line, const QString& name)
-{
-    const QRegularExpression field("(?:^|\\s)" + name + "=(\"[^\"]*\"|\\S+)");
-    QString value = field.match(line).captured(1);
-    return value.startsWith('"') ? value.mid(1, value.size() - 2) : value;
-}
-
-std::optional<QRect> areaOf(const QString& line)
-{
-    const QRect area(fieldOf(line, "x").toInt(), fieldOf(line, "y").toInt(),
-        fieldOf(line, "width").toInt(), fieldOf(line, "height").toInt());
-    return area.isEmpty() ? std::nullopt : std::optional<QRect>(area);
-}
-
-std::optional<SessionLog> readLog(const QString& sessionDir)
-{
-    QFile file(QDir(sessionDir).filePath("timelapse.txt"));
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return std::nullopt;
-    SessionLog log;
-    for (const QString& line : QString::fromUtf8(file.readAll()).split('\n', Qt::SkipEmptyParts))
-    {
-        if (line.startsWith("stack: "))
-        {
-            log.stacks.push_back({QFileInfo(fieldOf(line, "file")).fileName(), QFileInfo(fieldOf(line, "raw_ser")).fileName(),
-                fieldOf(line, "kept").toInt(), line.left(line.indexOf(" quality=")), fieldOf(line, "period")});
-            continue;
-        }
-        if (line.startsWith("preset: "))
-        {
-            const QString name = line.mid(8).trimmed();
-            for (const auto preset : {TimelapsePreset::Moon, TimelapsePreset::Planet, TimelapsePreset::FixedCamera})
-                if (name == QString(timelapsePresetName(preset))) log.preset = preset;
-        }
-        else if (line.startsWith("crop_roi: ")) { log.cropKnown = true; log.crop = areaOf(line); }
-        else if (line.startsWith("lunar_anchor: ")) log.lunarAnchor = areaOf(line);
-        else if (line.startsWith("lock_region: ")) log.lockRegion = areaOf(line);
-        log.header.push_back(line);
-    }
-    return log;
-}
 
 bool hasRecording(const QString& sessionDir, const LoggedStack& stack)
 {
@@ -138,7 +78,7 @@ QString logText(const SessionLog& log, const QString& from, bool tiles, const Ra
 
 QString rawRebuildObstacle(const QString& sessionDir)
 {
-    const auto log = readLog(sessionDir);
+    const auto log = readSessionLog(sessionDir);
     if (!log) return "This session has no timelapse.txt.";
     if (!QDir(QDir(sessionDir).filePath("raw")).exists())
         return "This session has no raw recordings. They are saved with \"Also save raw SER bursts\".";
@@ -152,7 +92,7 @@ QString rawRebuildObstacle(const QString& sessionDir)
 
 bool rawRebuildOffersTiles(const QString& sessionDir)
 {
-    const auto log = readLog(sessionDir);
+    const auto log = readSessionLog(sessionDir);
     return log && log->preset == TimelapsePreset::Moon;
 }
 
@@ -162,7 +102,9 @@ RawRebuildResult rebuildStacksFromRaw(const QString& sessionDir, bool tiles,
     RawRebuildResult result;
     result.error = rawRebuildObstacle(sessionDir);
     if (!result.error.isEmpty()) return result;
-    const SessionLog log = *readLog(sessionDir);
+    SessionLog log = *readSessionLog(sessionDir);
+    // Two exposures are captured without raw recordings (Feature-141).
+    std::erase_if(log.stacks, [](const LoggedStack& stack) { return stack.longExposure; });
     const QDir from(sessionDir);
 
     QString name = from.dirName();
@@ -243,7 +185,8 @@ RawRebuildResult rebuildStacksFromRaw(const QString& sessionDir, bool tiles,
         if (!writeFitsFloat(QDir(result.folder).filePath("stacks/" + stack.fits), out, writeError))
             return giveUp("could not write " + stack.fits + ": " + writeError);
         ++result.stacks;
-        stackLines.push_back(stack.opening + QString(" quality=%1 dx=%2 dy=%3 rot_deg=%4 proc_s=%5%6 period=%7")
+        // Up to its measurements, the line stays true.
+        stackLines.push_back(stack.line.left(stack.line.indexOf(" quality=")) + QString(" quality=%1 dx=%2 dy=%3 rot_deg=%4 proc_s=%5%6 period=%7")
             .arg(quality, 0, 'g', 6).arg(aligned.shiftX, 0, 'f', 2).arg(aligned.shiftY, 0, 'f', 2).arg(aligned.rotationDeg, 0, 'f', 3)
             .arg(std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(), 0, 'f', 3)
             .arg(burstFields, stack.period));

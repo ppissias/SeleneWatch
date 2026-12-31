@@ -43,6 +43,15 @@ struct FitsMetadata
     std::string sharpeningProfile{"none"};
     std::string softwareVersion;
     double rawMaxAdu{255.0};
+    // Feature-141: a stack joined from two exposures. Everything above is about the short one.
+    struct JoinedExposures
+    {
+        std::string shortFile, longFile; // in the folder of the captured session
+        std::chrono::system_clock::time_point longDateObs{}, longDateEnd{};
+        double longExptimeSeconds{0};
+        uint64_t longFramesKept{0};
+    };
+    std::optional<JoinedExposures> joined;
 };
 
 // Planar 32-bit float image: channels == 1 (NAXIS=2) or 3 (NAXIS=3, R then G then B).

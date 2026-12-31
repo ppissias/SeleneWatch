@@ -1,5 +1,6 @@
 #include "ui/resharpen_dialog.h"
 
+#include "timelapse/combine_exposures.h"
 #include "timelapse/raw_rebuild.h"
 #include "timelapse/stack_processor.h"
 #include "ui/histogram_plot.h"
@@ -299,6 +300,10 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     rebuildRawBtn_->setEnabled(false);
     topRow->addWidget(browseBtn_);
     topRow->addWidget(rebuildRawBtn_);
+    combineBtn_ = new QPushButton("Combine the two exposures…", this);
+    combineBtn_->setObjectName("resharpenCombine");
+    combineBtn_->hide();
+    topRow->addWidget(combineBtn_);
     root->addLayout(topRow);
 
     auto* mainSplitter = new QSplitter(Qt::Horizontal, this);
@@ -1457,6 +1462,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         if (!chosen.isEmpty()) openSession(chosen);
     });
     connect(rebuildRawBtn_, &QPushButton::clicked, this, &ResharpenDialog::rebuildFromRaw);
+    connect(combineBtn_, &QPushButton::clicked, this, &ResharpenDialog::combineBothExposures);
     connect(stackCombo_, &QComboBox::currentIndexChanged, this, [this] {
         userChangedStackSinceOpen_ = true;
         loadSelectedStack();
@@ -2064,7 +2070,7 @@ void ResharpenDialog::startReferenceProbe(const QRect& statsCrop)
             }
             if (pending)
                 pending();
-            else if (!exportBusy_)
+            else if (!exportBusy_ && statusLabel_->text().startsWith("Loaded ")) // not over what a job has made
             {
                 statusLabel_->setText(
                     QString("Loaded %1 stacks (defaulting preview to sharpest clear stack).").arg(stackFiles_.size()));
@@ -2197,6 +2203,16 @@ void ResharpenDialog::openSession(const QString& sessionDir)
         ? "Makes the stacks again from the raw recordings of this session, with or without multi-point alignment in each burst. "
           "They go to a new session folder. The recordings and the stacks of this one stay as they are."
         : obstacle);
+    // Feature-141: only a session with two exposures has the second folder.
+    const bool twoExposures = QDir(QDir(sessionDir_).filePath("stacks_long")).exists();
+    const QString noPairs = twoExposures ? combineObstacle(sessionDir_) : QString();
+    canCombine_ = twoExposures && noPairs.isEmpty();
+    combineBtn_->setVisible(twoExposures);
+    combineBtn_->setEnabled(canCombine_);
+    combineBtn_->setToolTip(canCombine_
+        ? "Joins the stacks of both exposures: the planet from the short ones, the faint moons from the long ones. "
+          "They go to a new session folder, which then opens. The stacks of this one stay as they are."
+        : noPairs);
 
     sessionOverlap_.reset();
     manualRegion_.reset();
@@ -3527,6 +3543,7 @@ void ResharpenDialog::setBusy(bool busy)
     applyBtn_->setEnabled(!busy && !stackFiles_.empty());
     browseBtn_->setEnabled(!busy);
     rebuildRawBtn_->setEnabled(!busy && canRebuildRaw_);
+    combineBtn_->setEnabled(!busy && canCombine_);
     stackCombo_->setEnabled(!busy);
     if (workflowMoonBtn_) workflowMoonBtn_->setEnabled(!busy);
     if (workflowPlanetBtn_) workflowPlanetBtn_->setEnabled(!busy);
@@ -3739,36 +3756,54 @@ void ResharpenDialog::rebuildFromRaw()
     const bool tiles = tilesButton && box.clickedButton() == tilesButton;
     if (!tiles && box.clickedButton() != singleButton) return;
 
+    makeNewSession("Rebuilding stacks from the raw recordings", [this, session = sessionDir_, tiles](const JobProgress& progress) {
+        const RawRebuildResult made = rebuildStacksFromRaw(session, tiles, progress, &cancelFlag_);
+        QString text = made.stacks == 1 ? QString("1 stack rebuilt") : QString("%1 stacks rebuilt").arg(made.stacks);
+        if (tiles) text += QString(", %1 of them with multi-point alignment").arg(made.withTiles);
+        return NewSession{made.ok ? made.folder : QString(), made.error, text, made.leftOut};
+    });
+}
+
+void ResharpenDialog::combineBothExposures()
+{
+    if (exportBusy_ || !canCombine_) return;
+    makeNewSession("Combining the two exposures", [this, session = sessionDir_](const JobProgress& progress) {
+        const CombineResult made = combineExposures(session, progress, &cancelFlag_);
+        return NewSession{made.ok ? made.folder : QString(), made.error,
+            made.stacks == 1 ? QString("1 pair combined") : QString("%1 pairs combined").arg(made.stacks), made.leftOut};
+    });
+}
+
+void ResharpenDialog::makeNewSession(const QString& doing, std::function<NewSession(const JobProgress&)> job)
+{
     if (worker_.joinable()) worker_.join();
     cancelReferenceProbe();
     cancelFlag_.store(false);
     releaseTransientPreviewBuffers();
     setBusy(true);
     progressBar_->setValue(0);
-    statusLabel_->setText("Rebuilding stacks from the raw recordings…");
-    worker_ = std::jthread([this, session = sessionDir_, tiles] {
-        const auto progress = [this](int done, int total) {
-            QMetaObject::invokeMethod(this, [this, done, total] {
+    statusLabel_->setText(doing + "…");
+    worker_ = std::jthread([this, doing, job = std::move(job)] {
+        const auto progress = [this, doing](int done, int total) {
+            QMetaObject::invokeMethod(this, [this, doing, done, total] {
                 progressBar_->setRange(0, std::max(1, total));
                 progressBar_->setValue(done);
-                statusLabel_->setText(QString("Rebuilding stacks from the raw recordings: %1 of %2").arg(done).arg(total));
+                statusLabel_->setText(QString("%1: %2 of %3").arg(doing).arg(done).arg(total));
             }, Qt::QueuedConnection);
         };
-        RawRebuildResult made;
-        try { made = rebuildStacksFromRaw(session, tiles, progress, &cancelFlag_); }
-        catch (const std::exception& ex) { made = {}; made.error = QString::fromUtf8(ex.what()).trimmed(); }
-        QMetaObject::invokeMethod(this, [this, made, tiles] {
+        NewSession made;
+        try { made = job(progress); }
+        catch (const std::exception& ex) { made.error = QString::fromUtf8(ex.what()).trimmed(); }
+        QMetaObject::invokeMethod(this, [this, doing, made] {
             setBusy(false);
-            if (!made.ok)
+            if (made.folder.isEmpty())
             {
-                statusLabel_->setText(made.error == "cancelled" ? QString("Rebuilding cancelled.") : "Failed: " + made.error);
+                statusLabel_->setText(made.error == "cancelled" ? doing + ": cancelled." : "Failed: " + made.error);
                 loadSelectedStack();
                 return;
             }
             openSession(made.folder);
-            QString text = made.stacks == 1 ? QString("1 stack rebuilt") : QString("%1 stacks rebuilt").arg(made.stacks);
-            if (tiles) text += QString(", %1 of them with multi-point alignment").arg(made.withTiles);
-            text += ". Saved to " + QDir::toNativeSeparators(made.folder) + ".";
+            QString text = made.done + ". Saved to " + QDir::toNativeSeparators(made.folder) + ".";
             if (!made.leftOut.isEmpty())
                 text += QString("\n%1 left out, listed in timelapse.txt. The first: %2").arg(made.leftOut.size()).arg(made.leftOut.front());
             statusLabel_->setText(text);

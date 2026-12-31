@@ -73,6 +73,17 @@ private:
     void onApplyAll();
     // Feature-96: new stacks from the raw recordings, into a folder of their own.
     void rebuildFromRaw();
+    void combineBothExposures();
+    // A new session folder made from this one in the worker, which then opens.
+    struct NewSession
+    {
+        QString folder; // empty when it failed
+        QString error;
+        QString done; // what was made, for the status line
+        QStringList leftOut;
+    };
+    using JobProgress = std::function<void(int done, int total)>;
+    void makeNewSession(const QString& doing, std::function<NewSession(const JobProgress&)> job);
     // Feature-99: report.html of the last processing run or of the opened folder.
     [[nodiscard]] QString reportFile() const;
     void cancelPendingExport();
@@ -372,6 +383,8 @@ private:
 
     std::atomic<bool> cancelFlag_{false};
     QPushButton* rebuildRawBtn_{nullptr};
+    QPushButton* combineBtn_{nullptr};
     bool canRebuildRaw_{false};
+    bool canCombine_{false};
     std::jthread worker_;
 };

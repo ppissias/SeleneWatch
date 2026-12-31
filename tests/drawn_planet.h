@@ -12,7 +12,7 @@
 // shares of full scale for each pixel, before the blur.
 struct DrawnMoon { double dx, dy, light; };
 inline FitsImage drawnPlanet(int side, double cx, double cy, double radius, double fwhm, double level,
-    const std::vector<DrawnMoon>& moons = {}, double sky = 0.02)
+    const std::vector<DrawnMoon>& moons = {}, double sky = 0.02, double noiseLevel = 0.0004)
 {
     constexpr int kReach = 40, kUp = 4;
     const double a = fwhm / 2 / std::sqrt(std::pow(2.0, 1 / 2.6) - 1);
@@ -47,8 +47,8 @@ inline FitsImage drawnPlanet(int side, double cx, double cy, double radius, doub
     out.channels = 1;
     out.pixels.resize(light.size());
     std::mt19937 random(77);
-    std::normal_distribution<double> noise(0.0, 0.0004);
+    std::normal_distribution<double> noise(0.0, 1.0);
     for (size_t i = 0; i < light.size(); ++i)
-        out.pixels[i] = static_cast<float>(std::clamp(sky + light[i] + noise(random), 0.0, 1.0));
+        out.pixels[i] = static_cast<float>(std::clamp(sky + light[i] + noiseLevel * noise(random), 0.0, 1.0));
     return out;
 }
