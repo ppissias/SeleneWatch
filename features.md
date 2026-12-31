@@ -1419,7 +1419,7 @@ It is the same for every change of the exposure of a live camera, also in Previe
 
 `closingDuringALongBurst` in `ui_tests` closes the program while the camera has the long exposure.
 
-**Seen on the way, not part of this feature:** the calibration counts all north pulses until the picture has moved 4 pixels as slack of the declination gear, also the real movement. Guiding adds that time at each reversal. A mount without slack then goes 4 to 10 pixels too far. With the tolerance of 10 pixels from the start this has no effect, because small reversals are held back. With 2 pixels, the simulated Moon swung by 10 pixels to each side, with one exposure as with two. Nothing was changed; the maintainer decides.
+**Seen on the way, not part of this feature:** the calibration counts all north pulses until the picture has moved 4 pixels as slack of the declination gear, also the real movement. Guiding adds that time at each reversal. A mount without slack then goes 4 to 10 pixels too far. With **Tolerance** at its usual 3% of the frame's shorter side this has no effect on most frames (14 pixels on a frame 480 pixels high), because a reversal within twice the tolerance is held back. It can matter when the tolerance is less than about 5 pixels: a small frame or a low percentage. With 2 pixels, the simulated Moon swung by 10 pixels to each side, with one exposure as with two. Nothing was changed; the maintainer decides.
 
 **Not tried:** a real camera, a real mount and a real planet, and a full disk during a long burst.
 
