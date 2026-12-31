@@ -738,9 +738,21 @@ bool Session::cameraSettingsEditable() const
         && !recordRequest_.value_or(false) && !recorder_.status().active;
 }
 
+bool Session::exposureEditable(double seconds) const
+{
+    if (cameraSettingsEditable()) return true;
+    std::lock_guard lock(requestMutex_);
+    return running_ && mode_.load() == Mode::TimeLapse && ownExposure_ && std::abs(seconds - askedExposure_) < 1.5e-6;
+}
+
 QString Session::finishingWork() const
 {
     if (timeLapseFinalizing()) return QStringLiteral("Finishing time-lapse capture");
+    if (running_ && mode_.load() != Mode::TimeLapse)
+    {
+        std::lock_guard lock(requestMutex_);
+        if (ownExposure_) return QStringLiteral("Setting the camera's own exposure again");
+    }
     if (!finishing_.load()) return {};
     const auto guide = guider_.status().guide;
     if (guide.pulseInFlight && !guide.mountNotResponding) return QStringLiteral("Waiting for the current guide pulse to finish");
@@ -979,7 +991,7 @@ bool Session::start(QString& error, Mode mode, std::optional<TuneWatchRequest> i
     unsupportedFlashFrames_.store(0, std::memory_order_relaxed);
     droppedFrames_.store(0); dropsKnown_.store(false);
     sourceFinished_.store(false);
-    { std::lock_guard lock(requestMutex_); manualRequest_.reset(); monitoringRequest_.reset(); cameraTuned_ = false; }
+    { std::lock_guard lock(requestMutex_); manualRequest_.reset(); monitoringRequest_.reset(); cameraTuned_ = false; ownExposure_.reset(); }
     captureResetRequested_.store(false);
     capture_.setMonitoring(mode == Mode::Monitoring);
     mode_.store(mode);
@@ -1045,6 +1057,7 @@ void Session::stop(std::string reason, bool resumeWatch)
     if (!resumeWatch) finishing_.store(true);
     if (tl) tl->stop(reason);
     source_->stop();
+    { std::lock_guard lock(requestMutex_); ownExposure_.reset(); } // The next start sets the observer's settings.
     ++sourceGeneration_;
     // Do not block the GUI thread on FFmpeg finalization here; tl stays alive
     // in finishingTimelapses_ until its queued finished callback cleans it up
@@ -1413,6 +1426,24 @@ bool Session::startTimeLapse(const TimelapseSettings& settings, QString& error,
     {
         if (!start(error, Mode::Preview)) return false;
     }
+    const auto gStatus = guider_.status();
+    if (settings.twoExposures())
+    {
+        const double present = streamInfo().liveExposureSeconds;
+        QString refusal;
+        if (present <= 0 || !source_->acceptsExposure(settings.longExposureSeconds))
+            refusal = "a second exposure needs a live camera whose range contains it";
+        else if (3 * present > 1.001 * settings.longExposureSeconds)
+            refusal = "the long exposure must be at least three times the exposure of the camera now";
+        else if (gStatus.guide.mode != GuideMode::Idle && gStatus.lock.method != LockMethod::DiskCentroid)
+            refusal = "guiding holds on to a detail, which burns out in the long exposure. Lock on the whole planet with dark sky around it, "
+                "or stop guiding";
+        if (!refusal.isEmpty())
+        {
+            error = refusal;
+            return false;
+        }
+    }
     TimelapseSession::Config cfg;
     cfg.timelapsesRoot = trialFolder_.isEmpty() ? timelapsesFolder() : trialFolder_;
     cfg.settings = settings;
@@ -1424,11 +1455,11 @@ bool Session::startTimeLapse(const TimelapseSettings& settings, QString& error,
     cfg.softwareVersion = SELENEWATCH_VERSION;
     cfg.diskReserveBytes = captureSettings_.diskReserveBytes;
     cfg.memory = memory_;
-    const auto gStatus = guider_.status();
     if (gStatus.lock.state == LockState::Locked)
         cfg.lockRegion = gStatus.lock.region;
     cfg.freeSpace = std::move(freeSpace);
     if (settings.watchTransits) cfg.beforeBurst = [this] { resetCapture(); };
+    if (settings.twoExposures()) cfg.requestExposure = [this](double seconds) { return askForExposure(seconds); };
     cfg.statusChanged = [this](TimelapseStatus status) {
         status.transitWatch = transitState_.load();
         if (notifications_.timeLapseChanged) notifications_.timeLapseChanged(status);
@@ -1752,6 +1783,7 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
     FrameWork costs;
     const bool watchReady = applyPreviewWatch();
     applyModeRequest();
+    restoreExposure();
     acquiredFrames_.fetch_add(1, std::memory_order_relaxed);
     if (frame->sourceDroppedFrames) droppedFrames_.store(*frame->sourceDroppedFrames);
     dropsKnown_.store(frame->sourceDroppedFrames.has_value());
@@ -2023,19 +2055,76 @@ void Session::onDiscontinuity()
     }
 }
 
+std::shared_ptr<TimelapseSession> Session::runningTimeLapse() const
+{
+    std::lock_guard lock(timelapseMutex_);
+    return timelapse_ && timelapse_->active() ? timelapse_ : nullptr;
+}
+
+bool Session::askForExposure(double seconds)
+{
+    {
+        std::lock_guard lock(requestMutex_);
+        if (!ownExposure_) ownExposure_ = streamInfo_.liveExposureSeconds;
+        askedExposure_ = seconds;
+        exposurePending_ = true;
+        exposureAskedAt_ = std::chrono::steady_clock::now();
+    }
+    try { source_->requestExposure(seconds); }
+    catch (const std::exception&) { return false; }
+    return true;
+}
+
+void Session::restoreExposure()
+{
+    double own = 0;
+    {
+        std::lock_guard lock(requestMutex_);
+        if (!ownExposure_) return;
+    }
+    if (runningTimeLapse()) return;
+    {
+        std::lock_guard lock(requestMutex_);
+        own = *ownExposure_;
+        if (askedExposure_ == own)
+        {
+            if (!exposurePending_)
+            {
+                ownExposure_.reset();
+                return;
+            }
+            if (std::chrono::steady_clock::now() - exposureAskedAt_ < std::chrono::duration<double>(TimelapseSession::kAskAgainSeconds)) return;
+        }
+    }
+    (void)askForExposure(own);
+}
+
 void Session::onSettingsChanged(const StreamInfo& info, std::chrono::duration<double> settling)
 {
-    if (mode_.load() != Mode::Preview)
-        throw std::logic_error("camera settings changed outside Preview; stopping to preserve clip metadata");
+    const Mode mode = mode_.load();
+    {
+        std::lock_guard lock(requestMutex_);
+        if (mode != Mode::Preview && !(mode == Mode::TimeLapse && ownExposure_))
+            throw std::logic_error("camera settings changed outside Preview; stopping to preserve clip metadata");
+        // A stream that was tuned is opened again for Monitoring, also after a time-lapse:
+        // frames that wait in the camera may still have the other exposure.
+        streamInfo_ = info;
+        cameraTuned_ = true;
+        exposurePending_ = false;
+    }
+    settlingUntil_ = std::chrono::steady_clock::now()
+        + std::chrono::duration_cast<std::chrono::steady_clock::duration>(settling);
+    guider_.exposureChanged(info.liveExposureSeconds, settling);
+    if (mode == Mode::TimeLapse)
+    {
+        if (const auto lapse = runningTimeLapse()) lapse->exposureChanged(info.liveExposureSeconds, settling);
+        return;
+    }
     resetCapture();
     blip_.reset();
     (void)previewSlot_.take();
     lastPreviewTime_ = {};
     clearProcessingWindow();
-    settlingUntil_ = std::chrono::steady_clock::now()
-        + std::chrono::duration_cast<std::chrono::steady_clock::duration>(settling);
-    { std::lock_guard lock(requestMutex_); streamInfo_ = info; cameraTuned_ = true; }
-    guider_.exposureChanged(info.liveExposureSeconds, settling);
     // Feature-26: a measurement belongs to the camera settings it started with.
     tuneWatch_.cancel("The camera settings changed during the measurement.");
     post(notifications_.cameraSettingsChanged);
@@ -2045,6 +2134,7 @@ void Session::onIdle()
 {
     applyPreviewWatch();
     applyModeRequest();
+    restoreExposure();
     if (timeLapseFinalizing()) closeTransitWatch("time-lapse capture ended");
 }
 

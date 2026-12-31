@@ -120,10 +120,13 @@ TimelapseSession::TimelapseSession(QObject* context, Config config)
     if (anchor && effectiveCropRoi_) anchor->translate(-effectiveCropRoi_->topLeft());
     registration_ = StackRegistration(config_.settings.preset, anchor);
 
+    shortExposure_ = cameraExposure_ = config_.stream.liveExposureSeconds;
+
     const QString stamp = utcStamp(std::chrono::system_clock::now());
     sessionDir_ = createUniqueOutputFolder(config_.timelapsesRoot, stamp, initError_);
     bool dirsOk = !sessionDir_.isEmpty()
         && QDir(sessionDir_).mkdir("stacks")
+        && (!config_.settings.twoExposures() || QDir(sessionDir_).mkdir("stacks_long"))
         && (!config_.settings.saveRawSer || QDir(sessionDir_).mkdir("raw"));
     if (!dirsOk)
     {
@@ -264,6 +267,106 @@ void TimelapseSession::discardCurrentBurstLocked()
     collecting_ = false;
     currentCaptured_ = 0;
     currentRamRefused_ = 0;
+    currentLight_.clear();
+}
+
+bool TimelapseSession::cameraReady(bool longExposure, double tSec) const
+{
+    const bool cameraIsLong = std::abs(cameraExposure_ - config_.settings.longExposureSeconds) < std::abs(cameraExposure_ - shortExposure_);
+    return cameraIsLong == longExposure && tSec >= settledAtSec_;
+}
+
+void TimelapseSession::askForNextExposureLocked(double tSec)
+{
+    // A burst that was skipped keeps its time, so that the one after it is not early.
+    if (collecting_ || (currentSlot_ >= 0 && tSec < burstSlot(config_.settings, currentSlot_).end)) return;
+    const bool longNext = burstSlot(config_.settings, currentSlot_ + 1).longExposure;
+    if (cameraReady(longNext, std::numeric_limits<double>::infinity())) return;
+    const double wanted = longNext ? config_.settings.longExposureSeconds : shortExposure_;
+    if (askedExposure_ == wanted && tSec - askedAtSec_ < kAskAgainSeconds) return;
+    askedExposure_ = wanted;
+    askedAtSec_ = tSec;
+    if (config_.requestExposure) (void)config_.requestExposure(wanted);
+}
+
+void TimelapseSession::exposureChanged(double seconds, std::chrono::duration<double> settling,
+    std::chrono::steady_clock::time_point now)
+{
+    std::lock_guard collectorLock(collectorMutex_);
+    if (!config_.settings.twoExposures()) return;
+    // Nobody asks during a burst. If it happens all the same, the frames before it are good.
+    if (accepting_.load()) finishCurrentWindowLocked(/*allowAfterStop=*/false);
+    cameraExposure_ = seconds;
+    askedExposure_.reset();
+    settledAtSec_ = (clockStarted_ ? std::chrono::duration<double>(now - startSteady_).count() : 0.0) + settling.count();
+}
+
+// Adds up what stands above a fixed level: with a longer exposure it is always more. The
+// level is a quarter of the planet's brightness in the first frame.
+double TimelapseSession::lightOf(const Frame& frame)
+{
+    const auto sum = [this](const auto* codes, size_t count) {
+        if (count < 100) return 0.0;
+        if (!lightLevel_)
+        {
+            std::vector<size_t> histogram(65536, 0);
+            for (size_t i = 0; i < count; ++i) ++histogram[codes[i]];
+            const auto brightness = [&](size_t rank) {
+                size_t code = 0;
+                for (size_t seen = histogram[0]; seen <= rank; seen += histogram[code]) ++code;
+                return static_cast<double>(code);
+            };
+            const double background = brightness(count / 2);
+            // A few hot pixels are not the planet.
+            lightLevel_ = background + 0.25 * (brightness(count - 8) - background);
+        }
+        const auto level = static_cast<uint32_t>(*lightLevel_);
+        uint64_t light = 0;
+        for (size_t i = 0; i < count; ++i) light += codes[i] > level ? codes[i] - level : 0u;
+        return static_cast<double>(light);
+    };
+    if (frame.format == PixelFormat::Mono16)
+        return sum(reinterpret_cast<const uint16_t*>(frame.data.data()), frame.data.size() / 2);
+    return sum(frame.data.data(), frame.data.size());
+}
+
+uint64_t TimelapseSession::leaveOutWrongExposureLocked(bool longExposure)
+{
+    if (currentLight_.empty()) return 0;
+    std::vector<double> lights;
+    for (const auto& [index, light] : currentLight_) lights.push_back(light);
+    const auto middle = lights.begin() + static_cast<std::ptrdiff_t>(lights.size() / 2);
+    std::nth_element(lights.begin(), middle, lights.end());
+    const double own = *middle;
+    const double other = longExposure ? shortLight_ : longLight_;
+    // A long burst that is no brighter than the short one before it: the camera still had the
+    // short exposure, or a cloud came. Either way it does not show what its file would say.
+    const bool fits = other <= 0 || (longExposure ? own > 1.1 * other : 1.1 * own < other);
+    std::vector<uint64_t> wrong;
+    // Nothing to compare with before the first change. Exposures that look nearly alike are
+    // told apart as whole bursts only.
+    const double limit = std::sqrt(own * other);
+    const bool eachFrame = own > 0 && other > 0 && std::max(own, other) >= 1.3 * std::min(own, other);
+    for (const auto& [index, light] : currentLight_)
+        if (!fits || (eachFrame && (light > limit) != (own > limit))) wrong.push_back(index);
+    if (fits) (longExposure ? longLight_ : shortLight_) = own;
+    if (wrong.empty()) return 0;
+    size_t bytes = 0;
+    std::erase_if(currentHeap_, [&](const RawBurstFrame& frame) {
+        if (!std::binary_search(wrong.begin(), wrong.end(), frame.frameIndex)) return false;
+        bytes += frame.data.size();
+        return true;
+    });
+    releaseBurstMemory(bytes);
+    currentBurstBytes_ -= bytes;
+    currentCaptured_ -= wrong.size();
+    return wrong.size();
+}
+
+QString TimelapseSession::burstFields(int period, bool longExposure) const
+{
+    return QString("period=%1").arg(period)
+        + (config_.settings.twoExposures() ? QString(" exposure=") + (longExposure ? "long" : "short") : QString());
 }
 
 TimelapseWork TimelapseSession::onFrame(const FramePtr& frame, bool transitClipBusy)
@@ -293,6 +396,7 @@ TimelapseWork TimelapseSession::onFrame(const FramePtr& frame, bool transitClipB
             finishCurrentWindowLocked(/*allowAfterStop=*/false);
 
         startNextWindowIfDueLocked(tSec, frame->timestamp, frame->timestampKnown, transitClipBusy);
+        if (config_.settings.twoExposures()) askForNextExposureLocked(tSec);
 
         if (collecting_)
         {
@@ -319,8 +423,11 @@ TimelapseWork TimelapseSession::onFrame(const FramePtr& frame, bool transitClipB
             {
                 ++currentCaptured_;
                 windowEndUtc_ = frame->timestamp;
-                const size_t cap = static_cast<size_t>(
-                    std::clamp(config_.settings.maxFramesPerPeriod, 1, TimelapseSettings::kMaxFramesCap));
+                if (config_.settings.twoExposures()) currentLight_.emplace_back(frame->frameIndex, lightOf(*frame));
+                // Of the long exposure every frame counts: the sharpness of a burnt-out disk says little.
+                const size_t cap = static_cast<size_t>(burstSlot(config_.settings, currentSlot_).longExposure
+                    ? TimelapseSettings::kMaxFramesCap
+                    : std::clamp(config_.settings.maxFramesPerPeriod, 1, TimelapseSettings::kMaxFramesCap));
                 if (currentHeap_.size() < cap || captured.sharpness > currentHeap_.front().sharpness)
                 {
                     if (!keepBurstFrame(*frame, captured, cap)) ++currentRamRefused_;
@@ -332,9 +439,8 @@ TimelapseWork TimelapseSession::onFrame(const FramePtr& frame, bool transitClipB
         {
             std::lock_guard lock(mutex_);
             status_.elapsedSeconds = tSec;
-            const double interval = config_.settings.intervalSeconds;
-            const int nextK = std::max(0, currentPeriodIndex_ + 1);
-            status_.nextBurstInSeconds = collecting_ ? 0.0 : std::max(0.0, nextK * interval - tSec);
+            status_.nextBurstInSeconds = collecting_ ? 0.0
+                : std::max(0.0, burstSlot(config_.settings, currentSlot_ + 1).start - tSec);
         }
         if (collecting_) return TimelapseWork::Capturing;
         return stackingOrQueued() ? TimelapseWork::Stacking : TimelapseWork::Idle;
@@ -347,10 +453,11 @@ bool TimelapseSession::stackingOrQueued() const
     return stacking_ || pendingJob_.has_value();
 }
 
-void TimelapseSession::skipPeriod(int period, std::chrono::system_clock::time_point utc, bool timestampKnown,
+void TimelapseSession::skipSlot(int number, std::chrono::system_clock::time_point utc, bool timestampKnown,
     const QString& reason, uint64_t ramRefused)
 {
-    currentPeriodIndex_ = period;
+    currentSlot_ = number;
+    const BurstSlot slot = burstSlot(config_.settings, number);
     TimelapseStatus snap;
     {
         std::lock_guard lock(mutex_);
@@ -358,8 +465,8 @@ void TimelapseSession::skipPeriod(int period, std::chrono::system_clock::time_po
         ++consecutiveSkips_;
         status_.overloadWarning = true;
         overloadWarningText_ = QString("Stack skipped (%1 skipped; %2).").arg(status_.periodsSkipped).arg(reason);
-        skippedLogs_.push_back(QString("skip period=%1 %2 reason=\"%3\"")
-            .arg(period).arg(captureTimeFields(utc, timestampKnown), reason));
+        skippedLogs_.push_back(QString("skip %1 %2 reason=\"%3\"")
+            .arg(burstFields(slot.period, slot.longExposure), captureTimeFields(utc, timestampKnown), reason));
         if (ramRefused > 0) skippedLogs_.back() += QString(" ram_refused=%1").arg(ramRefused);
         refreshWarningTextLocked();
         snap = status_;
@@ -372,17 +479,30 @@ void TimelapseSession::startNextWindowIfDueLocked(double tSec, std::chrono::syst
 {
     if (collecting_ || !accepting_.load(std::memory_order_relaxed)) return;
 
-    const double interval = config_.settings.intervalSeconds;
-    const int k = static_cast<int>(std::floor(tSec / interval + 1e-9));
-    if (k <= currentPeriodIndex_) return;
+    // The number of the burst that is due. With one exposure, that is the period.
+    const int k = burstSlotDue(config_.settings, tSec);
+    if (k <= currentSlot_) return;
 
-    const double kStart = k * interval;
-    double kWindowEnd = kStart + config_.settings.captureWindowSeconds;
-    const bool waitingForTransit = config_.settings.watchTransits && (transitClipBusy || deferredPeriod_ == k);
+    const BurstSlot slot = burstSlot(config_.settings, k);
+    if (config_.settings.twoExposures() && !slot.longExposure && config_.settings.stopKind == StopConditionKind::StackCount)
+    {
+        // The worker ends the time-lapse after the last long stack. If that one was lost, nothing new begins all the same.
+        std::lock_guard lock(mutex_);
+        if (status_.stacksCompleted >= config_.settings.targetStacks)
+        {
+            accepting_.store(false);
+            requestStopLocked("target stack count reached", /*discardPending=*/false);
+            cv_.notify_all();
+            return;
+        }
+    }
+    double kWindowEnd = slot.end;
+    const bool waitingForTransit = config_.settings.watchTransits && (transitClipBusy || deferredSlot_ == k);
+    const bool waitingForCamera = config_.settings.twoExposures() && !cameraReady(slot.longExposure, tSec);
 
     // Record any intermediate periods skipped due to stalls or timestamp jumps
     // (capped at 1000 entries to guard against malformed timestamps).
-    const int firstMissed = currentPeriodIndex_ + 1;
+    const int firstMissed = currentSlot_ + 1;
     const int lastMissed = (!waitingForTransit && tSec >= kWindowEnd) ? k : (k - 1);
     if (lastMissed >= firstMissed)
     {
@@ -396,33 +516,37 @@ void TimelapseSession::startNextWindowIfDueLocked(double tSec, std::chrono::syst
             overloadWarningText_ = QString("Capture window missed (%1 skipped).").arg(status_.periodsSkipped);
             for (int m = firstMissed; m < firstMissed + logCount; ++m)
             {
-                skippedLogs_.push_back(QString("skip period=%1 %2 reason=\"%3\"")
-                    .arg(m).arg(captureTimeFields(utcNow, timestampKnown), m == deferredPeriod_ ? "transit clip occupied burst grace" : "window missed"));
+                const BurstSlot missed = burstSlot(config_.settings, m);
+                skippedLogs_.push_back(QString("skip %1 %2 reason=\"%3\"")
+                    .arg(burstFields(missed.period, missed.longExposure), captureTimeFields(utcNow, timestampKnown),
+                        m == deferredSlot_ ? "transit clip occupied burst grace"
+                        : m == k && waitingForCamera ? "exposure change not finished" : "window missed"));
             }
             refreshWarningTextLocked();
             snap = status_;
         }
-        currentPeriodIndex_ = lastMissed;
+        currentSlot_ = lastMissed;
         postStatusSnapshot(std::move(snap));
     }
 
     if (waitingForTransit)
     {
         constexpr double graceSeconds = 5;
-        const double latestStart = kStart + std::min(graceSeconds, interval - config_.settings.captureWindowSeconds);
+        const double latestStart = slot.start
+            + std::min(graceSeconds, config_.settings.intervalSeconds - config_.settings.captureWindowSeconds);
         if (tSec > latestStart + 1e-9 || (transitClipBusy && tSec >= latestStart - 1e-9))
         {
-            skipPeriod(k, utcNow, timestampKnown, "transit clip occupied burst grace");
+            skipSlot(k, utcNow, timestampKnown, "transit clip occupied burst grace");
             return;
         }
         if (transitClipBusy)
         {
-            deferredPeriod_ = k;
+            deferredSlot_ = k;
             return;
         }
         kWindowEnd = tSec + config_.settings.captureWindowSeconds;
     }
-    else if (tSec >= kWindowEnd) return;
+    else if (tSec >= kWindowEnd || waitingForCamera) return;
 
     // Pre-capture overload skip gate: skip period k immediately if the depth-1
     // pending slot is still occupied or memory is already tight.
@@ -437,13 +561,13 @@ void TimelapseSession::startNextWindowIfDueLocked(double tSec, std::chrono::syst
 
     if (overload || memTight)
     {
-        skipPeriod(k, utcNow, timestampKnown, overload ? "processing overload" : "memory limit");
+        skipSlot(k, utcNow, timestampKnown, overload ? "processing overload" : "memory limit");
         return;
     }
 
-    currentPeriodIndex_ = k;
+    currentSlot_ = k;
     collecting_ = true;
-    windowStartSec_ = kStart;
+    windowStartSec_ = slot.start;
     windowEndSec_ = kWindowEnd;
     windowStartUtc_ = utcNow;
     windowEndUtc_ = utcNow;
@@ -453,24 +577,29 @@ void TimelapseSession::startNextWindowIfDueLocked(double tSec, std::chrono::syst
     currentRamRefused_ = 0;
     currentHeap_.clear();
     currentBurstBytes_ = 0;
+    currentLight_.clear();
 }
 
 void TimelapseSession::finishCurrentWindowLocked(bool allowAfterStop)
 {
     if (!collecting_) return;
     collecting_ = false;
+    const BurstSlot slot = burstSlot(config_.settings, currentSlot_);
+    const uint64_t wrongExposure = leaveOutWrongExposureLocked(slot.longExposure);
     if (currentCaptured_ == 0 || currentHeap_.empty())
     {
         // A window can start below the memory cutoff yet have no room for even one frame.
         if (currentRamRefused_ > 0)
-            skipPeriod(currentPeriodIndex_, windowStartUtc_, windowTimestampKnown_, "memory limit", currentRamRefused_);
+            skipSlot(currentSlot_, windowStartUtc_, windowTimestampKnown_, "memory limit", currentRamRefused_);
+        else if (wrongExposure > 0)
+            skipSlot(currentSlot_, windowStartUtc_, windowTimestampKnown_, "brightness does not fit the exposure");
         discardCurrentBurstLocked();
         return;
     }
 
     // Keep best N% capped at maxFramesPerPeriod (<= 200).
     const int maxAllowed = std::clamp(config_.settings.maxFramesPerPeriod, 1, TimelapseSettings::kMaxFramesCap);
-    const size_t want = static_cast<size_t>(std::clamp(
+    const size_t want = slot.longExposure ? currentHeap_.size() : static_cast<size_t>(std::clamp(
         static_cast<int>(std::ceil(static_cast<double>(currentCaptured_) * config_.settings.keepPercent / 100.0)),
         1, maxAllowed));
 
@@ -490,7 +619,10 @@ void TimelapseSession::finishCurrentWindowLocked(bool allowAfterStop)
     }
 
     BurstJob job;
-    job.periodIndex = currentPeriodIndex_;
+    job.periodIndex = slot.period;
+    job.longExposure = slot.longExposure;
+    job.exposureSeconds = config_.settings.twoExposures() ? cameraExposure_ : parseExposureSeconds(config_.stream.exposure);
+    job.wrongExposure = wrongExposure;
     job.windowStartUtc = windowStartUtc_;
     job.windowEndUtc = windowEndUtc_;
     job.windowRecordedAtUtc = windowRecordedAtUtc_;
@@ -516,8 +648,8 @@ void TimelapseSession::finishCurrentWindowLocked(bool allowAfterStop)
                 ++consecutiveSkips_;
                 status_.overloadWarning = true;
                 overloadWarningText_ = QString("Processing fell behind (%1 skipped).").arg(status_.periodsSkipped);
-                skippedLogs_.push_back(QString("skip period=%1 %2 reason=\"queue full at handoff\"")
-                    .arg(job.periodIndex).arg(captureTimeFields(job.windowStartUtc, job.windowTimestampKnown)));
+                skippedLogs_.push_back(QString("skip %1 %2 reason=\"queue full at handoff\"")
+                    .arg(burstFields(job.periodIndex, job.longExposure), captureTimeFields(job.windowStartUtc, job.windowTimestampKnown)));
                 refreshWarningTextLocked();
                 statusSnap = status_;
             }
@@ -656,8 +788,10 @@ void TimelapseSession::workerLoop(std::stop_token stopToken)
             {
                 std::lock_guard lock(mutex_);
                 stacking_ = false;
+                // With two exposures, the pair of the last short stack is completed first.
                 if (config_.settings.stopKind == StopConditionKind::StackCount
-                    && status_.stacksCompleted >= config_.settings.targetStacks)
+                    && status_.stacksCompleted >= config_.settings.targetStacks
+                    && job->longExposure == config_.settings.twoExposures())
                 {
                     accepting_.store(false);
                     requestStopLocked("target stack count reached", /*discardPending=*/true);
@@ -668,8 +802,8 @@ void TimelapseSession::workerLoop(std::stop_token stopToken)
 
     if (discarded)
     {
-        problemLogs_.push_back(QString("discarded period=%1 %2 reason=\"%3\"")
-            .arg(discarded->periodIndex).arg(captureTimeFields(discarded->windowStartUtc, discarded->windowTimestampKnown), QString::fromStdString(finalReason)));
+        problemLogs_.push_back(QString("discarded %1 %2 reason=\"%3\"")
+            .arg(burstFields(discarded->periodIndex, discarded->longExposure), captureTimeFields(discarded->windowStartUtc, discarded->windowTimestampKnown), QString::fromStdString(finalReason)));
         discarded->frames.clear();
         releaseBurstMemory(discarded->chargedBytes);
     }
@@ -719,8 +853,8 @@ void TimelapseSession::skipBurstAfterError(const BurstJob& job, const QString& r
         ++status_.periodsSkipped;
         status_.overloadWarning = true;
         overloadWarningText_ = QString("Stack skipped: %1 (%2 skipped).").arg(reason).arg(status_.periodsSkipped);
-        skippedLogs_.push_back(QString("skip period=%1 %2 reason=\"%3\"")
-            .arg(job.periodIndex).arg(captureTimeFields(job.windowStartUtc, job.windowTimestampKnown), reason));
+        skippedLogs_.push_back(QString("skip %1 %2 reason=\"%3\"")
+            .arg(burstFields(job.periodIndex, job.longExposure), captureTimeFields(job.windowStartUtc, job.windowTimestampKnown), reason));
         refreshWarningTextLocked();
         snap = status_;
     }
@@ -730,9 +864,8 @@ void TimelapseSession::skipBurstAfterError(const BurstJob& job, const QString& r
 void TimelapseSession::stopAfterInternalError(const BurstJob* job, const QString& what)
 {
     accepting_.store(false);
-    problemLogs_.push_back(QString("error period=%1 %2 what=\"%3\"")
-        .arg(job ? job->periodIndex : -1)
-        .arg(job ? captureTimeFields(job->windowStartUtc, job->windowTimestampKnown)
+    problemLogs_.push_back(QString("error %1 %2 what=\"%3\"")
+        .arg(job ? burstFields(job->periodIndex, job->longExposure) : QString("period=-1"), job ? captureTimeFields(job->windowStartUtc, job->windowTimestampKnown)
                 : "utc=" + utcText(std::chrono::system_clock::now()), what));
     TimelapseStatus snap;
     {
@@ -740,8 +873,8 @@ void TimelapseSession::stopAfterInternalError(const BurstJob* job, const QString
         if (job)
         {
             ++status_.periodsSkipped;
-            skippedLogs_.push_back(QString("skip period=%1 %2 reason=\"internal error\"")
-                .arg(job->periodIndex).arg(captureTimeFields(job->windowStartUtc, job->windowTimestampKnown)));
+            skippedLogs_.push_back(QString("skip %1 %2 reason=\"internal error\"")
+                .arg(burstFields(job->periodIndex, job->longExposure), captureTimeFields(job->windowStartUtc, job->windowTimestampKnown)));
         }
         fatalWarningText_ = QString("Internal error while stacking (%1) — time-lapse stopped.").arg(what);
         refreshWarningTextLocked();
@@ -824,15 +957,16 @@ void TimelapseSession::processBurst(BurstJob& job)
     avgSharp /= static_cast<double>(job.frames.size());
 
     const QString burstAlignment = stacked.alignmentName();
-    const QString burstFields = stacked.logFields();
+    const QString alignmentFields = stacked.logFields();
     const QString tilesNotUsed = stacked.tilesNotUsed;
     const int burstPoints = stacked.tilesUsed ? stacked.tilePoints : 0;
-    SessionAlignResult aligned = registration_.add(std::move(stacked), avgSharp);
+    SessionAlignResult aligned = registration_.add(std::move(stacked), avgSharp, job.longExposure);
 
     // Track running median quality so an early cloudy stack does not permanently
     // depress the cloud-detection baseline.
-    qualityHistory_.push_back(avgSharp);
+    if (!job.longExposure)
     {
+        qualityHistory_.push_back(avgSharp);
         std::vector<double> sortedQ = qualityHistory_;
         std::sort(sortedQ.begin(), sortedQ.end());
         baselineQuality_ = sortedQ[sortedQ.size() / 2];
@@ -847,7 +981,7 @@ void TimelapseSession::processBurst(BurstJob& job)
         meta.dateEnd = job.windowEndUtc;
     }
     else meta.sourceRelativeSeconds = std::chrono::duration<double>(job.windowStartUtc.time_since_epoch()).count();
-    meta.exptimeSeconds = parseExposureSeconds(config_.stream.exposure);
+    meta.exptimeSeconds = job.exposureSeconds;
     if (const auto parsedGain = parseOptionalDouble(config_.stream.gain))
     {
         meta.gain = *parsedGain;
@@ -872,12 +1006,13 @@ void TimelapseSession::processBurst(BurstJob& job)
     meta.rawMaxAdu = aligned.aligned.meta.rawMaxAdu;
     aligned.aligned.meta = meta;
 
-    const int stackIdx = static_cast<int>(stackLogs_.size()) + 1;
+    const int stackIdx = 1 + static_cast<int>(std::count_if(stackLogs_.begin(), stackLogs_.end(),
+        [&](const StackLogEntry& e) { return e.longExposure == job.longExposure; }));
     const auto fileStamp = job.windowTimestampKnown ? job.windowStartUtc : job.windowRecordedAtUtc;
     const QString fitsName = QString("%1_%2.fits").arg(stackIdx, 4, 10, QChar('0')).arg(utcStamp(fileStamp));
 
     QString writeErr;
-    if (!writeFitsFloat(QDir(sessionDir_).filePath("stacks/" + fitsName), aligned.aligned, writeErr))
+    if (!writeFitsFloat(QDir(sessionDir_).filePath((job.longExposure ? "stacks_long/" : "stacks/") + fitsName), aligned.aligned, writeErr))
     {
         accepting_.store(false);
         TimelapseStatus snap;
@@ -894,7 +1029,7 @@ void TimelapseSession::processBurst(BurstJob& job)
 
     // The stack is on disk; from here a failure must not lose its log entry.
     QImage thumb;
-    try
+    if (!job.longExposure) try
     {
         double b = 0, w = 1;
         std::array<double, 3> chBlack{0.0, 0.0, 0.0};
@@ -912,32 +1047,43 @@ void TimelapseSession::processBurst(BurstJob& job)
         thumb = {}; // Display only
     }
     const double procSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - tStart).count();
-    const bool cloudDrop = !fixedCamera && baselineQuality_ > 0 && avgSharp < 0.35 * baselineQuality_;
+    const bool cloudDrop = !fixedCamera && !job.longExposure && baselineQuality_ > 0 && avgSharp < 0.35 * baselineQuality_;
 
     stackLogs_.push_back({stackIdx, fitsName, meta.dateObs, meta.dateEnd, job.windowTimestampKnown,
         meta.framesCaptured, meta.framesKept, avgSharp, aligned.shiftX, aligned.shiftY, aligned.rotationDeg,
-        procSec, job.ramRefused, job.periodIndex, rawSer, burstFields});
+        procSec, job.ramRefused, job.periodIndex, rawSer, alignmentFields,
+        job.longExposure, job.exposureSeconds, job.wrongExposure});
 
     TimelapseStatus snap;
     {
         std::lock_guard lock(mutex_);
-        status_.stacksCompleted = stackIdx;
-        status_.lastCapturedFrames = meta.framesCaptured;
-        status_.lastKeptFrames = meta.framesKept;
-        status_.lastQuality = avgSharp;
-        status_.lastShiftX = aligned.shiftX;
-        status_.lastShiftY = aligned.shiftY;
-        status_.lastRotationDeg = aligned.rotationDeg;
-        status_.lastProcessingSeconds = procSec;
-        status_.lastBurstAlignment = !config_.settings.alignTiles ? QString()
-            : tilesNotUsed.isEmpty() ? QString("multi-point") : "one shift per frame (" + tilesNotUsed + ")";
-        status_.latestThumbnail = thumb;
-        status_.cloudWarning = cloudDrop;
-        if (procSec > config_.settings.intervalSeconds * 0.9)
+        if (job.longExposure)
+        {
+            status_.longStacksCompleted = stackIdx;
+            status_.lastLongFrames = meta.framesKept;
+        }
+        else
+        {
+            status_.stacksCompleted = stackIdx;
+            status_.lastCapturedFrames = meta.framesCaptured;
+            status_.lastKeptFrames = meta.framesKept;
+            status_.lastQuality = avgSharp;
+            status_.lastShiftX = aligned.shiftX;
+            status_.lastShiftY = aligned.shiftY;
+            status_.lastRotationDeg = aligned.rotationDeg;
+            status_.lastProcessingSeconds = procSec;
+            status_.lastBurstAlignment = !config_.settings.alignTiles ? QString()
+                : tilesNotUsed.isEmpty() ? QString("multi-point") : "one shift per frame (" + tilesNotUsed + ")";
+            status_.latestThumbnail = thumb;
+            status_.cloudWarning = cloudDrop;
+        }
+        // Two bursts share the interval.
+        const double available = config_.settings.intervalSeconds / (config_.settings.twoExposures() ? 2 : 1);
+        if (procSec > available * 0.9)
         {
             status_.overloadWarning = true;
             overloadWarningText_ = QString("Stacking took %1 s (near %2 s interval).")
-                .arg(procSec, 0, 'f', 1).arg(config_.settings.intervalSeconds, 0, 'f', 0);
+                .arg(procSec, 0, 'f', 1).arg(available, 0, 'f', 0);
         }
         else if (consecutiveSkips_ == 0)
         {
@@ -1126,12 +1272,17 @@ bool TimelapseSession::writeMetadataLog(const QString& reason, const std::vector
     out << "interval_seconds: " << config_.settings.intervalSeconds << "\n";
     out << "capture_window_seconds: " << config_.settings.captureWindowSeconds << "\n";
     if (config_.settings.watchTransits) out << "transit_watch: transits/session.txt\n";
+    if (config_.settings.twoExposures())
+        out << "long_exposure_seconds: " << config_.settings.longExposureSeconds << "\n"
+            << "long_window_seconds: " << config_.settings.longWindowSeconds << "\n";
     out << "burst_alignment: " << (config_.settings.preset == TimelapsePreset::FixedCamera ? "fixed"
         : config_.settings.alignTiles ? "tiles" : "single shift") << "\n";
     out << "keep_percent: " << config_.settings.keepPercent << "\n";
     out << "max_frames_per_period: " << config_.settings.maxFramesPerPeriod << "\n";
     out << "stop_reason: " << reason << "\n";
-    out << "stacks_completed: " << stackLogs_.size() << "\n";
+    const auto longStacks = std::count_if(stackLogs_.begin(), stackLogs_.end(), [](const StackLogEntry& e) { return e.longExposure; });
+    out << "stacks_completed: " << stackLogs_.size() - longStacks << "\n";
+    if (config_.settings.twoExposures()) out << "long_stacks_completed: " << longStacks << "\n";
     out << "periods_skipped: " << skippedLogs.size() << "\n";
     if (const QRect& overlap = registration_.commonOverlap(); !overlap.isEmpty())
     {
@@ -1145,7 +1296,7 @@ bool TimelapseSession::writeMetadataLog(const QString& reason, const std::vector
     for (const StackLogEntry& e : stackLogs_)
     {
         out << "stack: index=" << e.index
-            << " file=" << e.fileName
+            << " file=" << (e.longExposure ? "stacks_long/" : "") << e.fileName
             << " start=" << captureUtcText(e.dateObs, e.timestampKnown)
             << " end=" << captureUtcText(e.dateEnd, e.timestampKnown)
             << " captured=" << e.captured
@@ -1155,7 +1306,9 @@ bool TimelapseSession::writeMetadataLog(const QString& reason, const std::vector
             << " dy=" << QString::number(e.shiftY, 'f', 2)
             << " rot_deg=" << QString::number(e.rotationDeg, 'f', 3)
             << " proc_s=" << QString::number(e.processSeconds, 'f', 3);
-        out << e.burstAlignment << " period=" << e.period;
+        out << e.burstAlignment << " " << burstFields(e.period, e.longExposure);
+        if (config_.settings.twoExposures()) out << " exptime_s=" << QString::number(e.exposureSeconds, 'g', 6);
+        if (e.wrongExposure > 0) out << " wrong_exposure=" << e.wrongExposure;
         if (!e.rawSer.isEmpty()) out << " raw_ser=" << e.rawSer;
         if (e.ramRefused > 0) out << " ram_refused=" << e.ramRefused;
         out << "\n";

@@ -229,10 +229,12 @@ struct VideoToneSettings
 
 // Observer settings for capturing one time-lapse:
 // burst cadence, frame selection, lunar anchor, stop condition, raw SER bursts,
-// and optional transit watch between bursts.
+// optional transit watch between bursts, and an optional second exposure.
 struct TimelapseSettings
 {
     static constexpr int kMaxFramesCap = 200;
+    // From 1 s on, QHY cameras restart their video, and guiding gets too few frames.
+    static constexpr double kMaxLongExposureSeconds = 0.9;
 
     TimelapsePreset preset{TimelapsePreset::Moon};
     double intervalSeconds{60.0};
@@ -249,8 +251,32 @@ struct TimelapseSettings
     bool saveRawSer{false};
     bool watchTransits{false};
     bool alignTiles{false}; // Moon only: every part of a frame by itself inside a burst
+    // Feature-141. Planet and a live camera only: a second burst in each interval with this
+    // longer exposure, for the faint moons. 0: one exposure.
+    double longExposureSeconds{0};
+    double longWindowSeconds{20.0};
+
+    [[nodiscard]] bool twoExposures() const { return longExposureSeconds > 0; }
+    // Planned after each burst: a long exposure under way ends first, and the frames of twice
+    // its time and a second more may still have the exposure from before.
+    [[nodiscard]] double exposureChangeSeconds() const { return 3 * longExposureSeconds + 1; }
+    // That the bursts of one interval fit into it.
+    [[nodiscard]] double shortestInterval() const;
     [[nodiscard]] bool valid() const;
 };
+
+// One burst of a time-lapse: when it is due, in seconds after the start, and its exposure.
+struct BurstSlot
+{
+    int period{0};
+    bool longExposure{false};
+    double start{0}, end{0};
+};
+
+// The slots are numbered from 0. Each interval has one, or two with two exposures.
+[[nodiscard]] BurstSlot burstSlot(const TimelapseSettings& settings, int number);
+// The last slot whose start has come.
+[[nodiscard]] int burstSlotDue(const TimelapseSettings& settings, double seconds);
 
 [[nodiscard]] SharpeningSettings sharpeningForPreset(SharpeningPreset preset);
 [[nodiscard]] TimelapseSettings defaultTimelapseSettings(TimelapsePreset preset);

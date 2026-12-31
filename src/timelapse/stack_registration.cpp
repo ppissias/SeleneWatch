@@ -8,9 +8,9 @@ StackRegistration::StackRegistration(TimelapsePreset preset, std::optional<QRect
 {
 }
 
-SessionAlignResult StackRegistration::add(BurstStackResult burst, double quality)
+SessionAlignResult StackRegistration::add(BurstStackResult burst, double quality, bool longExposure)
 {
-    ++stacks_;
+    if (!longExposure) ++stacks_;
     // The burst's own borders move with the stack when it is aligned.
     burst.stack.meta.validArea = burst.validOverlap;
     SessionAlignResult out;
@@ -20,6 +20,7 @@ SessionAlignResult StackRegistration::add(BurstStackResult burst, double quality
         {
             reference_ = burst.stack;
             referenceQuality_ = quality;
+            referenceIsLong_ = longExposure;
         }
         out.aligned = std::move(burst.stack);
         out.validOverlap = commonOverlap_ = burst.validOverlap;
@@ -32,10 +33,11 @@ SessionAlignResult StackRegistration::add(BurstStackResult burst, double quality
     else if (shared.width() >= 16 && shared.height() >= 16) commonOverlap_ = shared;
     // A cloudy or smeared opening stack is a poor reference: let later stacks lock
     // onto crisp detail instead.
-    if (stacks_ <= 4 && quality > std::max(referenceQuality_ * 2.0, 1e-4))
+    if (!longExposure && (referenceIsLong_ || (stacks_ <= 4 && quality > std::max(referenceQuality_ * 2.0, 1e-4))))
     {
         reference_ = out.aligned;
         referenceQuality_ = quality;
+        referenceIsLong_ = false;
     }
     return out;
 }

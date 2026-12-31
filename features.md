@@ -1322,7 +1322,7 @@ This is written so that another agent can take over after any step. Each step is
 | --- | --- |
 | [1. Ask a camera for an exposure](#step-1--ask-a-camera-for-an-exposure) | Done, 31 December 2026 |
 | [2. Guiding through a change of the exposure](#step-2--guiding-through-a-change-of-the-exposure) | Done, 31 December 2026 |
-| [3. Two bursts in one interval](#step-3--two-bursts-in-one-interval) | Open |
+| [3. Two bursts in one interval](#step-3--two-bursts-in-one-interval) | Done, 31 December 2026 |
 | [4. The panel, the agent and the manual](#step-4--the-panel-the-agent-and-the-manual) | Open. After this step, both exposures can be captured. |
 | [5. Combine the two exposures](#step-5--combine-the-two-exposures) | Open. After this step, the video can be made. |
 | [6. The helper](#step-6--the-helper) | Open |
@@ -1366,17 +1366,17 @@ It is the same for every change of the exposure of a live camera, also in Previe
 1. When a slot has ended or was skipped, the exposure of the next slot is asked for, through `Config::requestExposure`, on the source thread. If the camera has not reported it 10 s later, it is asked for again.
 2. `exposureChanged(seconds, settling)` is called by `Session::onSettingsChanged()`. It stores the exposure the camera really has and the time from which its frames count.
 3. A slot starts when it is due, the camera has the right exposure and the settling time is over. It ends at its planned end. If that comes first, it is logged as skipped, with the reason `exposure change not finished`.
-4. Frames that do not fit: for each frame, the light of the bright area above the background is measured. A frame of a burst that is closer to the typical value of the other exposure than to that of its own burst is left out, and `wrong_exposure=` in the log counts them.
+4. Frames that do not fit: for each frame, the light of the bright area above the background is measured. A frame of a burst that is closer to the typical value of the other exposure than to that of its own burst is left out, and `wrong_exposure=` in the log counts them. A long burst that is as a whole not at least 10% brighter than the last short one, or a short one not darker, is not saved: the camera did not change, or a cloud came. Its reason in the log is `brightness does not fit the exposure`.
 
 **What is saved:** short stacks in `stacks/`, long ones in `stacks_long/`, each with its own numbers from 1. `EXPTIME` is the exposure that the camera reported for that burst. `timelapse.txt` gets `long_exposure_seconds:` and `long_window_seconds:`, and `exposure=short` or `exposure=long` in each line about a stack or a skipped burst. A pair is a short and a long stack with the same `period=`. With one exposure, no file and no line changes.
 
 **Registration:** both kinds are put onto a short stack, never onto a long one, unless there is no short one yet. Then the first short stack takes over as the reference. A long stack is not used to judge clouds.
 
-**Counting:** the number of stacks in the panel, and **Stop after** a number of stacks, count the short ones. The time-lapse ends after the long burst of the last pair.
+**Counting:** the number of stacks in the panel, and **Stop after** a number of stacks, count the short ones. The time-lapse ends after the long burst of the last pair, or when the next short burst would begin if that long one was lost.
 
-**In `Session`:** `exposureEditable()` also allows exactly the exposure that the time-lapse has asked for. `cameraSettingsEditable()` stays as it is, because the window uses it to lock its controls. `startTimeLapse()` refuses two exposures if the source does not accept the long one, if it is not longer than the present one, or if guiding is on with a lock on surface detail. The exposure goes back when the time-lapse is no longer active, whatever ended it: the source thread asks for it at the next frame or idle call. Until then no other time-lapse starts. If the stream is closed first, the next start sets the exposure from the camera panel, which never shows the long one.
+**In `Session`:** `exposureEditable()` also allows exactly the exposure that the time-lapse has asked for. `cameraSettingsEditable()` stays as it is, because the window uses it to lock its controls. `startTimeLapse()` refuses two exposures if the source does not accept the long one, if it is not at least three times the present one, or if guiding is on with a lock on surface detail. The exposure goes back when the time-lapse is no longer active, whatever ended it: the source thread asks for it at the next frame or idle call. Until then no other time-lapse starts. If the stream is closed first, the next start sets the exposure from the camera panel, which never shows the long one.
 
-**Tests in `timelapse_tests`** (session with frames that are made in the test) and in `zwo_tests` or `simulated_camera_tests` (the whole way through `Session`): the points of the [acceptance list](#acceptance) that concern the capture.
+**Tests:** `tests/two_exposure_tests.cpp`. A camera on simulated time gives `TimelapseSession` a drawn planet, so that minutes pass in a second, and one test goes the whole way through `Session` with a fake ZWO camera. They cover the points of the [acceptance list](#acceptance) that concern the capture. The drawn planet is in `tests/drawn_planet.h`, which `timelapse_tests` uses too.
 
 #### Step 4 — The panel, the agent and the manual
 

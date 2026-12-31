@@ -135,6 +135,8 @@ public:
     // Context thread. Switch detector and limits on the current Preview stream.
     [[nodiscard]] bool canChangePreviewWatch() const;
     [[nodiscard]] bool cameraSettingsEditable() const override;
+    // Feature-141: also the exposure that a time-lapse with two exposures has asked for.
+    [[nodiscard]] bool exposureEditable(double seconds) const override;
     [[nodiscard]] bool recordingStartPending() const;
     // Empty when a new capture can begin, otherwise the unfinished work for the window.
     [[nodiscard]] QString finishingWork() const;
@@ -341,6 +343,11 @@ private:
     void clearProcessingWindow();
     void onDiscontinuity() override;
     void onSettingsChanged(const StreamInfo& info, std::chrono::duration<double> settling) override;
+    // Source thread. False when the camera cannot take it.
+    bool askForExposure(double seconds);
+    // Source thread: gives the camera the observer's exposure back when a time-lapse has ended.
+    void restoreExposure();
+    [[nodiscard]] std::shared_ptr<TimelapseSession> runningTimeLapse() const;
     void onIdle() override;
     void onEnded() override;
     void onFailed(const std::string& message) override;
@@ -460,6 +467,12 @@ private:
     std::optional<PreviewWatch> previewWatchRequest_;
     std::atomic<Mode> mode_{Mode::Stopped};
     bool cameraTuned_{false}; // protected by requestMutex_
+    // Feature-141, protected by requestMutex_. The observer's own exposure while a time-lapse
+    // changes it and until the camera has it back, and the one last asked for.
+    std::optional<double> ownExposure_;
+    double askedExposure_{0};
+    bool exposurePending_{false}; // asked for and not reported yet
+    std::chrono::steady_clock::time_point exposureAskedAt_{};
     std::chrono::steady_clock::time_point settlingUntil_{};
     std::chrono::steady_clock::time_point lastPreviewTime_{};
     ProcessingMonitor processing_;

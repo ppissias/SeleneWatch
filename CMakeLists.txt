@@ -676,6 +676,13 @@ selenewatch_compile_options(SeleneWatchTimelapseTests)
 add_test(NAME timelapse COMMAND SeleneWatchTimelapseTests -o -,tap)
 set_tests_properties(timelapse PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# Feature-141: a time-lapse with a short and a long exposure in each interval.
+add_executable(SeleneWatchTwoExposureTests tests/two_exposure_tests.cpp)
+target_link_libraries(SeleneWatchTwoExposureTests PRIVATE selenewatch_core Qt6::Test opencv_world)
+selenewatch_compile_options(SeleneWatchTwoExposureTests)
+add_test(NAME two_exposures COMMAND SeleneWatchTwoExposureTests -o -,tap)
+set_tests_properties(two_exposures PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Feature-96: tile alignment, alignment points and zones, processed folders.
 add_executable(SeleneWatchAlignmentTests tests/alignment_tests.cpp)
 target_link_libraries(SeleneWatchAlignmentTests PRIVATE selenewatch_core Qt6::Test opencv_world)

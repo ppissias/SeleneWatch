@@ -200,7 +200,38 @@ bool TimelapseSettings::valid() const
     if (stopKind == StopConditionKind::StackCount && targetStacks < 1) return false;
     if (preset == TimelapsePreset::FixedCamera && watchTransits) return false;
     if (preset != TimelapsePreset::Moon && alignTiles) return false;
+    if (!std::isfinite(longExposureSeconds) || longExposureSeconds < 0) return false;
+    if (twoExposures())
+    {
+        if (preset != TimelapsePreset::Planet || watchTransits || saveRawSer) return false;
+        if (longExposureSeconds > kMaxLongExposureSeconds + 1e-9) return false;
+        if (!std::isfinite(longWindowSeconds) || longWindowSeconds < 0.1 || longWindowSeconds > 3600.0) return false;
+        if (intervalSeconds < shortestInterval() - 1e-6) return false;
+    }
     return true;
+}
+
+double TimelapseSettings::shortestInterval() const
+{
+    return twoExposures() ? captureWindowSeconds + longWindowSeconds + 2 * exposureChangeSeconds() : captureWindowSeconds;
+}
+
+BurstSlot burstSlot(const TimelapseSettings& s, int number)
+{
+    BurstSlot slot;
+    slot.longExposure = s.twoExposures() && number % 2 == 1;
+    slot.period = s.twoExposures() ? number / 2 : number;
+    slot.start = slot.period * s.intervalSeconds;
+    if (slot.longExposure) slot.start += s.captureWindowSeconds + s.exposureChangeSeconds();
+    slot.end = slot.start + (slot.longExposure ? s.longWindowSeconds : s.captureWindowSeconds);
+    return slot;
+}
+
+int burstSlotDue(const TimelapseSettings& s, double seconds)
+{
+    const int period = static_cast<int>(std::floor(seconds / s.intervalSeconds + 1e-9));
+    if (!s.twoExposures()) return period;
+    return 2 * period + (seconds >= burstSlot(s, 2 * period + 1).start - 1e-9 ? 1 : 0);
 }
 
 SharpeningSettings sharpeningForPreset(SharpeningPreset preset)

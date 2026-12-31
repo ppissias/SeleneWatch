@@ -27,6 +27,7 @@
 #include <stop_token>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 // Work on a frame boundary. The transit detector runs only when the stacker is idle.
@@ -43,7 +44,9 @@ struct TimelapseStatus
     bool finalizing{false};
     QString sessionDir;
     int stacksCompleted{0};
-    int periodsSkipped{0};
+    int longStacksCompleted{0}; // Feature-141: of the long exposure, beside stacksCompleted
+    uint64_t lastLongFrames{0}; // in the latest of them
+    int periodsSkipped{0};      // bursts, with two exposures
     double elapsedSeconds{0};
     double nextBurstInSeconds{0};
     double lastProcessingSeconds{0};
@@ -92,6 +95,9 @@ struct TimelapseFinishResult
 //   blowup if processing falls behind the interval.
 // - Errors: a RAM refusal while stacking skips that period; any other exception
 //   stops the session (never the program) and is written to timelapse.txt.
+// - With two exposures (Feature-141) every period has a second slot. The session asks
+//   for the exposure of the next slot when one has ended, and uses frames again only
+//   after the camera has reported the change and its settling time is over.
 class TimelapseSession
 {
 public:
@@ -110,6 +116,9 @@ public:
         FreeSpaceQuery freeSpace;
         // Source thread, just before a transit-enabled burst claims RAM.
         std::function<void()> beforeBurst;
+        // Two exposures: source thread. Asks the camera for this exposure in seconds; false
+        // when it cannot take it. The answer comes through exposureChanged().
+        std::function<bool(double)> requestExposure;
         std::function<void(const TimelapseStatus&)> statusChanged;
         std::function<void(const TimelapseFinishResult&)> finished;
     };
@@ -122,6 +131,9 @@ public:
 
     // Source thread. Offers a published frame to the active period collector.
     TimelapseWork onFrame(const FramePtr& frame, bool transitClipBusy = false);
+    // Source thread. The camera reported its exposure. Frames count again after settling.
+    void exposureChanged(double seconds, std::chrono::duration<double> settling,
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
     // Any thread. Updates guiding status flag for warnings.
     void setGuidingStatus(const GuiderStatus& status, bool guidingWanted);
     // Any thread. Requests session stop (also triggered by stop condition or disk reserve).
@@ -143,11 +155,16 @@ public:
     // New burst bytes are admitted only while the RAM budget stays below this
     // share of its ceiling, keeping room for the camera's own frames.
     static constexpr size_t kBudgetHeadroomPercent = 90;
+    // A change of the exposure that the camera has not reported by then is asked for again.
+    static constexpr double kAskAgainSeconds = 10;
 
 private:
     struct BurstJob
     {
         int periodIndex{0};
+        bool longExposure{false};
+        double exposureSeconds{0};
+        uint64_t wrongExposure{0}; // Frames left out because their brightness fits the other exposure
         std::chrono::system_clock::time_point windowStartUtc{};
         std::chrono::system_clock::time_point windowEndUtc{};
         std::chrono::system_clock::time_point windowRecordedAtUtc{};
@@ -179,6 +196,9 @@ private:
         int period{0};
         QString rawSer; // file in raw/, or why there is none; empty when not asked for
         QString burstAlignment; // fields for the log: what was used, and why not tiles
+        bool longExposure{false};
+        double exposureSeconds{0};
+        uint64_t wrongExposure{0};
     };
 
     void workerLoop(std::stop_token stopToken);
@@ -202,8 +222,17 @@ private:
     void releaseBurstMemory(size_t bytes);
     void startNextWindowIfDueLocked(double tSec, std::chrono::system_clock::time_point utcNow,
         bool timestampKnown, bool transitClipBusy);
-    void skipPeriod(int period, std::chrono::system_clock::time_point utc, bool timestampKnown,
+    void skipSlot(int slot, std::chrono::system_clock::time_point utc, bool timestampKnown,
         const QString& reason, uint64_t ramRefused = 0);
+    // "period=3", and the exposure when there are two.
+    [[nodiscard]] QString burstFields(int period, bool longExposure) const;
+    // Two exposures only.
+    [[nodiscard]] bool cameraReady(bool longExposure, double tSec) const;
+    void askForNextExposureLocked(double tSec);
+    [[nodiscard]] double lightOf(const Frame& frame);
+    // Takes frames out of the burst whose light fits the other exposure, or all of them when
+    // the burst as a whole does not fit its own; returns how many.
+    uint64_t leaveOutWrongExposureLocked(bool longExposure);
     [[nodiscard]] bool stackingOrQueued() const;
     void finishCurrentWindowLocked(bool allowAfterStop);
     void discardCurrentBurstLocked();
@@ -222,8 +251,8 @@ private:
     std::chrono::steady_clock::time_point startSteady_{};
     std::chrono::system_clock::time_point startSourceUtc_{};
     std::chrono::system_clock::time_point startWallUtc_{};
-    int currentPeriodIndex_{-1};
-    int deferredPeriod_{-1}; // A due period waiting for the current transit clip.
+    int currentSlot_{-1}; // of burstSlot(); with one exposure, the period
+    int deferredSlot_{-1}; // A due burst waiting for the current transit clip.
     bool collecting_{false};
     double windowStartSec_{0};
     double windowEndSec_{0};
@@ -235,6 +264,14 @@ private:
     uint64_t currentRamRefused_{0};
     std::vector<RawBurstFrame> currentHeap_; // Min-heap by sharpness
     size_t currentBurstBytes_{0};
+    // Two exposures only. The camera's present exposure is the one it last reported.
+    double shortExposure_{0}, cameraExposure_{0};
+    double settledAtSec_{0};
+    std::optional<double> askedExposure_;
+    double askedAtSec_{0};
+    std::optional<double> lightLevel_; // Raw code above which the light of a frame is added up
+    std::vector<std::pair<uint64_t, double>> currentLight_; // Frame index and light of each captured frame
+    double shortLight_{0}, longLight_{0}; // Typical for the last good burst of each exposure
 
     // Shared queue (depth-1 pending slot), status, and skip tracking (protected by mutex_).
     mutable std::mutex mutex_;
