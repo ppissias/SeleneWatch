@@ -1,4 +1,4 @@
-#include "simulation/star_catalogue.h"
+#include "sky/star_catalogue.h"
 
 #include <algorithm>
 #include <array>
@@ -74,7 +74,7 @@ StarCatalogue::StarCatalogue(const std::filesystem::path& folder)
             name_ = name;
             return;
         }
-    throw std::runtime_error("The simulated camera has no stars: the star database of ASTAP (for example D50) was not found beside ASTAP. "
+    throw std::runtime_error("The star database of ASTAP (for example D50) was not found beside ASTAP. "
         "Install both, and choose ASTAP under Settings, Configure plate solving.");
 }
 

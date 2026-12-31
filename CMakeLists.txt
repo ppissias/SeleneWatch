@@ -70,10 +70,11 @@ add_library(selenewatch_core STATIC
     src/recording/collab_recovery_checker.h src/recording/collab_recovery_checker.cpp
     src/sky/moon_position.cpp src/sky/sky_schedule.cpp src/sky/sky_exposure.cpp src/sky/equator.cpp src/sky/planet_position.cpp src/sky/target_aim.cpp
     src/sky/plate_solve.cpp src/sky/horizon.cpp src/sky/polar_alignment.cpp src/sky/point_spread.cpp
+    src/sky/star_catalogue.cpp src/sky/star_lookup.cpp
     src/autotune/auto_tune.cpp src/autotune/auto_tune_watch.cpp src/autotune/planet_exposure.cpp
     src/mounts/simulated_mount.cpp src/mounts/ascom_mount.cpp src/mounts/polar_turn.cpp src/mounts/slew_watch.cpp
     src/simulation/simulated_sky.cpp src/simulation/simulated_camera.cpp src/simulation/telescope_follower.cpp
-    src/simulation/star_catalogue.cpp src/simulation/star_direction.cpp
+    src/simulation/star_direction.cpp
     src/guiding/feature_lock.cpp src/guiding/lock_tracker.cpp src/guiding/guider.cpp
     src/guiding/calibrator.cpp src/guiding/guide_controller.cpp
     src/timelapse/timelapse_settings.cpp src/timelapse/fits_io.cpp src/timelapse/stack_image.cpp src/timelapse/tile_alignment.cpp src/timelapse/alignment_points.cpp src/timelapse/burst_tiles.cpp src/timelapse/stack_registration.cpp src/timelapse/session_log.cpp src/timelapse/raw_rebuild.cpp src/timelapse/combine_exposures.cpp
@@ -299,6 +300,7 @@ add_library(selenewatch_ui STATIC
     src/ui/batch_scan_dialog.h src/ui/batch_scan_dialog.cpp
     src/ui/display_panel.h src/ui/display_panel.cpp src/ui/guiding_panel.h src/ui/guiding_panel.cpp
     src/ui/histogram_panel.h src/ui/histogram_panel.cpp src/ui/histogram_plot.h src/ui/histogram_plot.cpp src/ui/timelapse_panel.h src/ui/timelapse_panel.cpp
+    src/ui/star_lookup_client.h src/ui/star_lookup_client.cpp
     src/ui/lunar_atlas_client.h src/ui/lunar_atlas_client.cpp src/ui/lunar_atlas_panel.h src/ui/lunar_atlas_panel.cpp
     src/ui/preview_widget.h src/ui/preview_widget.cpp
     src/ui/session_end_dialog.h src/ui/session_end_dialog.cpp src/ui/site_dialog.h src/ui/site_dialog.cpp
@@ -498,6 +500,12 @@ target_link_libraries(SeleneWatchSimulatedSkyUiTests PRIVATE selenewatch_ui Qt6:
 selenewatch_compile_options(SeleneWatchSimulatedSkyUiTests)
 add_test(NAME simulated_sky_ui COMMAND SeleneWatchSimulatedSkyUiTests -o -,tap)
 set_tests_properties(simulated_sky_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(SeleneWatchStarLookupTests tests/star_lookup_tests.cpp)
+target_link_libraries(SeleneWatchStarLookupTests PRIVATE selenewatch_ui Qt6::Network Qt6::Test)
+selenewatch_compile_options(SeleneWatchStarLookupTests)
+add_test(NAME star_lookup COMMAND SeleneWatchStarLookupTests -o -,tap)
+set_tests_properties(star_lookup PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(SeleneWatchReleaseTests tests/release_checker_tests.cpp src/ui/release_checker.h src/ui/release_checker.cpp)
 target_include_directories(SeleneWatchReleaseTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

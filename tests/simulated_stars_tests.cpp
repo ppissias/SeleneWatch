@@ -1,6 +1,6 @@
 #include "mounts/ascom_mount.h"
 #include "simulation/simulated_sky.h"
-#include "simulation/star_catalogue.h"
+#include "sky/star_catalogue.h"
 #include "simulation/telescope_follower.h"
 #include "simulator_place.h"
 #include "sky/plate_solve.h"

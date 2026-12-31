@@ -1,6 +1,7 @@
 #pragma once
 
-#include <array>
+#include "sky/sky_vector.h"
+
 #include <chrono>
 #include <optional>
 
@@ -11,9 +12,6 @@
 // has its own in sky/polar_alignment. If the simulated camera used that one, an error
 // in it would cancel itself out, and every simulated run would look perfect. The tests
 // compare this one with positions from ERFA.
-
-// A direction on the sky: x to 0 h, y to 6 h on the equator, z to the north pole.
-using SkyVector = std::array<double, 3>;
 
 // How a mount says that it stands.
 struct MountStance

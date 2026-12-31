@@ -1,6 +1,6 @@
 #pragma once
 
-#include "simulation/star_direction.h"
+#include "sky/sky_vector.h"
 
 #include <filesystem>
 #include <string>
@@ -13,7 +13,7 @@ struct CatalogueStar
     double magnitude{0};
 };
 
-// Feature-124: reads the star database that comes with the plate solver ASTAP, on the
+// Feature-124, Feature-144: reads the star database that comes with the plate solver ASTAP, on the
 // observer's computer: D50 or one of its sisters, made from Gaia DR3. Nothing of it is
 // part of SeleneWatch. The sky is cut into 36 rings from south to north and these into
 // 1476 cells, one file for each. Only the files of the asked place are read.

@@ -2106,7 +2106,7 @@ The maintainer agreed to the three small corrections. They help every watch, not
 
 | Part | What it does | Where |
 | --- | --- | --- |
-| Name to star | Understands UCAC4, TYC, HIP, HD and Gaia DR3 numbers, proper names, and coordinates in the usual ways of writing. Asks the catalogue copies in the decided order. When one does not answer within 4 seconds, the next one is asked as well, and the first good answer counts. | `sky/star_lookup` (names, questions, answers; no network), `ui/star_lookup_client` |
+| Name to star | Understands UCAC4, TYC, HIP, HD and Gaia DR3 numbers, proper names, and coordinates in the usual ways of writing. Asks the catalogue copies in the decided order. When one does not answer within 4 seconds, the next one is asked as well, and the first good answer counts. When no copy of Gaia answers within 20 seconds, ASTAP's star database on this computer gives the brightness and the close stars. (On the evening of 31 December 2026 Strasbourg was down, ESA answered with an error and Harvard redirected in a circle.) | `sky/star_lookup` (names, questions, answers; no network), `ui/star_lookup_client` |
 | Star database of ASTAP | Moves from `simulation/` to `sky/`, because it is no longer for the simulation only | `sky/star_catalogue` |
 | Stars in a frame | Finds stars and measures their light, their place and their brightest pixel, also overexposed ones and on raw Bayer. The place of a star in a solved picture, made exact with the stars of D50 around it. | `sky/star_field` |
 | Which one is it | Compares place and brightness. The name is only given to a star that is there, alone and about as bright as expected. Otherwise the place is shown as calculated, with the reason. | `sky/star_field` |
@@ -2138,8 +2138,8 @@ The maintainer agreed to the three small corrections. They help every watch, not
 
 | Step | Contents | State |
 | --- | --- | --- |
-| 2 | Schedule in Preview with its own end, steady times in `frames.txt` | |
-| 3 | Name to star | |
+| 2 | Schedule in Preview with its own end, steady times in `frames.txt` | built |
+| 3 | Name to star | built |
 | 4 | Stars in a frame, which one it is, the mark | |
 | 5 | **Go to…** a star | |
 | 6 | The window, the run and the files; practice | |

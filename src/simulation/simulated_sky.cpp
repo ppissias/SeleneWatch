@@ -1,7 +1,7 @@
 #include "simulation/simulated_sky.h"
 
 #include "display/local_lunar_solver.h"
-#include "simulation/star_catalogue.h"
+#include "sky/star_catalogue.h"
 #include "sky/moon_position.h"
 
 #include <opencv2/core.hpp>
