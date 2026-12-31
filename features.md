@@ -1101,7 +1101,7 @@ Read structured values from saved records for both the report and the exporter. 
 
 | Part | What it does | What it touches |
 | --- | --- | --- |
-| [A. A smooth picture](#part-a--a-smooth-picture) | Shows a planet and its moons together without a false ring, without flicker and in the right place | **Process time-lapse**, also for one exposure and for sessions already captured. The better alignment helps new captures. |
+| [A. A smooth picture](#part-a--a-smooth-picture) | Shows a planet and its moons together without a false ring and in the right place | **Process time-lapse**, also for one exposure and for sessions already captured. The better alignment helps new captures. |
 | [B. A second exposure](#part-b--a-second-exposure) | Saves a long exposure for the moons in each interval, and combines both | Capture, cameras, guiding and **Process time-lapse** |
 
 ### How it fits
@@ -1110,7 +1110,7 @@ Read structured values from saved records for both the report and the exporter. 
 
 **Where it joins.**
 
-- **Part A** changes three existing calculations: the display of **Dual-region** and **Match planet brightness** in **Process time-lapse**, and the alignment of planet stacks during the capture, which **Rebuild stacks from raw SER…** shares.
+- **Part A** changes two existing calculations: the display of **Dual-region** in **Process time-lapse**, and the alignment of planet stacks during the capture, which **Rebuild stacks from raw SER…** shares.
 - **Part B** gives a period of `TimelapseSession` two time slots instead of one. Each slot is a burst as today, with the same `stackBurst()`, queue, memory budget, FITS writer and log. Combining writes ordinary stacks to a new session folder, as **Rebuild stacks from raw SER…** does, so that nothing after it has to change.
 
 | Check | Answer |
@@ -1153,16 +1153,16 @@ Joining two exposures is not what makes a picture look unnatural. The display of
 
 In the window this is one checkbox in **Dual-region**, **Remove the planet's glow**, on for new **Planet** sessions.
 
-**2. No flicker from the seeing.** **Match planet brightness** compares the median brightness of the disk. Seeing spreads the light of a small disk and lowers this value, so a sharp and a blurred stack get different factors, and the moons flicker. *New:* compare the total light of the planet inside one fixed area. Seeing hardly changes that.
+**2. The brightness stays as it is.** The plan was to let **Match planet brightness** compare the total light of the planet instead of the median of its disk, because seeing hardly changes the total. It was built on 31 December 2026, measured and taken out again. The total is the better measurement, but not the better picture: the blurring itself then shows as flicker.
 
-| Drawn planet, seeing that changes by 9% from stack to stack | Median of the disk, as today | Total light |
+| Flicker from stack to stack, rms | Median of the disk, as today | Total light |
 | --- | ---: | ---: |
-| Uranus | 13% error | 0.8% error |
-| Saturn | 3.5% error | 0.1% error |
+| Disk of a drawn Uranus | 0%, by its definition | 11% |
+| Three moons of the drawn Uranus, their brightest pixels | 7 to 10% | 8 to 15% |
+| Disk of the maintainer's Saturn, two time-lapses of 9 December 2026 | 0%, by its definition | 2 to 3% |
+| Titan in them, its brightest pixels | 9 and 11% | 9 and 14% |
 
-*Rms over 30 stacks. The program's own code gave 16% on 15 other stacks of Uranus.*
-
-**3. The planet stays in its place.** The alignment uses everything that is bright, so moons count too. *New:* only the largest bright area counts. For a drawn Saturn with a moon like Titan, the error between a short and a burnt-out long stack falls from 0.46 to 0.05 pixels. For Uranus both are 0.05 or better. A bright moon that touches the planet's glow still counts.
+**3. The planet stays in its place.** *Built on 31 December 2026.* The alignment used everything that is bright, so moons counted too. *New:* only the largest bright area counts. For a drawn Saturn with a moon like Titan, the error between a short and a burnt-out long stack falls from 0.46 to 0.05 pixels. For Uranus both are 0.05 or better. A bright moon that touches the planet's glow still counts.
 
 ### Part B — A second exposure
 
@@ -1303,7 +1303,7 @@ A lock on surface detail, such as a box drawn on a part of a planet, does not su
 
 ### Order of work
 
-1. **Part A,** each of its three steps in its own commit, tried on the maintainer's Saturn time-lapse and Jupiter recordings.
+1. **Part A,** each step in its own commit, tried on the maintainer's Saturn time-lapse and Jupiter recordings.
 2. **Part B, the capture and guiding.** The simulated camera has no planets. With a short focal length its Moon is a disk of less than 600 pixels, which guiding treats like a planet, and it burns out as a real one does. So the change of exposure and the guiding can be tried without hardware.
 3. **Part B, combining,** first with drawn planets, then with a first real evening on Saturn or Uranus.
 
@@ -1322,7 +1322,6 @@ These are recommendations until the maintainer decides them. They concern part B
 
 - The recordings and drawn planets above: no false ring, and every moon that is visible today stays visible.
 - A profile saved earlier gives the same **Dual-region** picture as before. Moon and fixed camera sessions do not change at all.
-- Drawn planets with changing seeing: the error of the brightness is below 2%.
 - Drawn planets with moons and known shifts: the error of the place is below 0.1 pixels.
 
 **Part B**

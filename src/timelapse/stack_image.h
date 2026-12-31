@@ -31,6 +31,9 @@ inline constexpr int kLanczosRadius = 4;
 
 [[nodiscard]] cv::Mat matLuminance(const cv::Mat& m);
 [[nodiscard]] cv::Mat targetForegroundMask(const cv::Mat& lum, double* outTargetMean = nullptr);
+// The largest connected area of a mask: the planet without its moons. Empty
+// when nothing is marked or the area has fewer than minPixels.
+[[nodiscard]] cv::Mat largestConnectedArea(const cv::Mat& mask, int minPixels = 1);
 [[nodiscard]] cv::Point2d estimateShiftPhase(const cv::Mat& refLum, const cv::Mat& movLum,
     const cv::Mat& hann, double* outResponse = nullptr);
 [[nodiscard]] cv::Mat buildSourceValidMask(const cv::Mat& lum);

@@ -993,7 +993,9 @@ SessionAlignResult alignStackToReference(const FitsImage& stack,
     if (preset == TimelapsePreset::Planet)
     {
         const auto centroidOf = [](const cv::Mat& lum) -> std::optional<cv::Point2d> {
-            const cv::Mat mask = targetForegroundMask(lum);
+            // Only the planet: a bright moon would pull the middle towards itself,
+            // the more the longer the exposure (Feature-141).
+            const cv::Mat mask = largestConnectedArea(targetForegroundMask(lum));
             cv::Mat masked;
             lum.copyTo(masked, mask);
             const cv::Moments mom = cv::moments(masked, false);
@@ -2176,23 +2178,7 @@ cv::Mat detectBrightTargetBinaryMask(const cv::Mat& lum, const cv::Mat& validMas
     const cv::Mat closeKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(5, 5));
     cv::morphologyEx(rawBin, rawBin, cv::MORPH_CLOSE, closeKernel);
 
-    cv::Mat labels, stats, centroids;
-    const int numLabels = cv::connectedComponentsWithStats(rawBin, labels, stats, centroids, 8, CV_32S);
-    int bestLabel = -1;
-    int bestArea = 0;
-    for (int lbl = 1; lbl < numLabels; ++lbl)
-    {
-        const int area = stats.at<int>(lbl, cv::CC_STAT_AREA);
-        if (area > bestArea)
-        {
-            bestArea = area;
-            bestLabel = lbl;
-        }
-    }
-    if (bestLabel < 1 || bestArea < 4) return {};
-    cv::Mat targetBin;
-    cv::compare(labels, bestLabel, targetBin, cv::CMP_EQ);
-    return targetBin;
+    return largestConnectedArea(rawBin, 4);
 }
 
 // Measures planet disc core brightness and surrounding valid sky floor using

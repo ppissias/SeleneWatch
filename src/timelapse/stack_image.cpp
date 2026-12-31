@@ -202,6 +202,26 @@ cv::Mat targetForegroundMask(const cv::Mat& lum, double* outTargetMean)
     return mask;
 }
 
+cv::Mat largestConnectedArea(const cv::Mat& mask, int minPixels)
+{
+    cv::Mat labels, stats, centroids;
+    const int count = cv::connectedComponentsWithStats(mask, labels, stats, centroids, 8, CV_32S);
+    int best = -1, bestArea = std::max(1, minPixels) - 1;
+    for (int label = 1; label < count; ++label)
+    {
+        const int area = stats.at<int>(label, cv::CC_STAT_AREA);
+        if (area > bestArea)
+        {
+            bestArea = area;
+            best = label;
+        }
+    }
+    if (best < 0) return {};
+    cv::Mat out;
+    cv::compare(labels, best, out, cv::CMP_EQ);
+    return out;
+}
+
 // Estimates subpixel shift needed to align `moving` onto `ref` using a Hann window.
 // Returns (dx, dy) such that shifting `moving` by (+dx, +dy) aligns it with `ref`.
 cv::Point2d estimateShiftPhase(const cv::Mat& refLum, const cv::Mat& movLum, const cv::Mat& hann, double* outResponse)

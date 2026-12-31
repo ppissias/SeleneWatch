@@ -672,7 +672,7 @@ For sunsets, moving clouds, or landscapes, choose **Fixed camera** under **Targe
   - If memory runs short and no frame fits, SeleneWatch warns you and records the skipped period in `timelapse.txt`. The `ram_refused` count shows how many frames it could not keep during the burst.
 - **Stacked.** The Moon and Planet presets align the frames of each burst before stacking, then align the stacks across the run.
   - **The Moon** is aligned by shift and rotation, inside the **lunar anchor** you choose: a steady, sunlit area. Without an anchor the whole frame is used, sky included, and a passing cloud can turn a stack wrongly. The panel warns in amber until you set one.
-  - **A planet** is never rotated: each stack is shifted so the planet's disk stays where it was. Bright moons beside Jupiter count towards its centre, so the disk may wander by a pixel or two as they move.
+  - **A planet** is never rotated: each stack is shifted so the planet's disk stays where it was. Moons beside it do not count, however bright they are. Only a moon so close that its light runs into that of the planet can still pull it by a fraction of a pixel.
   - **Fixed camera** keeps the original position and angle of every frame. With several frames kept per burst, it combines them at their original pixel positions. Use a short window and one kept frame for fast-moving clouds to avoid blending their motion.
 - **Kept safely.** SeleneWatch saves each completed stack as an unsharpened 32-bit FITS file with its capture times. If stacking falls behind, SeleneWatch skips a burst and records it.
 - **The field is kept in place.** The feature lock follows a crater or the planet's disk, and guiding corrects the mount ([chapter 6](#6-feature-lock-and-guiding)).
