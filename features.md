@@ -1788,6 +1788,120 @@ What follows from this:
 5. A SeleneWatch video opened in PyMovie and in Tangra: the times agree with `frames.txt`.
 6. A real star at night, and then a predicted occultation.
 
+### Independent review of Feature-144 (31 December 2026)
+
+Reviewed against the current code at `236a3d5`, [PROJECT_DESCRIPTION.md](PROJECT_DESCRIPTION.md) and [DEVELOPER.md](DEVELOPER.md). The overall direction—keeping occultation capture simple and leaving photometry to PyMovie/Tangra—fits SeleneWatch well, and several parts (`SerWriter` trailer ticks, `frames.txt`, `FrameTimingMeter`) already match the goal. Nine concrete issues should be resolved before implementation begins; several also allow a simpler design.
+
+#### Timing, clock checks and camera delay
+
+##### 1. `QhySource` polling adds up to 15.6 ms of timestamp jitter on Windows
+
+- **When it happens:** Every live QHY capture on Windows, including the maintainer's own QHY camera.
+- **What happens:** Frame arrival timestamps carry random jitter of up to one Windows timer tick (typically 15.6 ms by default, ~7.8 ms mean bias), which adds directly to the scatter of any camera-delay calibration and every recorded occultation timestamp.
+- **How to reproduce it:** Found by reading the code. [qhy_source.cpp](src/cameras/qhy_source.cpp) calls `std::this_thread::sleep_for(std::chrono::milliseconds{2})` when `GetQHYCCDLiveFrame` is not ready, while `FineSleepResolution` (`timeBeginPeriod(1)` in [fine_sleep.cpp](src/sources/fine_sleep.cpp)) is currently held only by `RecordingSource` and `SyntheticFrameSource`, not by `QhySource`. Even with a 1 ms timer period, a 2 ms polling sleep adds 0–2 ms of uniform jitter.
+- **Fix:** Hold `FineSleepResolution` while `QhySource::run` streams and shorten the idle wait (or test whether a 1 ms / yield wait removes the jitter without noticeable CPU load). Verify with a hardware flasher that QHY arrival scatter drops below ~1–2 ms; check ZWO, Player One and ToupTek blocking reads the same way.
+
+##### 2. Camera delay is not a single constant per "camera and format"
+
+- **When it happens:** Whenever the observer measures a camera's delay at one setup (for example full frame at one exposure/FPS) and later records an occultation with an ROI, different binning, different exposure/frame rate, or with the star near the top vs. bottom of the sensor.
+- **What happens:** The stored delay can be wrong by tens of milliseconds while appearing verified. On rolling-shutter CMOS sensors, readout from top to bottom is often 15–50 ms at full frame and shrinks proportionally with ROI height (and shifts with ROI vertical origin `y`, bit depth, USB traffic and high-speed mode). In addition, vendor SDK live-video buffers can introduce an exposure- or frame-interval-dependent delay component (e.g. one buffered frame), so arrival minus a fixed constant is not guaranteed to hold across exposures.
+- **How to reproduce it:** Found by reading the proposal (`How it fits → Settings` stores delay per "camera and format") alongside [zwo_source.cpp](src/cameras/zwo_source.cpp) and [qhy_source.cpp](src/cameras/qhy_source.cpp), which stamp host arrival UTC after buffered SDK live reads.
+- **Fix:** Key each stored calibration to the full readout configuration (camera identity, format/bit depth, binning, ROI size and origin, USB traffic / high-speed mode, and exposure/FPS) and store both the base delay and the rolling-shutter row slope (`t0 + y * dt_per_row`). If any of those settings differ from a calibrated entry, report the delay as **unmeasured** rather than applying a mismatched value. Check empirically in Work plan step 1 whether delay varies with exposure/FPS on each camera.
+
+##### 3. Meinberg NTP breaks `clockWarning()`, and pre/post NTP checks clash with offline observing
+
+- **When it happens:** First, whenever an observer installs Meinberg NTP as Feature-144 recommends. Second, whenever Preview stays open for an hour before an occultation, or the observer records at a dark site without internet.
+- **What happens:**
+  1. Meinberg NTP disables the Windows Time service (`w32time`) so the two daemons do not fight over the clock. [clockWarning](src/recording/metadata_text.cpp) treats a stopped `w32time` as a fault and instructs the observer to run `net start w32time`, which would conflict with Meinberg.
+  2. [Session::startClockCheck](src/session/session.cpp) runs only once when the stream starts (and [SiteDialog](src/ui/site_dialog.cpp) defaults NTP comparison to off), and [RecordingWriter](src/recording/recording_writer.cpp) writes `clock_check:` only at recording start—never after. A clock check from stream start can be an hour old by event time.
+  3. Step 1 of **One evening** promises *"from here on nothing needs the internet"*, yet [queryNtp](src/session/clock_check.cpp) sends 4 back-to-back UDP queries to a single internet server (`pool.ntp.org`). Without internet at the observing site (and without a local GPS/PPS reference), neither Meinberg nor `queryNtp` can verify the clock before and after the recording.
+- **How to reproduce it:** Found by reading [clock_check.cpp](src/session/clock_check.cpp), [metadata_text.cpp](src/recording/metadata_text.cpp), [session.cpp](src/session/session.cpp), [recording_writer.cpp](src/recording/recording_writer.cpp) and [site_dialog.cpp](src/ui/site_dialog.cpp).
+- **Fix:** Query Meinberg's local daemon (`ntpq -c rv` / `ntpq -p`) alongside `w32tm`, suppress the `net start w32time` warning when Meinberg NTP is running and synchronized, and log its offset, jitter and stratum. Trigger fresh clock checks just before and just after an occultation recording (waiting for the post-check in `Session::finishingWork()` before finalizing the occultation summary). Make the offline limitation explicit: internet (e.g. phone hotspot) or a local GPS/PPS source is needed for verified NTP clock checks at the event; otherwise the text file must mark the clock offset as unverified.
+
+##### 4. USB-switched LED vs. GPS 1 PPS LED, and Tangra / PyMovie delay sign ambiguity
+
+- **When it happens:** When measuring camera delay and later entering that number into Tangra or PyMovie.
+- **What happens:** A PC-driven USB adapter LED adds unmeasured USB frame/buffer/OS scheduling latency that cannot be calibrated without another reference, and it cannot detect a hidden offset in the PC's own NTP clock. Separately, occultation programs differ on the sign of the delay field and on whether they also subtract half the exposure from SER arrival timestamps; writing a single unlabelled "camera delay" risks flipping the sign or double-subtracting `0.5 × exposure` (a 50 ms error at 10 fps).
+- **How to reproduce it:** Found by reading the proposal (`How the time is made accurate`).
+- **Fix:**
+  - *Simpler alternative for calibration:* Skip building USB-adapter flasher control in SeleneWatch. A cheap GPS module's 1 PPS output driving an LED (or a standard GPS flasher) requires zero driver/calibration code in SeleneWatch and measures total timing error (PC clock offset + camera delay + rolling-shutter row slope) directly against UTC.
+  - In the occultation text file, state explicitly that SER trailer timestamps are **host UTC on frame arrival**, print each term separately (measured camera base delay, rolling-shutter offset at the star's row `y`, and `−0.5 × exposure`), and print the exact signed total offset `exposure_midpoint − ser_timestamp`. Verify the exact field name and sign in both PyMovie and Tangra during Check #5.
+
+#### Recording mode, scheduling and the solve-to-record transition
+
+##### 5. Scheduled recording only runs in Monitoring, which reopens the camera, stops guiding and fights `Feature-32`
+
+- **When it happens:** Whenever an observer follows **One evening** (point in Preview, optionally guide, then use **Schedule a recording…** around the predicted time).
+- **What happens:** [Session::updateRecording](src/session/session.cpp) fires scheduled recordings only while `mode == Mode::Monitoring`. Entering Monitoring on a live camera calls [MainWindow::beginMonitoring](src/ui/mainwindow_agent.cpp), which closes and reopens the camera: that turns guiding off (`Session::start`), clears preview overlays ([mainwindow.cpp](src/ui/mainwindow.cpp)), runs `FlashDetector` / `FaintFlashWatch` (creating unwanted event clips that compete for RAM and disk), prompts for `MountAtEnd`, and activates `Feature-32`'s `endSession()` on unplanned guiding stops. Conversely, pressing **Record** in Preview avoids all of those problems—**except** that `Schedule a recording…` does not run in Preview, and `guider_.offer(published, mode_.load() == Mode::Monitoring)` ([session.cpp](src/session/session.cpp)) does **not** log guide pulses during Preview recordings, violating Evidence Rule 9 if guiding is active. In addition, [MainWindow::mountRunProblem](src/ui/mainwindow_mount.cpp) blocks **Go to…** whenever a recording schedule is already set.
+- **How to reproduce it:** Found by reading [session.cpp](src/session/session.cpp), [mainwindow_agent.cpp](src/ui/mainwindow_agent.cpp), [mainwindow.cpp](src/ui/mainwindow.cpp) and [mainwindow_mount.cpp](src/ui/mainwindow_mount.cpp).
+- **Fix (simpler design):** Run occultation recording—including scheduled start/stop—in **Preview**, not Monitoring (extend scheduled recording to trigger in Preview, locking camera controls during the active recording just as **Record** already does, and log guide pulses into the recording folder whenever guiding is active during a recording). This eliminates the camera reopen, preserves guiding, avoids flash-detector overhead, and removes any need to add an exception to `Feature-32`'s `endSession()`. Keep the star's saved predicted time separate from the active recording schedule so it does not block **Go to…**.
+
+##### 6. Moving from full-frame long-exposure solving to short-exposure / ROI recording invalidates the mark, finder pictures and `SpotMeasurement`
+
+- **When it happens:** After **Go to…** solves a 3–10 s full-frame image and the observer switches to ~0.1 s (and often an ROI) for the occultation recording. On larger sensors (e.g. 3008 × 3008 16-bit), full frame at 10 fps is ~181 MB/s (~43 GB in 4 minutes), which quickly saturates `RecordingWriter`'s `memoryBytes / 8` queue allowance ([session.cpp](src/session/session.cpp)) and disk reserve unless the observer crops to an ROI.
+- **What happens:**
+  1. Changing ROI or binning restarts Preview, clearing overlays and shifting pixel coordinates by `(roiX, roiY)` and `bin`. Also, `GotoDialog`'s `kNearShare = 0.25` ([goto_dialog.cpp](src/ui/goto_dialog.cpp)) can leave the target up to a quarter-frame off-centre—outside a small centred ROI.
+  2. [GotoRun::solved](src/session/goto_run.cpp) currently discards everything in `PolarSample` except `{raDeg, decDeg}` (dropping scale, orientation, mirror flag and the solved frame), forcing an unnecessary extra solve after arrival.
+  3. Reusing `SpotMeasurement` ([planet_exposure.cpp](src/autotune/planet_exposure.cpp)) from **Find the exposures…** as-is computes **stacked** SNR over a 20 s burst (`sqrt(plan.frames(seconds))`, ~10× higher than single-frame SNR) while averaging frames at a fixed pixel `(x_, y_)` without drift tracking—smearing an unguided star and misreporting both SNR and peak saturation.
+  4. The proposal does not specify whether the two saved pictures come from the deep 5 s solve frame (where a mag 10 star is saturated and 100 background stars appear) or the 0.1 s recording frame (where only 1–3 stars appear), nor where they are saved before recording starts.
+- **How to reproduce it:** Found by reading [goto_dialog.cpp](src/ui/goto_dialog.cpp), [goto_run.cpp](src/session/goto_run.cpp), [planet_exposure.cpp](src/autotune/planet_exposure.cpp) and [recording_writer.cpp](src/recording/recording_writer.cpp).
+- **Fix:**
+  - Retain the final solved `PolarSample` (with full WCS) and solved frame from `GotoRun` so the mark appears immediately on arrival.
+  - Transform the marked pixel across ROI/binning changes (or offer an "ROI around star" crop after solving), and attach the finder pictures and text summary to the `RecordingWriter` folder using the same sidecar pattern as `setLunarAtlas` in [recording_writer.cpp](src/recording/recording_writer.cpp), rendered outside `PreviewWidget` (Evidence Rule 3) and clearly labelled as viewing aids with their exposure (deep solve frame and/or recording-start frame).
+  - For Step 4's exposure readout, measure **single-frame** aperture SNR and peak saturation (reusing `frameBurntOutCode` and Bayer cell handling, not `LongBurstPlan` stacking) while centroiding the star on each frame, and warn above ~80–85% full scale so scintillation spikes do not clip during the event.
+
+#### Star lookup, catalogues and pixel projection
+
+##### 7. Catalogue lookup and projection traps: dependency boundary, dropped WCS matrix, proper motion, Milky Way neighbours and saturated stars
+
+- **When it happens:** During implementation (build/dependency checks), during lookups of high-proper-motion stars or stars near the Galactic plane (Sagittarius, Scorpius, Gemini, Taurus—all crossed by the ecliptic), and when marking stars through a focal reducer or in a 5 s solve frame.
+- **What happens:**
+  1. **Dependency boundary:** [StarCatalogue](src/simulation/star_catalogue.h) currently lives in `src/simulation/` (with simulation-specific error text). [dependency_rules_tests.cpp](tests/dependency_rules_tests.cpp) forbids `sky/`, `session/` and `recording/` from including `simulation/`.
+  2. **Closed target enum:** [SkyTarget](src/sky/target_aim.h) is a fixed enum (`Moon`..`Neptune`) with no coordinate payload, so `GotoRun` and `target_aim` need a target type that can also carry a named J2000 star position.
+  3. **Dropped WCS matrix:** [readSolution](src/sky/plate_solve.cpp) collapses `CRPIX` and the 2×2 `CD` matrix into a single averaged scalar `arcsecPerPixel` (while accepting up to 10% axis-scale difference and 2% skew). With a focal reducer (Open question #3), losing the full matrix or distortion can push star marks past the 2 px requirement in Check #2.
+  4. **Proper motion across epochs:** UCAC4 is epoch 2000.0, Gaia DR3 is 2016.0, D50 is 2025.0, and the event is 2027+. A 0.5–1″/yr star moves 8–16″ between 2000 and 2016 (and 13–27″ by 2027): querying Gaia around raw UCAC4 2000.0 coordinates without propagating UCAC4 proper motion to 2016.0 and checking magnitude can match the wrong star or miss it. The final target coordinates must also be propagated from Gaia 2016.0 to the event date (keeping the J2000/ICRS frame for `GotoRun` and ASTAP).
+  5. **Unfiltered 20″ Gaia cone search:** In Milky Way fields along the ecliptic, a 20″ radius contains 10–50 faint `G = 19–21` Gaia stars (<0.1% flux of a mag 12 star). Without a brightness cut (e.g. within ~4 mag of the target), the UCAC4→Gaia match is ambiguous and the close-neighbour warning triggers on almost every Galactic-plane event.
+  6. **Brightness check on a saturated solve frame:** At 5 s exposure, a mag 9–11 target star is saturated, so comparing against D50 can only verify *"a star at least this bright is present"* (with ~1–2 mag colour-band allowance), not exact magnitude, until exposure is shortened.
+- **How to reproduce it:** Found by reading [star_catalogue.h](src/simulation/star_catalogue.h), [dependency_rules_tests.cpp](tests/dependency_rules_tests.cpp), [target_aim.h](src/sky/target_aim.h) and [plate_solve.cpp](src/sky/plate_solve.cpp), plus standard Gaia DR3 Galactic-plane star counts.
+- **Fix:** Move `StarCatalogue` into `src/sky/` with neutral errors; keep `CRPIX`/`CRVAL`/`CD` in `StarSolution`; propagate UCAC4 (2000→2016) and Gaia (2016→event date) proper motions; filter 20″ Gaia neighbours to those bright enough to affect photometry (e.g. within 4 mag of target); and treat a saturated star at the predicted pixel in the deep solve frame as a lower-bound brightness confirmation rather than a mismatch. Also allow marking the star from a single Preview solve without **Go to…**, so the mark, exposure check and timed recording work even without an equatorial GoTo mount (or while `kGoToEnabled` is off in releases).
+- **Simpler alternative:** Every Occult Watcher, Occult Watcher Cloud and Lucky Star prediction already displays the star's **J2000 coordinates (at event epoch), magnitude, ID and UTC time** together. Making offline-first paste/entry of those fields the primary path works for *every* catalogue (including 2MASS and NOMAD) with zero external server or mirror maintenance; online SIMBAD/VizieR name lookup and 20″ Gaia neighbour queries can be an optional button (or later addition) rather than a prerequisite.
+
+#### Tracking and guiding on stars
+
+##### 8. Sparse star fields at 0.1 s, overlap with `StarDriftTracker`, cleared calibration and guide-pulse smearing
+
+- **When it happens:** During a real 10 fps (0.1 s) occultation at 1260–2000 mm focal length, especially away from the Milky Way or inside an ROI.
+- **What happens:**
+  1. **Too few neighbours for a 3-star lock:** At 1260 mm with 1280 × 960 pixels of 3.75 µm (13.1′ × 9.8′ = 0.036 deg²) and 0.1 s exposure (~mag 12–13 single-frame limit on a 200 mm scope), typical non-Milky-Way fields contain only ~1–3 stars total—often **0, 1 or 2** neighbouring stars besides the target (and fewer inside an ROI). SeleneWatch already has a multi-star centroid tracker ([StarDriftTracker](src/session/star_drift_tracker.cpp), Feature-54, which already handles Mono8, Mono16, raw Bayer and RGB888), which the proposal does not mention; however, `StarDriftTracker` requires `kMinStars = 3`, runs `FeatureLock::take` per star, lives in `src/session/` (which `guiding/` cannot include per [dependency_rules_tests.cpp](tests/dependency_rules_tests.cpp)), and replaces stars every 6 s (which would let a guiding/mark reference random-walk over 4 minutes).
+  2. **Calibration wiped by `Go to…`:** [GotoDialog::act](src/ui/goto_dialog.cpp) calls `discardForSlews()` on every slew approval, clearing any existing guide calibration. Guiding in Step 5 therefore requires re-calibrating on the star field after **Go to…** (moving stars by tens of pixels and taking ~30–60 s).
+  3. **Photometry disturbance during pulses:** [GuideController](src/guiding/guide_controller.h) uses a 10 px dead-band and up to 3000 ms pulses with 0.6 s settling. A large correction firing during a 5-second disappearance can smear the star across pixels or shift it out of a small photometric aperture.
+- **How to reproduce it:** Found by reading [star_drift_tracker.cpp](src/session/star_drift_tracker.cpp), [goto_dialog.cpp](src/ui/goto_dialog.cpp), [guide_controller.h](src/guiding/guide_controller.h) and star-density calculations for a 0.036 deg² field.
+- **Fix (if star guiding is built):** Extract a shared star-centroid helper usable by both `StarDriftTracker` and `guiding/` (Principle 5: one implementation), keep anchor stars fixed (no rolling replacement) excluding a zone around the target star, allow locking on **1 or 2 neighbours** when fewer than 3 are visible (falling back cleanly to unguided recording with 0 neighbours), and log all guide pulses into the recording folder during Preview recordings (Evidence Rule 9).
+- **Simpler alternative:** Defer Step 4 (**guiding on stars**) until after several real unguided occultations are recorded. On a mount polar-aligned to <3′, 4 minutes of sidereal tracking drifts smoothly by only a few to ~20 pixels, which PyMovie and Tangra track natively without guide-pulse disturbances or post-slew calibration.
+
+#### Interoperability with PyMovie and Tangra
+
+##### 9. Raw Bayer SER photometry and timing sign conventions remain unverified in PyMovie and Tangra
+
+- **When it happens:** When recording an occultation with a colour camera (raw Bayer SER, `ColorID = 8..11` in [ser_writer.cpp](src/recording/ser_writer.cpp)) or entering SeleneWatch's camera delay into PyMovie/Tangra.
+- **What happens:** If a photometry tool reads raw Bayer pixels without debayering (or handles 16-bit Bayer unexpectedly), a 1-pixel star drift moves the PSF between green and red/blue sites and injects a periodic brightness ripple into the light curve. Separately, Check #5 currently checks only that raw frame timestamps agree with `frames.txt`, not that the delay and half-exposure convention gives the right midpoint time in both tools.
+- **How to reproduce it:** Found by reading the proposal (`Colour: Not tried yet`, `No SeleneWatch video has been opened in PyMovie or Tangra yet`) and [ser_writer.cpp](src/recording/ser_writer.cpp).
+- **Fix:** Expand Check #5 to open both **Mono (8 and 16 bit)** and **raw Bayer (8 and 16 bit)** SeleneWatch SER recordings in PyMovie and Tangra, checking: (a) raw timestamps against `frames.txt`, (b) the exact signed camera-delay / half-exposure entry needed to recover the true exposure midpoint, and (c) whether colour cameras need specific debayering settings or a note recommending mono cameras where available.
+
+#### Checked and left out as not needed
+
+- **`SerWriter` layout and mid-run clock jumps:** [ser_writer.cpp](src/recording/ser_writer.cpp) already writes `LUCAM-RECORDER`, `LittleEndian = 0`, UTC `DateTime`/`DateTime_UTC` and 100 ns `.NET` trailer ticks; `frames.txt` logs `ser_utc_ticks` per frame; and [FrameTimingMeter](src/recording/frame_timing.cpp) already records `largest_utc_minus_monotonic_step_ms` in `recording.txt` if NTP steps the clock mid-recording.
+- **Differential refraction and light-time / parallax:** Across a 13′ field above 10° altitude over 4 minutes, differential refraction shift is under 0.2″ (<0.3 px), and stellar parallax/light-time are handled downstream by PyOTE/Occult4; neither needs code in SeleneWatch.
+
+#### Suggested order of work
+
+1. **Timing foundation first (Work plan step 1):** Fix `QhySource` timer resolution (#1) and Meinberg NTP recognition in `clockWarning()` (#3); measure real camera delays across ROI, exposure and sensor row with a GPS 1 PPS LED (#2, #4); and open real Mono and raw Bayer SeleneWatch SER files in PyMovie and Tangra to pin down the exact delay sign and colour behaviour (#4, #9).
+2. **Star target, marking and exposure readout (Work plan step 2):** Move `StarCatalogue` to `src/sky/`, keep WCS in `StarSolution`/`GotoRun`, build offline-first star entry (with optional online lookup properly handling proper motion and brightness-filtered 20″ neighbours), standalone/post-GoTo star marking with ROI-aware coordinates, sidecar finder pictures in `RecordingWriter`, and a single-frame centroiding exposure check (#6, #7).
+3. **Preview scheduled recording with pre/post clock checks (Work plan step 3):** Allow scheduled recording in Preview with pre- and post-recording clock checks and guide-pulse logging (#3, #5).
+4. **Star guiding only if real nights show the need (Work plan step 4):** Try unguided 4-minute recordings first; if guiding is added, share centroid code with `StarDriftTracker`, support 1–2 neighbours, and keep anchors fixed (#8).
+
+*Review scope: read Feature-144 and the current source at `236a3d5` with field-density and data-rate calculations. No live camera, mount, online catalogue query, or PyMovie/Tangra import was executed.*
+
 ## Ideas not yet proposed
 
 Work that earlier features set aside. None is designed yet; each would become a numbered feature when the observer asks for it or the data shows the need.
