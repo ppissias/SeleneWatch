@@ -574,14 +574,27 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
     {
         std::map<uint64_t, size_t> positions;
         for (size_t p = 0; p < activity.frames.size(); ++p) positions[activity.frames[p].index] = p;
-        for (const PatchPoint& patch : followedTrack(*request.patches, *request.peakFrameIndex, *request.peakPoint))
-        {
-            const auto at = positions.find(patch.frameIndex);
-            if (at == positions.end() || followedCentres.count(at->second)) continue;
+        const auto follow = [&](uint64_t frameIndex, QPoint centre, double size) {
+            const auto at = positions.find(frameIndex);
+            if (at == positions.end() || followedCentres.count(at->second)) return;
             followed.push_back(at->second);
-            followedCentres[at->second] = patch.box.isValid() ? patch.box.center() : patch.peak;
-            followedExtent = std::max(followedExtent, static_cast<double>(std::max(patch.box.width(), patch.box.height()) + 16));
-        }
+            followedCentres[at->second] = centre;
+            followedExtent = std::max(followedExtent, size + 16);
+        };
+        const std::vector<PatchPoint> track = followedTrack(*request.patches, *request.peakFrameIndex, *request.peakPoint);
+        // The same light, traced further than the detector followed it.
+        const auto trace = std::find_if(request.traces.begin(), request.traces.end(), [&](const StreakTrace& t) {
+            return std::any_of(t.points.begin(), t.points.end(), [&](const TracePoint& p) {
+                return std::any_of(track.begin(), track.end(), [&](const PatchPoint& patch) {
+                    return patch.peak == *request.peakPoint && isSameLight(p, patch);
+                });
+            });
+        });
+        if (trace != request.traces.end())
+            for (const TracePoint& point : trace->points) follow(point.frameIndex, point.place, point.length);
+        else
+            for (const PatchPoint& patch : track)
+                follow(patch.frameIndex, patch.box.isValid() ? patch.box.center() : patch.peak, std::max(patch.box.width(), patch.box.height()));
     }
     const std::vector<size_t>& shown = followed.empty() ? run : followed;
     int crop = 0;
@@ -674,7 +687,7 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
         result.activity = QString("No activity at K %1 after the first %2 s, which the overview uses to learn.")
             .arg(k, 0, 'g', 4).arg(activity.learnedSeconds, 0, 'f', 1);
     }
-    result.description = describeClip(request.triggers, result.run, request.arcsecPerPixel, request.trackRules, request.patches);
+    result.description = describeClip(request.triggers, result.run, request.arcsecPerPixel, request.trackRules, request.patches, request.traces);
 
     // Layout: the main view, the strip, the caption.
     const OverviewLayout layout = overviewLayout(width, height);
@@ -690,7 +703,9 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
     const int stripTop = layout.crops.top();
     const int stripHeight = cells.empty() ? 0 : cellSide + 2 * labelLine + 2 * kGap;
     QStringList caption = request.caption;
-    if (!result.activity.isEmpty()) caption << result.activity;
+    // In a noisy sky this is active nearly all the time. With the detector's
+    // record the last line says what moved (Feature-145).
+    if (!result.activity.isEmpty() && !(request.trackRules == TrackRules::Sky && request.patches)) caption << result.activity;
     caption << QString("%1: %2").arg(groupTitle(result.description.group), result.description.facts);
     const int captionTop = stripTop + stripHeight;
     const int pictureHeight = captionTop + static_cast<int>(caption.size()) * captionLine + kGap;
@@ -760,6 +775,10 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
         result.markNames << (named ? mark.name : QString());
         drawMark(painter, scaled, result.markNames.back(), beside ? kFaintMark : kMark, beside);
     }
+    for (const StreakTrace& trace : request.traces)
+        for (const TracePoint* end : {&trace.points.front(), &trace.points.back()})
+            if (!end->detected)
+                drawMark(painter, QRectF(end->place.x() * scaleX, end->place.y() * scaleY, scaleX, scaleY), "traced", kFaintMark, true);
     painter.setRenderHint(QPainter::Antialiasing, false);
 
     painter.setFont(labelFont);

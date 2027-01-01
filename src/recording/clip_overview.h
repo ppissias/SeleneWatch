@@ -82,6 +82,10 @@ struct OverviewRequest
     // they decide the group and the strip follows the light the detector
     // followed through the peak; the overview's own run is only reported.
     std::optional<std::vector<PatchPoint>> patches;
+    // Feature-145: lights of a sky clip that were followed beyond what the
+    // detector passed. The strip follows such a light as a whole, and the ends
+    // that only the trace found are marked.
+    std::vector<StreakTrace> traces;
     // Lines about the clip, printed above the lines the overview adds.
     QStringList caption;
 };

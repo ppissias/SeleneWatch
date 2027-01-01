@@ -125,6 +125,14 @@ QString speedText(double pixelsPerSecond, std::optional<double> arcsecPerPixel)
     return text;
 }
 
+QString twoDigits(double value)
+{
+    if (!(value > 0)) return "0";
+    const int digits = 1 - static_cast<int>(std::floor(std::log10(value)));
+    const double step = std::pow(10.0, -digits);
+    return QString::number(std::round(value / step) * step, 'f', std::max(0, digits));
+}
+
 // A straight track: the triggers lie along one line and advance along it as
 // time goes on. The speed may change: an aircraft heading for the horizon
 // slows down in the frame.
@@ -503,6 +511,26 @@ std::optional<SkyPath> steadyPath(const std::vector<Sight>& sights, const std::v
     return best;
 }
 
+// The speed of a traced light, fitted to all its points.
+double steadySpeed(const std::vector<TracePoint>& points)
+{
+    const double n = static_cast<double>(points.size());
+    double middle = 0, spread = 0;
+    QPointF centre, moved;
+    for (const TracePoint& p : points)
+    {
+        middle += secondsOf(p.time - points.front().time) / n;
+        centre += p.centre / n;
+    }
+    for (const TracePoint& p : points)
+    {
+        const double t = secondsOf(p.time - points.front().time) - middle;
+        moved += (p.centre - centre) * t;
+        spread += t * t;
+    }
+    return spread > 0 ? std::hypot(moved.x(), moved.y()) / spread : 0;
+}
+
 // The steady path with the most frames first, then what else moves beside it.
 std::vector<SkyPath> pathsAmong(const std::vector<Sight>& sights, std::vector<size_t> left)
 {
@@ -599,11 +627,70 @@ QString streakText(const TriggerPoint& trigger, const Followed& followed)
     return {};
 }
 
-// Feature-145: the path, as a clip's description says it.
-QString pathText(const SkyPath& path, std::optional<double> arcsecPerPixel)
+// Feature-145: a path as a clip's description says it: what the detector
+// followed, or a light traced beyond it, which the detector had on only some
+// of the frames.
+struct ShownPath
 {
-    return QString("from %1 to %2 at %3").arg(pointText(path.from), pointText(path.to),
-        speedText(path.pixelsPerSecond, arcsecPerPixel));
+    SkyPath path;
+    size_t traced{0}; // Frames that the detector did not have.
+
+    [[nodiscard]] QString lasting() const
+    {
+        QString text = QString("on %1 frames over %2 ").arg(path.frames).arg(timeText(path.seconds));
+        if (traced) text += QString("(%1 detected, %2 traced) ").arg(path.frames - traced).arg(traced);
+        return text;
+    }
+    [[nodiscard]] QString course(std::optional<double> arcsecPerPixel) const
+    {
+        // The place of a faint streak on a frame is uncertain by a few pixels,
+        // and so is a speed from few frames.
+        QString speed = speedText(path.pixelsPerSecond, arcsecPerPixel);
+        if (traced && path.frames < kFewTrackFrames)
+        {
+            speed = "about " + twoDigits(path.pixelsPerSecond) + " px/s";
+            if (arcsecPerPixel) speed += " (" + twoDigits(path.pixelsPerSecond * *arcsecPerPixel / 3600) + "°/s)";
+        }
+        return QString("from %1 to %2 at %3").arg(pointText(path.from), pointText(path.to), speed);
+    }
+};
+
+// What moved through the clip, the light seen on most frames first. A patch of
+// a traced light belongs to that light only.
+std::vector<ShownPath> shownPaths(const std::vector<PatchPoint>& patches, const std::vector<StreakTrace>& traces)
+{
+    std::vector<ShownPath> shown;
+    std::vector<const StreakTrace*> followed; // As many as shown.
+    std::vector<size_t> left;
+    for (const StreakTrace& trace : traces)
+    {
+        if (trace.points.size() < 2) continue;
+        followed.push_back(&trace);
+        ShownPath& next = shown.emplace_back();
+        SkyPath& path = next.path;
+        path.from = trace.points.front().centre;
+        path.to = trace.points.back().centre;
+        path.seconds = secondsOf(trace.points.back().time - trace.points.front().time);
+        path.frames = trace.points.size();
+        path.pixelsPerSecond = steadySpeed(trace.points);
+        next.traced = static_cast<size_t>(std::count_if(trace.points.begin(), trace.points.end(), [](const TracePoint& p) { return !p.detected; }));
+    }
+    for (size_t i = 0; i < patches.size(); ++i)
+    {
+        size_t t = 0;
+        while (t < shown.size() && std::none_of(followed[t]->points.begin(), followed[t]->points.end(),
+            [&](const TracePoint& p) { return isSameLight(p, patches[i]); })) ++t;
+        (t < shown.size() ? shown[t].path.points : left).push_back(i);
+    }
+    std::vector<PatchPoint> others;
+    for (size_t i : left) others.push_back(patches[i]);
+    for (SkyPath& path : skyPaths(others))
+    {
+        for (size_t& point : path.points) point = left[point];
+        shown.push_back({std::move(path)});
+    }
+    std::stable_sort(shown.begin(), shown.end(), [](const ShownPath& l, const ShownPath& r) { return l.path.frames > r.path.frames; });
+    return shown;
 }
 
 // Feature-75: the overview's run, reported beside what the detector followed.
@@ -672,6 +759,12 @@ std::vector<PatchPoint> followedTrack(const std::vector<PatchPoint>& patches, ui
     return track;
 }
 
+bool isSameLight(const TracePoint& traced, const PatchPoint& patch)
+{
+    return traced.frameIndex == patch.frameIndex
+        && distance(traced.centre, patch.centre) <= std::max(traced.length, patch.length) / 2 + kTrackJitter;
+}
+
 std::vector<SkyPath> skyPaths(const std::vector<TriggerPoint>& triggers)
 {
     std::vector<Sight> sights;
@@ -705,12 +798,15 @@ namespace {
 // detector's record every patch counts, also when the light's track broke into
 // several.
 std::optional<ClipDescription> describePaths(const std::vector<TriggerPoint>& triggers,
-    const std::optional<std::vector<PatchPoint>>& patchRecords, std::optional<double> arcsecPerPixel,
-    const QString& count, const QString& ending)
+    const std::optional<std::vector<PatchPoint>>& patchRecords, const std::vector<StreakTrace>& traces,
+    std::optional<double> arcsecPerPixel, const QString& count, const QString& ending)
 {
-    const std::vector<SkyPath> paths = patchRecords ? skyPaths(*patchRecords) : skyPaths(triggers);
+    std::vector<ShownPath> paths;
+    if (patchRecords) paths = shownPaths(*patchRecords, traces);
+    else
+        for (SkyPath& path : skyPaths(triggers)) paths.push_back({std::move(path)});
     if (paths.empty()) return std::nullopt;
-    const SkyPath& path = paths.front();
+    const SkyPath& path = paths.front().path;
     ClipDescription moving{ClipGroup::Moving, count + ", ", std::vector<bool>(triggers.size(), false)};
     std::vector<const TriggerPoint*> onPath;
     for (const size_t point : path.points)
@@ -729,17 +825,16 @@ std::optional<ClipDescription> describePaths(const std::vector<TriggerPoint>& tr
             onPath.push_back(&triggers[i]);
         }
     const auto of = static_cast<size_t>(std::count_if(triggers.begin(), triggers.end(), isPatch));
-    const auto lasting = [](const SkyPath& p) { return QString("on %1 frames over %2 ").arg(p.frames).arg(timeText(p.seconds)); };
-    if (path.frames > framesOf(onPath)) moving.facts += "followed " + lasting(path);
-    moving.facts += "along a straight line " + pathText(path, arcsecPerPixel);
+    if (path.frames > framesOf(onPath)) moving.facts += "followed " + paths.front().lasting();
+    moving.facts += "along a straight line " + paths.front().course(arcsecPerPixel);
     if (onPath.empty()) moving.facts += " (no trigger on it)";
     else if (onPath.size() < of) moving.facts += QString(" (%1 of the %2 triggers)").arg(onPath.size()).arg(of);
     moving.facts += ending;
     const auto longest = std::max_element(paths.begin(), paths.end(),
-        [](const SkyPath& l, const SkyPath& r) { return l.seconds < r.seconds; });
+        [](const ShownPath& l, const ShownPath& r) { return l.path.seconds < r.path.seconds; });
     for (auto other = paths.begin(); other != paths.end(); ++other)
     {
-        const QString text = "; another path " + lasting(*other) + pathText(*other, arcsecPerPixel);
+        const QString text = "; another path " + other->lasting() + other->course(arcsecPerPixel);
         if (other != paths.begin()) moving.facts += text;
         if (other != longest) moving.otherPaths += text;
     }
@@ -749,7 +844,8 @@ std::optional<ClipDescription> describePaths(const std::vector<TriggerPoint>& tr
 } // namespace
 
 ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const std::optional<ActivityRun>& run,
-    std::optional<double> arcsecPerPixel, TrackRules rules, const std::optional<std::vector<PatchPoint>>& patchRecords)
+    std::optional<double> arcsecPerPixel, TrackRules rules, const std::optional<std::vector<PatchPoint>>& patchRecords,
+    const std::vector<StreakTrace>& traces)
 {
     std::vector<const TriggerPoint*> automatic, patches, finds;
     bool manual = false, wideRise = false, wideFall = false, allFalls = true;
@@ -814,7 +910,7 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
         }
     const QString unavailable = missingTrack ? "; detector track unavailable" : QString();
     if (rules == TrackRules::Sky)
-        if (auto moving = describePaths(triggers, patchRecords, arcsecPerPixel, count, unavailable + strongestText)) return *moving;
+        if (auto moving = describePaths(triggers, patchRecords, traces, arcsecPerPixel, count, unavailable + strongestText)) return *moving;
     const Followed* longest = nullptr;
     for (const Followed& f : followed)
         if (!longest || f.seconds > longest->seconds) longest = &f;

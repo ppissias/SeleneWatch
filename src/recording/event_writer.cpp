@@ -13,6 +13,7 @@
 #include "recording/metadata_text.h"
 #include "recording/ser_writer.h"
 #include "recording/spot_checks.h"
+#include "recording/streak_trace.h"
 #include "selenewatch_version.h"
 #include "recording/ffmpeg_video.h"
 
@@ -552,6 +553,56 @@ std::vector<PatchPoint> patchPointsOf(const EventClip& clip)
         }
     }
     return points;
+}
+
+// Feature-145: what a sky clip's frames show beyond what the detector passed.
+// None for the Moon. An extra must not cost the clip, so a failure is a note.
+std::optional<StreakTraces> tracesIn(const EventClip& clip, const OverviewRequest& overview)
+{
+    if (clip.captureSettings.target != Target::Sky || !overview.patches) return std::nullopt;
+    StreakTraces nothing;
+    const DetectionSettings& settings = clip.triggers.front().settings;
+    if (settings.darkening)
+    {
+        nothing.notLookedFor = "the watch looked for darkening";
+        return nothing;
+    }
+    StreakTraceRequest request;
+    request.patches = *overview.patches;
+    for (const FrameOffset& offset : clip.offsets) request.offsets[offset.frameIndex] = QPoint(offset.x, offset.y);
+    request.mask = settings.mask;
+    request.ignoreAboveShare = settings.ignoreAboveShare;
+    request.ignoreMarginPixels = settings.ignoreMarginPixels;
+    request.minNoiseAdu = settings.minNoiseAdu;
+    try { return traceStreaks(clip.frames, request); }
+    catch (const std::exception& ex)
+    {
+        nothing.notLookedFor = QString("it failed: %1").arg(QString::fromUtf8(ex.what()));
+        return nothing;
+    }
+}
+
+void writeStreakTraces(QTextStream& out, const StreakTraces& traces, std::chrono::system_clock::time_point origin)
+{
+    if (!traces.notLookedFor.isEmpty())
+    {
+        out << "streak_traces: not looked for; " << traces.notLookedFor << "\n";
+        return;
+    }
+    out << "streak_traces: paths=" << traces.paths.size() << " tried=" << traces.tried << " left_out=" << traces.leftOut
+        << "; light in the clip's frames on the path of what the detector passed, from 2.5 sigma a pixel;"
+           " detected=no: too faint for the detector; centre as in the patch lines, place on the sensor\n";
+    for (size_t path = 0; path < traces.paths.size(); ++path)
+        for (const TracePoint& point : traces.paths[path].points)
+            out << "streak_trace: path=" << path + 1 << " frame_index=" << point.frameIndex
+                << " after_s=" << QString::number(std::chrono::duration<double>(point.time - origin).count(), 'f', 6)
+                << " centre=(" << QString::number(point.centre.x(), 'f', 2) << "," << QString::number(point.centre.y(), 'f', 2) << ")"
+                << " place=(" << point.place.x() << "," << point.place.y() << ")"
+                << " pixels=" << point.pixels
+                << " length_px=" << QString::number(point.length, 'f', 1)
+                << " peak_sigma=" << QString::number(point.sigma, 'f', 2)
+                << " summed_sigma=" << QString::number(point.summedSigma, 'f', 2)
+                << " detected=" << (point.detected ? "yes" : "no") << "\n";
 }
 
 bool videoLeftInRecording(const EventClip& clip)
@@ -1334,9 +1385,11 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
 
     // Fit the detector record before labelling individual flashes. Keep
     // this description if the overview cannot be made.
-    const OverviewRequest overviewInput = overviewRequest(clip);
+    OverviewRequest overviewInput = overviewRequest(clip);
+    const std::optional<StreakTraces> traces = tracesIn(clip, overviewInput);
+    if (traces) overviewInput.traces = traces->paths;
     ClipDescription description = describeClip(overviewInput.triggers, {}, overviewInput.arcsecPerPixel,
-        overviewInput.trackRules, overviewInput.patches);
+        overviewInput.trackRules, overviewInput.patches, overviewInput.traces);
     {
         QTextStream out(&note);
         out << "software: SeleneWatch " << SELENEWATCH_VERSION << "\n";
@@ -1446,6 +1499,7 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
                     << " elongation=" << QString::number(point.elongation, 'f', 2)
                     << " triggered=" << (point.triggered ? "yes" : "no") << "\n";
         }
+        if (traces) writeStreakTraces(out, *traces, clip.triggers.front().triggerTime);
         writeGuidingLines(out, clip, pulses_, guideStates_);
         out << "detector: per-pixel sigma / compact patch\n";
         out << "reference_policy: update background outside passing patch boxes plus one pixel; clip collection does not hold learning\n";

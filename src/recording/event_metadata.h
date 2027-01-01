@@ -19,6 +19,8 @@ struct Clip
     QStringList spotNotes;
     // Feature-75: the detector's patch lines, when the clip has them.
     QStringList patches;
+    // Feature-145: the lines of the lights traced in the clip's frames.
+    QStringList traces;
     // Feature-86: the frame ledger's count and first time, even when the
     // individual frame indices are not read, for the report's evidence summary.
     uint64_t frameCount{0};
@@ -31,5 +33,6 @@ QString field(const QString& line, const QString& key);
 Clip inspect(const QDir& root, const QString& path, const QString& metadata, bool readLedger = false);
 std::optional<double> arcsecPerPixelOf(const Clip& clip);
 std::optional<std::vector<PatchPoint>> patchesOf(const Clip& clip, const ClipSpan& span);
+std::vector<StreakTrace> tracesOf(const Clip& clip, const ClipSpan& span);
 ClipSpan spanOf(const Clip& clip);
 } // namespace EventMetadata

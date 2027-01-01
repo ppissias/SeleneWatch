@@ -161,5 +161,5 @@ private:
     };
     std::deque<EndedClip> endedClips_;
     void rememberFrame(const Frame& frame);
-    void addClipPatches(uint64_t frameIndex);
+    void addClipRecords(uint64_t first, uint64_t last);
 };

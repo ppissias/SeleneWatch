@@ -15,7 +15,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Built, for planets only:** a smooth picture of a planet and its moons in **Process time-lapse**, a second, longer exposure for the moons in each interval, and a helper that finds the two exposures. **Open:** [an evening with a real planet](#work-plan-for-part-b). |
 | Future enhancements | [Feature-143 — Go to the Moon and the planets](#feature-143--go-to-the-moon-and-the-planets) | **Built, waiting for a real mount.** One button for the Moon, Jupiter, Saturn, Uranus and Neptune: solve, one Sync, slew, and correct until the target is near the middle. |
 | Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **[Built](#the-design-that-is-built), waiting for a real star.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Open: a night with a real mount and star, the delay of the cameras, and a video opened in PyMovie and Tangra. |
-| Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Proposed.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. [First review](#review-of-feature-145-1-january-2027), [second review](#second-review-of-feature-145-1-january-2027). [Part 1 is built](#what-was-built-for-part-1-of-feature-145-1-january-2027). Part 2, the tracing of faint streaks, is open. |
+| Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Built, both parts.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. [First review](#review-of-feature-145-1-january-2027), [second review](#second-review-of-feature-145-1-january-2027). What was built: [Part 1](#what-was-built-for-part-1-of-feature-145-1-january-2027), [Part 2](#what-was-built-for-part-2-of-feature-145-1-january-2027). A night under the sky with the new program is open. |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -2232,7 +2232,7 @@ All four findings are right. The maintainer agreed to fix them on the same day.
 
 ## Feature-145 — Velocity-consistent sky track fitting and faint streak continuation
 
-**Proposed on 1 January 2027.** [Part 1 is built](#what-was-built-for-part-1-of-feature-145-1-january-2027), Part 2 is open. Motivated by three real Fast sky cases from the 30–31 December 2026 observing session (`session-20261230-222544-843`, 1,112 clips recorded with **Only keep meteors** on, 19 clips kept with `event.ser`).
+**Proposed on 1 January 2027.** [Part 1](#what-was-built-for-part-1-of-feature-145-1-january-2027) and [Part 2](#what-was-built-for-part-2-of-feature-145-1-january-2027) are built. Motivated by three real Fast sky cases from the 30–31 December 2026 observing session (`session-20261230-222544-843`, 1,112 clips recorded with **Only keep meteors** on, 19 clips kept with `event.ser`).
 
 ### How it fits
 
@@ -2574,6 +2574,59 @@ Ending, group watch, settings and privacy are not affected.
 5. A path from single spots needs three frames and 10 pixels.
 
 **5. What could be left out.** The place of the picture on every frame (`EventClip::offsets`). Without it, tracing would have to be off while SeleneWatch compensates star drift.
+
+### What was built for Part 2 of Feature-145 (1 January 2027)
+
+*By Claude Code, as designed above.*
+
+**What the observer sees.** Event 2 of 30–31 December was **Brief: 1 trigger, followed on 1 frame**. It is now **Moving: 1 trigger, followed on 14 frames over 0.468 s (1 detected, 13 traced) along a straight line from (597, 362) to (364, 381) at 495 px/s**. The overview marks both ends of the path with a dashed blue mark named **traced**, and its row of small pictures follows the whole path.
+
+**Measured on saved videos.** The detector's record and the frames of each clip were read again with the new code.
+
+| | 30–31 December | 14–15 December |
+| --- | ---: | ---: |
+| Clips with a video | 19 | 271 |
+| Likely meteors in them | 12 | 51 |
+| Of these, with a traced path | 12 | 49 |
+| Other clips with a traced path | 0 | 1 |
+| Frames on all paths | 102 | 1,134 |
+| Of these, seen by the detector | 63 | 597 |
+| Longest time for one clip | 64 ms | 22 ms |
+
+- **The one other clip is a meteor too.** It enters at the edge of the picture and is seen on five frames. **Only keep meteors** rejected it as *Single hit at the edge of the picture* and would now keep it.
+- **The two likely meteors without a traced path are slow,** 2.5 pixels from frame to frame. The detector had already followed them on 43 and 14 frames.
+- **Two clips hold a second meteor** that the detector saw on one frame. It now has its own path, on 14 and 9 frames.
+- The five star clips and the two aircraft of 30–31 December got no path.
+
+| Event of 30–31 December | Before | Now |
+| --- | --- | --- |
+| 1 | 2 frames, **Other** | 4 frames, about 390 px/s |
+| 2 | 1 frame, **Brief** | 14 frames, 495 px/s |
+| 5 | 1 frame, **Brief** | 3 frames, about 200 px/s |
+
+**The points of the reviews**
+
+- **Point 6 of the first review is built.** A traced path of fewer than five frames gets a rounded speed with *about*.
+- **Point 5 of the first review is kept.** The check of the neighbouring frames in **Only keep meteors** is unchanged. It still decides for a light on two frames.
+- **Point 3 of the second review is built.** Event 2, scanned with `--clip-video` and with `--no-clip-video`, gives the same 14 trace lines and the same group.
+- **Point 4 is built.** A path has one coordinate system, and the place on the sensor beside it. A test sends a drifting sky through the detector and compares both on every frame.
+- **Point 5 is built.** Every path has a number, each frame is in it once, and two spots of one streak give one path.
+
+**What differs from the design**
+
+- The overview of a sky clip no longer prints *Around the peak at K …*. In a noisy sky that line counts twinkling stars. The last line says what moved.
+- When a light was traced and the detector saw it in two pieces on one frame, both pieces count as that light and not as something else beside it.
+
+**Limits**
+
+- A clip saved before this version has no trace lines. Its report is the one of Part 1, unless its video is scanned again.
+- Nothing is looked for when the frames are more than 0.2 s apart. That is the case for most of **Slow sky**. `event.txt` then says why.
+- A light that moves less than 3.5 pixels from frame to frame is not traced.
+- It was measured with one camera and one lens.
+
+**Checks.** Five new tests draw faint streaks in 8 and 16 bits and in colour, with holes and with drifting stars; lights that must not be traced, such as a particle hit beside a twinkling star, noise, light under the mask or beside glare, and a path across a gap; two meteors in one clip; the way from the frames to the report, with and without the video; and a damaged file. The groups, texts and joined events of 1,512 saved sky clips and 240 saved Moon clips are the same as after Part 1, because they have no trace lines.
+
+**Not checked.** A live night with a camera, and star drift with a real telescope.
 
 ## Ideas not yet proposed
 

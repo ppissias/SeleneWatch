@@ -59,6 +59,7 @@ Clip inspect(const QDir& root, const QString& path, const QString& metadata, boo
         const QString key = line.left(colon), value = line.mid(colon + 2);
         if (key == "trigger") clip.triggers << value;
         else if (key == "patch") clip.patches << value;
+        else if (key == "streak_trace") clip.traces << value;
         else clip.info.insert(key, value);
     }
     return clip;
@@ -69,6 +70,18 @@ QList<int> numbers(const QString& text)
     QList<int> values;
     for (const QString& part : QString(text).remove('(').remove(')').split(',', Qt::SkipEmptyParts)) values << part.toInt();
     return values;
+}
+
+QPointF placeOf(const QString& text)
+{
+    const QStringList values = QString(text).remove('(').remove(')').split(',');
+    return values.size() == 2 ? QPointF(values[0].toDouble(), values[1].toDouble()) : QPointF();
+}
+
+Clock::time_point timeAfter(const ClipSpan& span, const QString& line)
+{
+    return span.triggers.front().time + std::chrono::duration_cast<Clock::duration>(
+        std::chrono::duration<double>(field(line, "after_s").toDouble()));
 }
 
 // A trigger line of event.txt, as the clip's group sees it: the fields that
@@ -120,19 +133,16 @@ std::optional<double> arcsecPerPixelOf(const Clip& clip)
 std::optional<std::vector<PatchPoint>> patchesOf(const Clip& clip, const ClipSpan& span)
 {
     if (!clip.info.contains("patch_records") || span.triggers.empty()) return std::nullopt;
-    const Clock::time_point origin = span.triggers.front().time;
     std::vector<PatchPoint> points;
     for (const QString& text : clip.patches)
     {
         const QString line = " " + text;
         PatchPoint point;
         point.frameIndex = field(line, "frame_index").toULongLong();
-        point.time = origin + std::chrono::duration_cast<Clock::duration>(
-            std::chrono::duration<double>(field(line, "after_s").toDouble()));
+        point.time = timeAfter(span, line);
         point.track = field(line, "track").toUInt();
         if (const QList<int> peak = numbers(field(line, "peak")); peak.size() == 2) point.peak = QPoint(peak[0], peak[1]);
-        const QStringList centre = QString(field(line, "centre")).remove('(').remove(')').split(',');
-        if (centre.size() == 2) point.centre = QPointF(centre[0].toDouble(), centre[1].toDouble());
+        point.centre = placeOf(field(line, "centre"));
         if (const QList<int> box = numbers(field(line, "box")); box.size() == 4) point.box = QRect(box[0], box[1], box[2], box[3]);
         point.pixels = field(line, "pixels").toInt();
         point.sigma = field(line, "peak_sigma").toDouble();
@@ -142,6 +152,35 @@ std::optional<std::vector<PatchPoint>> patchesOf(const Clip& clip, const ClipSpa
         points.push_back(point);
     }
     return points;
+}
+
+std::vector<StreakTrace> tracesOf(const Clip& clip, const ClipSpan& span)
+{
+    std::vector<StreakTrace> traces;
+    if (span.triggers.empty()) return traces;
+    QString path;
+    for (const QString& text : clip.traces)
+    {
+        const QString line = " " + text;
+        // The points of one path follow each other.
+        if (const QString next = field(line, "path"); traces.empty() || next != path)
+        {
+            path = next;
+            traces.emplace_back();
+        }
+        TracePoint point;
+        point.frameIndex = field(line, "frame_index").toULongLong();
+        point.time = timeAfter(span, line);
+        point.centre = placeOf(field(line, "centre"));
+        point.place = placeOf(field(line, "place")).toPoint();
+        point.pixels = field(line, "pixels").toInt();
+        point.length = field(line, "length_px").toDouble();
+        point.sigma = field(line, "peak_sigma").toDouble();
+        point.summedSigma = field(line, "summed_sigma").toDouble();
+        point.detected = field(line, "detected") == "yes";
+        traces.back().points.push_back(point);
+    }
+    return traces;
 }
 
 ClipSpan spanOf(const Clip& clip)

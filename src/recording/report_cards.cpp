@@ -31,6 +31,7 @@ using EventMetadata::arcsecPerPixelOf;
 using EventMetadata::field;
 using EventMetadata::inspect;
 using EventMetadata::patchesOf;
+using EventMetadata::tracesOf;
 using EventMetadata::spanOf;
 
 namespace {
@@ -853,7 +854,7 @@ Gallery buildGallery(const QDir& root)
     {
         gallery.spans.push_back(spanOf(clip));
         gallery.described.push_back(describeClip(gallery.spans.back().triggers, runOf(clip), arcsecPerPixelOf(clip),
-            gallery.spans.back().rules, patchesOf(clip, gallery.spans.back())));
+            gallery.spans.back().rules, patchesOf(clip, gallery.spans.back()), tracesOf(clip, gallery.spans.back())));
     }
     for (const std::vector<size_t>& members : clipsIntoEvents(gallery.spans))
     {
@@ -1436,6 +1437,9 @@ QString motionSection(const Gallery& gallery, const Event& event)
     }
     if (event.description.group != ClipGroup::Moving && onTrack.isEmpty()) return {};
     QString body = "<p>" + h(event.description.facts) + "</p>";
+    if (std::any_of(event.clips.begin(), event.clips.end(), [&](size_t c) { return !clipAt(gallery, c).traces.isEmpty(); }))
+        body += "<p>Traced: on these frames the light was too faint for the detector. SeleneWatch found it afterwards in the clip's "
+            "frames, on the same path.</p>";
     if (event.clips.size() > 1) body += "<p>Across " + QString::number(event.clips.size()) + " clips.</p>";
     if (!onTrack.isEmpty())
         body += "<p>On the fitted track: " + QString(onTrack.size() == 1 ? "trigger " : "triggers ") + onTrack.join(", ") + " of "

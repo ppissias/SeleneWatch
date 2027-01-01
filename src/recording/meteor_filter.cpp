@@ -74,6 +74,23 @@ bool fastTrack(const std::vector<PatchPoint>& points, const SpeedLimits& limits)
     return false;
 }
 
+// The light that was traced through the clip's frames when it was saved.
+bool fastTrace(const StreakTrace& trace, const SpeedLimits& limits)
+{
+    std::vector<PatchPoint> points;
+    for (const TracePoint& traced : trace.points)
+    {
+        PatchPoint point;
+        point.frameIndex = traced.frameIndex;
+        point.time = traced.time;
+        point.centre = traced.centre;
+        point.pixels = traced.pixels;
+        point.sigma = traced.sigma;
+        points.push_back(point);
+    }
+    return fastTrack(points, limits);
+}
+
 // Only discard a slow crossing if every patch agrees with the same motion.
 // Separate triggers and a faster object sharing the clip must survive.
 bool slowCrossing(const std::vector<TriggerPoint>& triggers, const std::vector<PatchPoint>& points,
@@ -360,6 +377,8 @@ MeteorReview classify(const QDir& dir, MemoryBudget budget)
         const auto track = followedTrack(*patches, trigger.frameIndex, trigger.peak, trigger.track);
         if (fastTrack(track, limits)) return {Decision::Likely, "Fast track within a mixed clip"};
     }
+    for (const StreakTrace& trace : tracesOf(clip, span))
+        if (fastTrace(trace, limits)) return {Decision::Likely, "Fast streak traced through the clip"};
     const auto end = info.value("collection_end");
     if (end != "post-event interval complete" && end != "maximum post-event interval")
         return uncertain("Capture ended early");

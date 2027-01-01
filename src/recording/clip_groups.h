@@ -14,8 +14,9 @@
 //
 //  - Moving, in the sky (Feature-145): what the detector passed on three or
 //    more frames, in three or more separate places, follows one steady motion
-//    within a few pixels, whatever else lit up elsewhere. Usually an aircraft,
-//    a satellite or a meteor.
+//    within a few pixels, whatever else lit up elsewhere. Or a light was
+//    traced in the clip's frames along such a path, where it was too faint for
+//    the detector. Usually an aircraft, a satellite or a meteor.
 //  - Moving, on the Moon: three or more triggers, on three or more frames and
 //    in three or more separate places, advance along a straight line, close to
 //    a steady motion (Feature-79) (fitted against time, leaving out at most
@@ -105,6 +106,28 @@ struct PatchPoint
 [[nodiscard]] std::vector<PatchPoint> followedTrack(const std::vector<PatchPoint>& patches,
     uint64_t frameIndex, QPoint peak, uint32_t trackId = 0);
 
+// Feature-145: one frame of a light that was followed in the clip's frames
+// beyond what the detector passed (recording/streak_trace).
+struct TracePoint
+{
+    uint64_t frameIndex{0};
+    std::chrono::system_clock::time_point time;
+    QPointF centre; // In the detector's reference coordinates, as a patch's.
+    QPoint place; // On the sensor.
+    int pixels{0};
+    double length{1}; // Along its long axis, in pixels.
+    double sigma{0}; // Of its strongest pixel.
+    double summedSigma{0}; // Of all its pixels together.
+    bool detected{false}; // The detector passed it on this frame too.
+};
+// One light, one point a frame, in frame order.
+struct StreakTrace
+{
+    std::vector<TracePoint> points;
+};
+// Whether the detector's patch is the traced light on that frame.
+[[nodiscard]] bool isSameLight(const TracePoint& traced, const PatchPoint& patch);
+
 // Feature-145: a light that moves steadily through a sky clip, in the
 // detector's reference pixels and seconds.
 struct SkyPath
@@ -160,10 +183,12 @@ struct ClipDescription
 // The group of one clip from its triggers and, when the overview measured
 // it, the run around its peak. arcsecPerPixel adds speeds in degrees.
 // patches: what the detector followed (Feature-75); none for a clip saved
-// before it, which is then grouped with the run.
+// before it, which is then grouped with the run. traces: what was found beside
+// them in the frames of a sky clip (Feature-145).
 [[nodiscard]] ClipDescription describeClip(const std::vector<TriggerPoint>& triggers,
     const std::optional<ActivityRun>& run = {}, std::optional<double> arcsecPerPixel = {},
-    TrackRules rules = TrackRules::Sky, const std::optional<std::vector<PatchPoint>>& patches = std::nullopt);
+    TrackRules rules = TrackRules::Sky, const std::optional<std::vector<PatchPoint>>& patches = std::nullopt,
+    const std::vector<StreakTrace>& traces = {});
 
 // A clip as the report sees it when putting clips together.
 struct ClipSpan

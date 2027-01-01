@@ -1,9 +1,11 @@
 #include "detector_observation.h"
 #include "capture/event_capture.h"
 #include "recording/clip_overview.h"
+#include "recording/event_metadata.h"
 #include "recording/event_writer.h"
 #include "recording/nightly_report.h"
 #include "recording/meteor_filter.h"
+#include "recording/streak_trace.h"
 #include "sky/point_spread.h"
 #include "sky/sky_exposure.h"
 #include "session/session_end.h"
@@ -148,6 +150,12 @@ private slots:
     void meteorRetention_data();
     void meteorRetention();
     void aFastPathIsKeptBesideAFixedStar();
+    void aFaintStreakIsTracedBeyondTheDetector_data();
+    void aFaintStreakIsTracedBeyondTheDetector();
+    void onlyWhatMovesIsTraced();
+    void tracedLightsKeepTheirNumbers();
+    void aTracedStreakReachesTheReport();
+    void aClipKnowsWhereThePictureStood();
     void theLimbAndStarsGiveTheWidthOfAPoint();
     void theEarthlitLimbGivesTheWidthToo();
     void theSunsAltitudeMatchesPublishedValues();
@@ -1498,6 +1506,384 @@ void SkyExtrasTest::aFastPathIsKeptBesideAFixedStar()
     QCOMPARE(review({0, 1, 3}, {false, false, false}).decision, MeteorReview::Decision::Likely);
     // Never on two successive frames: that could be a blinking aircraft.
     QVERIFY(review({0, 2, 4}, {false, false, false}).decision != MeteorReview::Decision::Likely);
+}
+
+namespace {
+
+// A sky with noise and a streak that moves by its own length from frame to
+// frame: brightness gives its light on frame i, in ADU over noise of 2.
+struct DrawnSky
+{
+    PixelFormat format{PixelFormat::Mono8};
+    int frames{120};
+    double seconds{1.0 / 30};
+    std::function<double(int frame, int x, int y)> light;
+    std::function<QPoint(int frame)> offset{[](int) { return QPoint(); }};
+};
+
+constexpr int kSkyWidth = 200, kSkyHeight = 120;
+
+std::vector<FramePtr> framesOf(const DrawnSky& sky)
+{
+    std::mt19937 random(145);
+    std::normal_distribution<double> noise(0, 2);
+    std::vector<FramePtr> frames;
+    for (int i = 0; i < sky.frames; ++i)
+    {
+        auto f = std::make_shared<Frame>();
+        f->width = kSkyWidth;
+        f->height = kSkyHeight;
+        f->format = sky.format;
+        f->significantBits = sky.format == PixelFormat::Mono16 ? 12 : 8;
+        f->frameIndex = static_cast<uint64_t>(i);
+        f->timestamp = utc(2027, 1, 1, 1, 0, 0) + duration_cast<system_clock::duration>(duration<double>(i * sky.seconds));
+        const QPoint offset = sky.offset(i);
+        for (int y = 0; y < kSkyHeight; ++y)
+            for (int x = 0; x < kSkyWidth; ++x)
+            {
+                const auto value = std::lround(60 + sky.light(i, x - offset.x(), y - offset.y()) + noise(random));
+                if (sky.format == PixelFormat::RGB888) f->data.insert(f->data.end(), 3, static_cast<uint8_t>(value));
+                else if (sky.format == PixelFormat::Mono16)
+                {
+                    f->data.push_back(static_cast<uint8_t>((value * 4) & 0xFF));
+                    f->data.push_back(static_cast<uint8_t>((value * 4) >> 8));
+                }
+                else f->data.push_back(static_cast<uint8_t>(value));
+            }
+        frames.push_back(f);
+    }
+    return frames;
+}
+
+// Ten pixels long and two wide, with its middle at x = 40 on frame 50 and 9 pixels further on each frame.
+bool inStreak(int i, int x, int y, double row = 60) { return std::abs(x - (40 + 9.0 * (i - 50))) <= 5 && (y == row || y == row + 1); }
+
+PatchPoint seenAt(const FramePtr& frame, double x, double y, uint32_t track)
+{
+    PatchPoint patch;
+    patch.frameIndex = frame->frameIndex;
+    patch.time = frame->timestamp;
+    patch.track = track;
+    patch.centre = {x, y};
+    patch.peak = patch.centre.toPoint();
+    patch.box = QRect(patch.peak.x() - 2, patch.peak.y(), 5, 2);
+    patch.pixels = 8;
+    patch.sigma = 7;
+    patch.length = 5;
+    patch.elongation = 2.5;
+    patch.triggered = true;
+    return patch;
+}
+
+} // namespace
+
+void SkyExtrasTest::aFaintStreakIsTracedBeyondTheDetector_data()
+{
+    QTest::addColumn<int>("format");
+    QTest::newRow("mono, 8 bits") << static_cast<int>(PixelFormat::Mono8);
+    QTest::newRow("mono, 12 bits") << static_cast<int>(PixelFormat::Mono16);
+    QTest::newRow("colour") << static_cast<int>(PixelFormat::RGB888);
+}
+
+// Feature-145, Part 2: a streak is on ten frames, and the detector had one of them.
+void SkyExtrasTest::aFaintStreakIsTracedBeyondTheDetector()
+{
+    QFETCH(int, format);
+    DrawnSky sky{static_cast<PixelFormat>(format)};
+    sky.light = [](int i, int x, int y) { return i >= 50 && i < 60 && inStreak(i, x, y) ? i == 54 ? 14.0 : 8.0 : 0.0; };
+    std::vector<FramePtr> frames = framesOf(sky);
+    StreakTraceRequest request;
+    request.patches = {seenAt(frames[54], 76, 60.5, 1)};
+    const auto checked = [](const StreakTraces& found) {
+        QCOMPARE(found.paths.size(), size_t{1});
+        const auto& points = found.paths.front().points;
+        QCOMPARE(points.size(), size_t{10});
+        QCOMPARE(points.front().frameIndex, uint64_t{50});
+        for (const TracePoint& p : points)
+        {
+            QCOMPARE(p.detected, p.frameIndex == 54);
+            QVERIFY(std::abs(p.centre.x() - (40 + 9.0 * (static_cast<double>(p.frameIndex) - 50))) < 1.5 && std::abs(p.centre.y() - 60.5) < 0.6);
+        }
+    };
+    checked(traceStreaks(frames, request));
+
+    // The detector followed it on three frames, under two numbers, with a hole between them.
+    request.patches = {seenAt(frames[53], 67, 60.5, 1), seenAt(frames[54], 76, 60.5, 2), seenAt(frames[56], 94, 60.5, 2)};
+    const StreakTraces longer = traceStreaks(frames, request);
+    QCOMPARE(longer.paths.size(), size_t{1});
+    QCOMPARE(longer.paths.front().points.size(), size_t{10});
+    QCOMPARE(std::count_if(longer.paths.front().points.begin(), longer.paths.front().points.end(), [](const TracePoint& p) { return p.detected; }), 3);
+
+    // Stars that drift take the picture along, also during the streak. The places of the path stay with the stars.
+    sky.offset = [](int i) { return QPoint(i / 20, 10 + i / 4); };
+    frames = framesOf(sky);
+    request.patches = {seenAt(frames[54], 76, 60.5, 1)};
+    for (int i = 0; i < sky.frames; ++i) request.offsets[static_cast<uint64_t>(i)] = sky.offset(i);
+    const StreakTraces drifting = traceStreaks(frames, request);
+    checked(drifting);
+    if (QTest::currentTestFailed()) return;
+    for (const TracePoint& p : drifting.paths.front().points)
+        QCOMPARE(p.place, p.centre.toPoint() + sky.offset(static_cast<int>(p.frameIndex)));
+}
+
+void SkyExtrasTest::onlyWhatMovesIsTraced()
+{
+    const auto pathsIn = [](const DrawnSky& sky, std::vector<PatchPoint> patches, StreakTraceRequest request = {}) {
+        request.patches = std::move(patches);
+        return traceStreaks(framesOf(sky), request);
+    };
+    const auto at = [](int i, double x, double y, uint32_t track = 1) {
+        auto f = std::make_shared<Frame>();
+        f->frameIndex = static_cast<uint64_t>(i);
+        f->timestamp = utc(2027, 1, 1, 1, 0, 0) + duration_cast<system_clock::duration>(duration<double>(i / 30.0));
+        return seenAt(f, x, y, track);
+    };
+    // A particle on one frame, beside a star that twinkles on the frames before and after.
+    DrawnSky sky;
+    sky.light = [](int i, int x, int y) {
+        if (i == 54 && inStreak(54, x, y)) return 30.0;
+        return std::abs(x - 92) <= 1 && std::abs(y - 60) <= 1 && i >= 45 && i % 2 ? 20.0 : 0.0;
+    };
+    QVERIFY(pathsIn(sky, {at(54, 76, 60.5), at(55, 92, 60, 2)}).paths.empty());
+    // Noise alone, whatever the detector saw.
+    sky.light = [](int, int, int) { return 0.0; };
+    QVERIFY(pathsIn(sky, {at(54, 76, 60.5)}).paths.empty());
+
+    // A light that is on three frames and then on none.
+    const auto streak = [](int begin, int end) {
+        return [=](int i, int x, int y) { return i >= begin && i <= end && inStreak(i, x, y) ? i == 54 ? 14.0 : 8.0 : 0.0; };
+    };
+    sky.light = streak(53, 55);
+    QCOMPARE(pathsIn(sky, {at(54, 76, 60.5)}).paths.size(), size_t{1});
+    // Two frames are no path. The meteor filter checks such a pair by itself.
+    sky.light = streak(54, 55);
+    QVERIFY(pathsIn(sky, {at(54, 76, 60.5)}).paths.empty());
+
+    // The mask hides part of the path, as it does from the detector, and so does a bright light with its margin.
+    sky.light = streak(50, 59);
+    StreakTraceRequest masked;
+    masked.mask = DetectionMask({DetectionMask::rectangle(90, 0, 110, kSkyHeight)});
+    const StreakTraces outside = pathsIn(sky, {at(54, 76, 60.5)}, masked);
+    QCOMPARE(outside.paths.size(), size_t{1});
+    QCOMPARE(outside.paths.front().points.back().frameIndex, uint64_t{55});
+    sky.light = [&](int i, int x, int y) { return streak(50, 59)(i, x, y) + (x >= 110 && y >= 70 ? 150 : 0); };
+    StreakTraceRequest bright;
+    bright.ignoreAboveShare = 0.7;
+    bright.ignoreMarginPixels = 12;
+    const StreakTraces beside = pathsIn(sky, {at(54, 76, 60.5)}, bright);
+    QCOMPARE(beside.paths.size(), size_t{1});
+    QCOMPARE(beside.paths.front().points.back().frameIndex, uint64_t{56});
+
+    // A gap in the frames ends the path, and with slow frames nothing is looked for.
+    sky.light = streak(50, 59);
+    std::vector<FramePtr> frames = framesOf(sky);
+    frames.erase(frames.begin() + 57);
+    StreakTraceRequest request;
+    request.patches = {at(54, 76, 60.5)};
+    const StreakTraces cut = traceStreaks(frames, request);
+    QCOMPARE(cut.paths.size(), size_t{1});
+    QCOMPARE(cut.paths.front().points.back().frameIndex, uint64_t{56});
+    sky.seconds = 1;
+    const StreakTraces slow = pathsIn(sky, {at(54, 76, 60.5)});
+    QVERIFY(slow.paths.empty());
+    QCOMPARE(slow.notLookedFor, QString("the frames are more than 0.2 s apart"));
+    // A clip of a few frames has no sky to compare with.
+    sky.seconds = 1.0 / 30;
+    sky.frames = 12;
+    sky.light = [](int i, int x, int y) { return inStreak(i + 48, x, y) ? 14.0 : 0.0; };
+    QVERIFY(pathsIn(sky, {at(6, 76, 60.5)}).paths.empty());
+
+    // Not every spot of a clip that twinkles everywhere is tried, and that is counted.
+    sky.frames = 120;
+    sky.light = [](int, int, int) { return 0.0; };
+    std::vector<PatchPoint> many;
+    for (int i = 0; i < 40; ++i) many.push_back(at(20 + 2 * (i % 7), 10 + 17 * (i % 11), 10 + 23 * (i % 5), static_cast<uint32_t>(i + 1)));
+    const StreakTraces busy = pathsIn(sky, many);
+    QCOMPARE(busy.tried, 32);
+    QCOMPARE(busy.leftOut, 8);
+}
+
+// Two streaks on the same frames, and a light that the detector had in two pieces.
+void SkyExtrasTest::tracedLightsKeepTheirNumbers()
+{
+    DrawnSky sky;
+    sky.light = [](int i, int x, int y) {
+        const bool first = i >= 50 && i < 60 && inStreak(i, x, y, 30);
+        const bool second = i >= 52 && i < 58 && inStreak(112 - i, x, y, 80); // The other way.
+        return first || second ? i == 54 ? 14.0 : 8.0 : 0.0;
+    };
+    const auto frames = framesOf(sky);
+    StreakTraceRequest request;
+    request.patches = {seenAt(frames[54], 74, 30.5, 1), seenAt(frames[54], 79, 30.5, 2), seenAt(frames[54], 112, 80.5, 3)};
+    const StreakTraces found = traceStreaks(frames, request);
+    QCOMPARE(found.paths.size(), size_t{2});
+    for (const StreakTrace& trace : found.paths)
+    {
+        QSet<uint64_t> once;
+        for (const TracePoint& p : trace.points) once.insert(p.frameIndex);
+        QCOMPARE(once.size(), static_cast<qsizetype>(trace.points.size()));
+        QCOMPARE(std::count_if(trace.points.begin(), trace.points.end(), [](const TracePoint& p) { return p.detected; }), 1);
+    }
+    TriggerPoint trigger = at(0, 74, 30);
+    trigger.time = frames[54]->timestamp;
+    trigger.frameIndex = 54;
+    trigger.peak = request.patches.front().peak;
+    const ClipDescription both = describeClip({trigger}, {}, {}, TrackRules::Sky, request.patches, found.paths);
+    QCOMPARE(both.group, ClipGroup::Moving);
+    QVERIFY2(both.facts.startsWith("1 trigger, followed on 10 frames over 0.300 s (1 detected, 9 traced) along a straight line from (")
+        && both.facts.contains("; another path on 6 frames over 0.167 s (1 detected, 5 traced) from ("), qPrintable(both.facts));
+    QVERIFY(both.onMovingTrack(0));
+    // A damaged file can hold a path of one frame. It changes nothing.
+    std::vector<StreakTrace> damaged = found.paths;
+    damaged.insert(damaged.begin(), StreakTrace{{damaged.front().points.back()}});
+    QCOMPARE(describeClip({trigger}, {}, {}, TrackRules::Sky, request.patches, damaged).facts, both.facts);
+
+    // A path of a few faint frames has no exact speed.
+    StreakTrace three = found.paths.front();
+    three.points = {three.points.begin() + 3, three.points.begin() + 6};
+    for (int i = 0; i < 3; ++i) three.points[static_cast<size_t>(i)].centre = QPointF(67 + 9 * i, 30.5);
+    const ClipDescription few = describeClip({trigger}, {}, 100, TrackRules::Sky, request.patches, {three});
+    QVERIFY2(few.facts.contains("(1 detected, 2 traced)") && few.facts.contains(" at about 270 px/s (7.5°/s)"), qPrintable(few.facts));
+}
+
+// From the detector to event.txt, the pictures, the meteor filter and the report.
+void SkyExtrasTest::aTracedStreakReachesTheReport()
+{
+    DrawnSky sky;
+    sky.light = [](int i, int x, int y) {
+        // On one frame bright enough for the detector, then too faint.
+        return i >= 52 && i < 60 && inStreak(i, x, y) ? i == 54 ? 40.0 : 7.0 : 0.0;
+    };
+    std::vector<FramePtr> frames = framesOf(sky);
+    DetectionSettings detection;
+    detection.sigma = 6;
+    detection.minPixels = 4;
+    detection.oneFrame = true;
+    CaptureSettings capture;
+    capture.target = Target::Sky;
+    capture.historySeconds = 1.5;
+    capture.postSeconds = 1.5;
+    QMap<bool, QString> traces, groups;
+    for (const bool video : {true, false})
+    {
+        // Without its video, the clip of a recording names the frames there.
+        capture.recordingClipVideo = video;
+        std::vector<EventClip> clips;
+        EventCapture events(capture, {}, [&](EventClip clip) { clips.push_back(std::move(clip)); }, detection);
+        for (const FramePtr& f : frames)
+        {
+            auto played = std::make_shared<Frame>(*f);
+            played->replayed = true;
+            events.onFrame(played);
+        }
+        events.finishPartial();
+        QCOMPARE(clips.size(), size_t{1});
+        QCOMPARE(clips.front().triggers.size(), size_t{1});
+        QCOMPARE(clips.front().triggers.front().triggerFrameIndex, uint64_t{54});
+        clips.front().meteorOnly = video;
+        QTemporaryDir root;
+        QObject context;
+        std::vector<ClipWriteResult> results;
+        QString report;
+        {
+            EventWriter writer(&context, root.path(), 256 * 1024 * 1024, [&](const auto& result) { results.push_back(result); });
+            writer.setOutputRoot(root.path(), true);
+            writer.submit(std::move(clips.front()));
+            writer.finishReport(root.path(), [&](QString path, QString) { report = path; });
+            QTRY_VERIFY_WITH_TIMEOUT(!report.isEmpty(), 10000);
+        }
+        QCOMPARE(results.size(), size_t{1});
+        const QDir dir(results.front().folder);
+        QCOMPARE(dir.exists("event.ser"), video);
+        const QString text = textOf(dir.filePath("event.txt"));
+        QVERIFY2(text.contains("\nstreak_traces: paths=1 tried=1 left_out=0;"), qPrintable(text));
+        QCOMPARE(text.count("\nstreak_trace: path=1 "), qsizetype{8});
+        QCOMPARE(text.count(" detected=no\n"), qsizetype{7});
+        for (const QString& line : text.split('\n')) if (line.startsWith("streak_trace: ")) traces[video] += line + "\n";
+        const auto group = QRegularExpression(R"(\ngroup: moving \((.*)\); measured)").match(text);
+        QVERIFY2(group.hasMatch(), qPrintable(text));
+        groups[video] = group.captured(1);
+        QVERIFY2(groups[video].startsWith("1 trigger, followed on 8 frames over 0.233 s (1 detected, 7 traced) along a straight line from (58, "),
+            qPrintable(groups[video]));
+        // The strip shows the whole path, from its first faint frame to its last.
+        const ClipOverview overview = [&] {
+            const auto clip = EventMetadata::inspect(dir, ".", "event.txt");
+            OverviewRequest request;
+            request.triggers = EventMetadata::spanOf(clip).triggers;
+            request.peakFrameIndex = 54;
+            request.peakPoint = request.triggers.front().peak;
+            request.patches = EventMetadata::patchesOf(clip, EventMetadata::spanOf(clip));
+            request.traces = EventMetadata::tracesOf(clip, EventMetadata::spanOf(clip));
+            return makeClipOverview(frames, request);
+        }();
+        QVERIFY(overview.stripFrames == (std::vector<uint64_t>{51, 52, 54, 59, 60}));
+        QVERIFY(std::abs(overview.stripCentres[1].x() - 58) <= 2 && std::abs(overview.stripCentres[3].x() - 121) <= 2);
+        // The report is made from the files alone and says the same.
+        QVERIFY(textOf(report).contains(groups[video].toHtmlEscaped()));
+        const QDir pages(root.filePath("events"));
+        QCOMPARE(pages.entryList({"event-*.html"}).size(), qsizetype{1});
+        QVERIFY(textOf(pages.filePath("event-0001.html")).contains("too faint for the detector"));
+        if (video) QVERIFY2(textOf(dir.filePath("meteor.txt")).contains("decision: Likely meteor\nreason: Fast streak traced through the clip"),
+            qPrintable(textOf(dir.filePath("meteor.txt"))));
+    }
+    QCOMPARE(traces[false], traces[true]);
+    QCOMPARE(groups[false], groups[true]);
+}
+
+// While SeleneWatch compensates star drift, the detector knows how far the
+// picture had moved on each frame, also on those without a trigger.
+void SkyExtrasTest::aClipKnowsWhereThePictureStood()
+{
+    DrawnSky sky;
+    sky.light = [](int i, int x, int y) { return i >= 52 && i < 60 && inStreak(i, x, y) ? i == 54 ? 40.0 : 7.0 : 0.0; };
+    sky.offset = [](int i) { return QPoint(i / 20, 10 + i / 4); };
+    DetectionSettings detection;
+    detection.sigma = 6;
+    detection.minPixels = 4;
+    detection.oneFrame = true;
+    CaptureSettings capture;
+    capture.target = Target::Sky;
+    capture.historySeconds = 1.5;
+    capture.postSeconds = 1.5;
+    std::vector<EventClip> clips;
+    EventCapture events(capture, {}, [&](EventClip clip) { clips.push_back(std::move(clip)); }, detection);
+    for (const FramePtr& f : framesOf(sky))
+    {
+        const QPoint moved = sky.offset(static_cast<int>(f->frameIndex));
+        FrameShift shift;
+        shift.mode = ShiftMode::Integer;
+        shift.state = StabilizationState::Locked;
+        shift.method = StabilizationMethod::StarField;
+        shift.dx = moved.x();
+        shift.dy = moved.y();
+        events.onFrame(f, {}, shift);
+    }
+    events.finishPartial();
+    QCOMPARE(clips.size(), size_t{1});
+    const EventClip& clip = clips.front();
+    QCOMPARE(clip.offsets.size(), clip.frames.size());
+    for (size_t i = 0; i < clip.offsets.size(); ++i)
+    {
+        QCOMPARE(clip.offsets[i].frameIndex, clip.frames[i]->frameIndex);
+        QCOMPARE(QPoint(clip.offsets[i].x, clip.offsets[i].y), sky.offset(static_cast<int>(clip.offsets[i].frameIndex)));
+    }
+    QTemporaryDir root;
+    QObject context;
+    std::vector<ClipWriteResult> results;
+    {
+        EventWriter writer(&context, root.path(), 256 * 1024 * 1024, [&](const auto& result) { results.push_back(result); });
+        writer.submit(std::move(clips.front()));
+        QTRY_COMPARE_WITH_TIMEOUT(results.size(), size_t{1}, 10000);
+    }
+    const auto saved = EventMetadata::inspect(QDir(results.front().folder), ".", "event.txt");
+    const auto traces = EventMetadata::tracesOf(saved, EventMetadata::spanOf(saved));
+    QCOMPARE(traces.size(), size_t{1});
+    QCOMPARE(traces.front().points.size(), size_t{8});
+    for (const TracePoint& p : traces.front().points)
+    {
+        QVERIFY(std::abs(p.centre.y() - 60.5) < 1);
+        QCOMPARE(p.place, p.centre.toPoint() + sky.offset(static_cast<int>(p.frameIndex)));
+    }
 }
 
 int main(int argc, char** argv)

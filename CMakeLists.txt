@@ -65,7 +65,7 @@ add_library(selenewatch_core STATIC
     src/recording/event_metadata.cpp src/recording/meteor_filter.cpp
     src/recording/metadata_text.cpp src/recording/moon_report.cpp src/recording/output_paths.cpp src/recording/batch_summary.cpp src/recording/nightly_report.cpp src/recording/report_cards.cpp src/recording/ffmpeg_video.cpp
     src/recording/flash_photometry.cpp src/recording/flash_neighbours.cpp src/recording/flash_light_curve.cpp
-    src/recording/frame_timing.cpp src/recording/recording_writer.cpp src/recording/occultation_note.cpp src/display/star_mark.cpp src/recording/clip_groups.cpp src/recording/report_links.cpp src/recording/spot_checks.cpp
+    src/recording/frame_timing.cpp src/recording/recording_writer.cpp src/recording/occultation_note.cpp src/display/star_mark.cpp src/recording/clip_groups.cpp src/recording/streak_trace.cpp src/recording/report_links.cpp src/recording/spot_checks.cpp
     src/recording/collab_hold_store.h src/recording/collab_hold_store.cpp
     src/recording/collab_recovery_checker.h src/recording/collab_recovery_checker.cpp
     src/sky/moon_position.cpp src/sky/sky_schedule.cpp src/sky/sky_exposure.cpp src/sky/equator.cpp src/sky/planet_position.cpp src/sky/target_aim.cpp

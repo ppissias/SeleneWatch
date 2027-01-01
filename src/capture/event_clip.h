@@ -150,6 +150,14 @@ struct FramePatches
     int omitted{0}; // More patches on that frame than were kept.
 };
 
+// Feature-145: where the picture stood on a frame, in whole pixels: its place
+// on the sensor less the detector's reference.
+struct FrameOffset
+{
+    uint64_t frameIndex{0};
+    int x{0}, y{0};
+};
+
 // The frames on which the detector followed the patch of this trigger, the
 // trigger's own included.
 [[nodiscard]] int framesFollowed(const std::vector<FramePatches>& patches, const ClipTrigger& trigger);
@@ -198,6 +206,8 @@ struct EventClip
     // without the detector running has none either.
     std::vector<FramePatches> patches;
     bool patchesRecorded{false};
+    // Feature-145: for the frames on which the picture had moved, oldest first.
+    std::vector<FrameOffset> offsets;
     // When this clip continues a long event: the first trigger time of the
     // clip before, which names that clip's folder.
     std::optional<std::chrono::system_clock::time_point> continuesClipTriggeredAt;

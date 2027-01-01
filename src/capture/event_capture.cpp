@@ -131,10 +131,20 @@ void EventCapture::rememberFrame(const Frame& frame)
     while (!endedClips_.empty() && (!oldest || endedClips_.front().lastFrame < *oldest)) endedClips_.pop_front();
 }
 
-// A frame added to the clip brings its patches, when it had any.
-void EventCapture::addClipPatches(uint64_t frameIndex)
+// Frames added to the clip bring their patches and the place of the picture,
+// when there is something to say. Frames before the clip's go to its front.
+void EventCapture::addClipRecords(uint64_t first, uint64_t last)
 {
-    if (!patchHistory_.empty() && patchHistory_.back().frameIndex == frameIndex) clip_.patches.push_back(patchHistory_.back());
+    const auto add = [&](const auto& history, auto& kept, const auto& recordOf, const auto& says) {
+        auto at = std::lower_bound(history.begin(), history.end(), first,
+            [](const auto& entry, uint64_t frame) { return entry.frameIndex < frame; });
+        auto to = !kept.empty() && kept.front().frameIndex > last ? kept.begin() : kept.end();
+        for (; at != history.end() && at->frameIndex <= last; ++at)
+            if (says(*at)) to = std::next(kept.insert(to, recordOf(*at)));
+    };
+    add(patchHistory_, clip_.patches, [](const FramePatches& entry) { return entry; }, [](const FramePatches&) { return true; });
+    add(placeHistory_, clip_.offsets, [](const FramePlace& place) { return FrameOffset{place.frameIndex, place.sensorDx, place.sensorDy}; },
+        [](const FramePlace& place) { return place.sensorDx || place.sensorDy; });
 }
 
 std::optional<size_t> EventCapture::endOfClip() const
@@ -187,7 +197,7 @@ void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest displa
         {
             clip_.frames.push_back(frame); ++clip_.framesAfter;
             clip_.payloadBytes += frame->data.capacity();
-            addClipPatches(frame->frameIndex);
+            addClipRecords(frame->frameIndex, frame->frameIndex);
         }
         else beginClip(currentTrigger(detector_.candidates().front(), *frame, false));
         for (size_t i=0;i<detector_.candidates().size();++i)
@@ -204,7 +214,7 @@ void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest displa
     {
         clip_.frames.push_back(frame); ++clip_.framesAfter;
         clip_.payloadBytes += frame->data.capacity();
-        addClipPatches(frame->frameIndex);
+        addClipRecords(frame->frameIndex, frame->frameIndex);
     }
     if (collecting_)
     {
@@ -333,10 +343,7 @@ FaintClipAnswer EventCapture::saveFaint(const FaintFind& find)
                 bytes += frame->data.capacity();
             }
         if (clip_.payloadBytes + bytes >= maxClipBytes_) return {};
-        std::vector<FramePatches> patches;
-        for (const FramePatches& entry : patchHistory_)
-            if (entry.frameIndex >= older.front()->frameIndex && entry.frameIndex <= older.back()->frameIndex) patches.push_back(entry);
-        clip_.patches.insert(clip_.patches.begin(), patches.begin(), patches.end());
+        addClipRecords(older.front()->frameIndex, older.back()->frameIndex);
         clip_.frames.insert(clip_.frames.begin(), older.begin(), older.end());
         clip_.payloadBytes += bytes;
         clip_.triggers.push_back(trigger);
@@ -430,10 +437,7 @@ void EventCapture::beginClip(const ClipTrigger& trigger, bool withHistory)
     // Feature-75: the detector ran on every frame of the clip, so its
     // patches go with them.
     clip_.patchesRecorded = true;
-    if (!clip_.frames.empty())
-        for (const FramePatches& entry : patchHistory_)
-            if (entry.frameIndex >= clip_.frames.front()->frameIndex && entry.frameIndex <= clip_.frames.back()->frameIndex)
-                clip_.patches.push_back(entry);
+    if (!clip_.frames.empty()) addClipRecords(clip_.frames.front()->frameIndex, clip_.frames.back()->frameIndex);
     clip_.triggers.push_back(trigger);
     countFrames();
     lastFiringTime_ = trigger.intervalTime;
