@@ -8,11 +8,14 @@
 #include <QtWidgets/QDialog>
 
 #include <atomic>
+#include <chrono>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
 
 class ClipTimeline;
+class FineSleepResolution;
 class PreviewWidget;
 class QCheckBox;
 class QCloseEvent;
@@ -25,6 +28,47 @@ class QSpinBox;
 class QTimer;
 class QToolButton;
 class SerReader;
+
+// Tracks playback pacing and detects sustained slow playback in ClipViewerDialog.
+// Pure state machine over caller-supplied steady-clock timestamps so tests can
+// drive it deterministically without sleeping.
+class ClipPlaybackPacer
+{
+public:
+    // Warn when sustained playback falls more than 25% below the recorded rate,
+    // and clear once it recovers to at least 85% (hysteresis avoids flicker).
+    static constexpr double kSlowThreshold = 0.75;
+    static constexpr double kRecoverThreshold = 0.85;
+    static constexpr double kWindowSeconds = 1.0;
+    static constexpr double kMinMeasureSeconds = 0.5;
+    static constexpr int kMinSamples = 4;
+
+    void reset(std::chrono::steady_clock::time_point now = {});
+    // Schedules the initial wait right after Play starts on the current frame.
+    [[nodiscard]] std::chrono::nanoseconds startWait(std::chrono::steady_clock::time_point now,
+        double nextExpectedSeconds);
+    // Records that one frame step with recorded duration expectedSeconds finished
+    // rendering at wall time now. Returns how long to wait before the next frame.
+    [[nodiscard]] std::chrono::nanoseconds recordStep(std::chrono::steady_clock::time_point now,
+        double expectedSeconds, double nextExpectedSeconds);
+
+    [[nodiscard]] bool isSlow() const { return slow_; }
+    [[nodiscard]] double actualFps() const { return actualFps_; }
+    [[nodiscard]] double recordedFps() const { return recordedFps_; }
+
+private:
+    struct Sample
+    {
+        std::chrono::steady_clock::time_point wall;
+        double expectedSeconds{0.0};
+    };
+
+    std::deque<Sample> samples_;
+    std::chrono::steady_clock::time_point nextFrameAt_{};
+    bool slow_{false};
+    double actualFps_{0.0};
+    double recordedFps_{0.0};
+};
 
 // Feature-89: in-app SER recording viewer opened from reports. Plays a SER
 // file with frame stepping and a range timeline, applies black/white levels
@@ -48,6 +92,7 @@ public:
     [[nodiscard]] int currentFrame() const { return currentIndex_; }
     [[nodiscard]] int rangeStart() const { return rangeFirst_; }
     [[nodiscard]] int rangeEnd() const { return rangeLast_; }
+    [[nodiscard]] double sourceFps() const { return sourceFps_; }
     [[nodiscard]] bool isPlaying() const { return playing_; }
     // Exports the current range, stretch curve and crop to outputPath. Used by
     // the Export button after its Save dialog and by tests.
@@ -66,11 +111,15 @@ private:
     void buildUi();
     bool openRecording();
     bool readFrame(int index);
-    void showFrame(int index);
+    bool showFrame(int index, bool fromPlayback = false);
     void refreshToneImage();
     void playPause();
     void stopPlayback();
     void advancePlayback();
+    [[nodiscard]] std::optional<int> nextPlaybackIndex() const;
+    [[nodiscard]] double stepDurationSeconds(int fromIndex, int toIndex) const;
+    void schedulePlaybackWait(std::chrono::nanoseconds wait);
+    void updatePlaybackWarning();
     void stepFrame(int delta);
     void updateFrameLabel();
     void updateRangeControls();
@@ -113,6 +162,8 @@ private:
     bool updatingRange_{false};
     std::optional<TimelapseExportCrop> exportCrop_;
     QTimer* playTimer_{nullptr};
+    ClipPlaybackPacer playbackPacer_;
+    std::unique_ptr<FineSleepResolution> playbackTimerResolution_;
 
     PreviewWidget* preview_{nullptr};
     ClipTimeline* timeline_{nullptr};
@@ -121,6 +172,7 @@ private:
     QLabel* zoomLabel_{nullptr};
     QLabel* cropStatus_{nullptr};
     QLabel* statusLabel_{nullptr};
+    QLabel* playbackWarning_{nullptr};
     QPushButton* playBtn_{nullptr};
     QToolButton* prevBtn_{nullptr};
     QToolButton* nextBtn_{nullptr};

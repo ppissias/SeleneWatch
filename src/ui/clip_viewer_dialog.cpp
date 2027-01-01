@@ -1,6 +1,7 @@
 #include "ui/clip_viewer_dialog.h"
 
 #include "recording/ser_reader.h"
+#include "sources/fine_sleep.h"
 #include "timelapse/clip_gif.h"
 #include "timelapse/stack_processor.h"
 #include "ui/preview_widget.h"
@@ -39,6 +40,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <thread>
 
 namespace {
@@ -84,12 +86,66 @@ QToolButton* makeZoomButton(QWidget* parent, const QString& text, const QString&
 
 } // namespace
 
+void ClipPlaybackPacer::reset(std::chrono::steady_clock::time_point now)
+{
+    samples_.clear();
+    samples_.push_back({now, 0.0});
+    nextFrameAt_ = now;
+    slow_ = false;
+    actualFps_ = 0.0;
+    recordedFps_ = 0.0;
+}
+
+std::chrono::nanoseconds ClipPlaybackPacer::startWait(std::chrono::steady_clock::time_point now,
+    double nextExpectedSeconds)
+{
+    reset(now);
+    const auto nextDur = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::duration<double>(std::max(0.0, nextExpectedSeconds)));
+    nextFrameAt_ = now + nextDur;
+    return nextDur;
+}
+
+std::chrono::nanoseconds ClipPlaybackPacer::recordStep(std::chrono::steady_clock::time_point now,
+    double expectedSeconds, double nextExpectedSeconds)
+{
+    if (samples_.empty()) samples_.push_back({now, 0.0});
+    samples_.push_back({now, std::max(0.0, expectedSeconds)});
+    while (samples_.size() > static_cast<size_t>(kMinSamples + 1)
+        && std::chrono::duration<double>(now - samples_[1].wall).count() >= kWindowSeconds)
+    {
+        samples_.pop_front();
+    }
+    const int steps = static_cast<int>(samples_.size()) - 1;
+    const double wallSeconds = std::chrono::duration<double>(now - samples_.front().wall).count();
+    if (steps >= kMinSamples && wallSeconds >= kMinMeasureSeconds)
+    {
+        double recordedSeconds = 0.0;
+        for (size_t i = 1; i < samples_.size(); ++i)
+            recordedSeconds += samples_[i].expectedSeconds;
+        if (recordedSeconds > 0.0)
+        {
+            actualFps_ = static_cast<double>(steps) / wallSeconds;
+            recordedFps_ = static_cast<double>(steps) / recordedSeconds;
+            const double ratio = recordedSeconds / wallSeconds;
+            if (!slow_ && ratio < kSlowThreshold) slow_ = true;
+            else if (slow_ && ratio >= kRecoverThreshold) slow_ = false;
+        }
+    }
+    const auto nextDur = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::duration<double>(std::max(0.0, nextExpectedSeconds)));
+    nextFrameAt_ = std::max(nextFrameAt_ + nextDur, now);
+    return nextFrameAt_ - now;
+}
+
 ClipViewerDialog::ClipViewerDialog(const QString& serPath, QWidget* parent)
     : QDialog(parent), serPath_(QFileInfo(serPath).absoluteFilePath()), playTimer_(new QTimer(this))
 {
     setWindowTitle(QString("Recording viewer — %1").arg(QFileInfo(serPath_).fileName()));
     setSizeGripEnabled(true);
     resize(1180, 780);
+    playTimer_->setSingleShot(true);
+    playTimer_->setTimerType(Qt::PreciseTimer);
     buildUi();
     connect(playTimer_, &QTimer::timeout, this, &ClipViewerDialog::advancePlayback);
     openRecording();
@@ -215,10 +271,20 @@ void ClipViewerDialog::buildUi()
     rangeRow->addStretch(1);
     left->addLayout(rangeRow);
 
+    auto* statusRow = new QHBoxLayout();
+    statusRow->setContentsMargins(0, 0, 0, 0);
+    statusRow->setSpacing(0);
     statusLabel_ = new QLabel("", leftWidget);
     statusLabel_->setObjectName("clipViewerStatus");
     statusLabel_->setWordWrap(true);
-    left->addWidget(statusLabel_);
+    playbackWarning_ = new QLabel("", leftWidget);
+    playbackWarning_->setObjectName("clipViewerPlaybackWarning");
+    playbackWarning_->setWordWrap(true);
+    playbackWarning_->setStyleSheet("color: #d99326;");
+    playbackWarning_->hide();
+    statusRow->addWidget(statusLabel_, 1);
+    statusRow->addWidget(playbackWarning_, 1);
+    left->addLayout(statusRow);
 
     outer->addWidget(leftWidget, 1);
 
@@ -513,7 +579,7 @@ bool ClipViewerDialog::openRecording()
             sourceFps_ = static_cast<double>(frameCount_ - 1) / seconds;
     }
     if (!std::isfinite(sourceFps_) || sourceFps_ <= 0.0) sourceFps_ = 10.0;
-    sourceFps_ = std::clamp(sourceFps_, 1.0, 60.0);
+    sourceFps_ = std::clamp(sourceFps_, 0.1, 1000.0);
     rangeFirst_ = 0;
     rangeLast_ = frameCount_ - 1;
     currentIndex_ = 0;
@@ -575,11 +641,11 @@ bool ClipViewerDialog::readFrame(int index)
     return true;
 }
 
-void ClipViewerDialog::showFrame(int index)
+bool ClipViewerDialog::showFrame(int index, bool fromPlayback)
 {
-    if (!valid_) return;
+    if (!valid_) return false;
     const int clamped = std::clamp(index, 0, frameCount_ - 1);
-    if (!readFrame(clamped)) return;
+    if (!readFrame(clamped)) return false;
     currentIndex_ = clamped;
     if (timeline_)
     {
@@ -589,6 +655,14 @@ void ClipViewerDialog::showFrame(int index)
     updateFrameLabel();
     refreshToneImage();
     if (preview_) preview_->setExportCropBox(exportCrop_ ? std::optional<QRect>(exportCrop_->region) : std::nullopt);
+    if (!fromPlayback && playing_)
+    {
+        const auto next = nextPlaybackIndex();
+        const double nextSec = next ? stepDurationSeconds(currentIndex_, *next) : (1.0 / sourceFps_);
+        schedulePlaybackWait(playbackPacer_.startWait(std::chrono::steady_clock::now(), nextSec));
+        updatePlaybackWarning();
+    }
+    return true;
 }
 
 void ClipViewerDialog::refreshToneImage()
@@ -744,6 +818,56 @@ void ClipViewerDialog::clearCrop()
     updateCropStatus();
 }
 
+std::optional<int> ClipViewerDialog::nextPlaybackIndex() const
+{
+    if (loopRange_->isChecked())
+        return currentIndex_ >= rangeLast_ ? rangeFirst_ : currentIndex_ + 1;
+    if (currentIndex_ >= frameCount_ - 1) return std::nullopt;
+    return currentIndex_ + 1;
+}
+
+double ClipViewerDialog::stepDurationSeconds(int fromIndex, int toIndex) const
+{
+    const double nominal = 1.0 / sourceFps_;
+    if (reader_ && reader_->hasFrameTimes() && toIndex == fromIndex + 1)
+    {
+        const double dt = std::chrono::duration<double>(
+            reader_->frameTime(toIndex) - reader_->frameTime(fromIndex)).count();
+        if (std::isfinite(dt) && dt > 0.0 && dt <= std::max(5.0, 4.0 * nominal))
+            return dt;
+    }
+    return nominal;
+}
+
+void ClipViewerDialog::schedulePlaybackWait(std::chrono::nanoseconds wait)
+{
+    const auto clamped = std::max(std::chrono::nanoseconds::zero(), wait);
+    const auto roundedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        clamped + std::chrono::microseconds{500}).count();
+    const int timeoutMs = static_cast<int>(std::min<long long>(roundedMs, std::numeric_limits<int>::max()));
+    playTimer_->start(timeoutMs);
+}
+
+void ClipViewerDialog::updatePlaybackWarning()
+{
+    if (!statusLabel_ || !playbackWarning_) return;
+    if (playing_ && playbackPacer_.isSlow())
+    {
+        const double recorded = playbackPacer_.recordedFps() > 0.0 ? playbackPacer_.recordedFps() : sourceFps_;
+        const QString rateKind = reader_ && !reader_->hasFrameTimes() ? QStringLiteral("nominal") : QStringLiteral("recorded");
+        playbackWarning_->setText(QString("⚠ Playing at %1 fps (%2 %3 fps) — showing every frame")
+            .arg(playbackPacer_.actualFps(), 0, 'f', 1).arg(rateKind).arg(recorded, 0, 'f', 1));
+        statusLabel_->hide();
+        playbackWarning_->show();
+    }
+    else
+    {
+        playbackWarning_->hide();
+        playbackWarning_->clear();
+        statusLabel_->show();
+    }
+}
+
 void ClipViewerDialog::playPause()
 {
     if (playing_)
@@ -755,16 +879,19 @@ void ClipViewerDialog::playPause()
     if (loopRange_->isChecked())
     {
         if (currentIndex_ < rangeFirst_ || currentIndex_ >= rangeLast_)
-            showFrame(rangeFirst_);
+            if (!showFrame(rangeFirst_)) return;
     }
     else if (currentIndex_ >= frameCount_ - 1)
     {
-        showFrame(0);
+        if (!showFrame(0)) return;
     }
     playing_ = true;
     playBtn_->setText("⏸ Pause");
-    const double playback = std::clamp(sourceFps_, 1.0, 30.0);
-    playTimer_->start(std::max(10, static_cast<int>(std::lround(1000.0 / playback))));
+    playbackTimerResolution_ = std::make_unique<FineSleepResolution>();
+    const auto next = nextPlaybackIndex();
+    const double nextSec = next ? stepDurationSeconds(currentIndex_, *next) : (1.0 / sourceFps_);
+    schedulePlaybackWait(playbackPacer_.startWait(std::chrono::steady_clock::now(), nextSec));
+    updatePlaybackWarning();
 }
 
 void ClipViewerDialog::stopPlayback()
@@ -772,27 +899,33 @@ void ClipViewerDialog::stopPlayback()
     if (!playing_) return;
     playing_ = false;
     if (playTimer_) playTimer_->stop();
+    playbackTimerResolution_.reset();
+    playbackPacer_.reset();
     if (playBtn_) playBtn_->setText("▶ Play");
+    updatePlaybackWarning();
 }
 
 void ClipViewerDialog::advancePlayback()
 {
     if (!valid_ || !playing_) return;
-    if (loopRange_->isChecked())
-    {
-        if (currentIndex_ >= rangeLast_)
-            showFrame(rangeFirst_);
-        else
-            showFrame(currentIndex_ + 1);
-    }
-    else if (currentIndex_ >= frameCount_ - 1)
+    const int prev = currentIndex_;
+    const auto next = nextPlaybackIndex();
+    if (!next)
     {
         stopPlayback();
+        return;
     }
-    else
+    const double stepSec = stepDurationSeconds(prev, *next);
+    if (!showFrame(*next, true))
     {
-        showFrame(currentIndex_ + 1);
+        stopPlayback();
+        return;
     }
+    const auto afterNext = nextPlaybackIndex();
+    const double nextSec = afterNext ? stepDurationSeconds(*next, *afterNext) : (1.0 / sourceFps_);
+    const auto wait = playbackPacer_.recordStep(std::chrono::steady_clock::now(), stepSec, nextSec);
+    updatePlaybackWarning();
+    schedulePlaybackWait(wait);
 }
 
 void ClipViewerDialog::stepFrame(int delta)

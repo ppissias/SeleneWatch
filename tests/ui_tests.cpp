@@ -289,6 +289,8 @@ private slots:
     void resharpenAlignmentPointsAndZones();
     void clipViewerPlaysStretchesCropsAndExportsGif();
     void clipTimelineTrianglePrefersCurrentOverCoincidentHandles();
+    void clipPlaybackPacerTracksRecordedRateAndWarnsWhenSlow();
+    void clipViewerPlaybackKeepsRecordedFpsAndShowsSlowWarning();
 };
 
 // No source at start; View → Testing tools offers the synthetic source and the
@@ -8561,6 +8563,153 @@ void UiTest::clipTimelineTrianglePrefersCurrentOverCoincidentHandles()
     QCOMPARE(timeline.current(), 20);
     QCOMPARE(timeline.rangeStart(), 50);
     QCOMPARE(timeline.rangeEnd(), 50);
+}
+
+void UiTest::clipPlaybackPacerTracksRecordedRateAndWarnsWhenSlow()
+{
+    using Clock = std::chrono::steady_clock;
+    using Ns = std::chrono::nanoseconds;
+    const auto nsOf = [](double seconds) {
+        return std::chrono::duration_cast<Ns>(std::chrono::duration<double>(seconds));
+    };
+
+    ClipPlaybackPacer pacer;
+    const Clock::time_point t0 = Clock::now();
+
+    // 1. 60 fps with small +/-2 ms wakeup jitter stays unwarned and compensates waits.
+    constexpr double dt60 = 1.0 / 60.0;
+    Clock::time_point wall = t0;
+    Ns wait = pacer.startWait(wall, dt60);
+    QCOMPARE(wait, nsOf(dt60));
+    QVERIFY(!pacer.isSlow());
+    double sumWaitMs = 0.0;
+    for (int i = 1; i <= 40; ++i)
+    {
+        const double jitterMs = (i % 2 == 1) ? 2.0 : -2.0;
+        wall = t0 + nsOf(i * dt60 + jitterMs / 1000.0);
+        wait = pacer.recordStep(wall, dt60, dt60);
+        sumWaitMs += std::chrono::duration<double, std::milli>(wait).count();
+        QVERIFY(!pacer.isSlow());
+    }
+    const double meanWaitMs = sumWaitMs / 40.0;
+    QVERIFY2(std::abs(meanWaitMs - dt60 * 1000.0) < 0.5,
+        qPrintable(QString("meanWaitMs=%1 expected=%2").arg(meanWaitMs).arg(dt60 * 1000.0)));
+
+    // 2. Minor slowdowns (1% and 15% slower than 30 fps) stay unwarned.
+    constexpr double dt30 = 1.0 / 30.0;
+    for (const double slowFactor : {1.01, 1.15})
+    {
+        wall = t0;
+        (void)pacer.startWait(wall, dt30);
+        for (int i = 1; i <= 40; ++i)
+        {
+            wall += nsOf(dt30 * slowFactor);
+            (void)pacer.recordStep(wall, dt30, dt30);
+            QVERIFY(!pacer.isSlow());
+        }
+    }
+
+    // 3. Sustained slowdown >25% (18 fps vs 30 fps) warns and returns 0 ns wait.
+    wall = t0;
+    (void)pacer.startWait(wall, dt30);
+    for (int i = 1; i <= 15; ++i)
+    {
+        wall += nsOf(1.0 / 18.0);
+        wait = pacer.recordStep(wall, dt30, dt30);
+    }
+    QVERIFY(pacer.isSlow());
+    QVERIFY2(std::abs(pacer.actualFps() - 18.0) < 0.5, qPrintable(QString::number(pacer.actualFps())));
+    QVERIFY2(std::abs(pacer.recordedFps() - 30.0) < 0.5, qPrintable(QString::number(pacer.recordedFps())));
+    QCOMPARE(wait, Ns::zero());
+
+    // 4. Recovery above 85% (28 fps vs 30 fps over ~1.2 s) clears the warning.
+    for (int i = 1; i <= 34; ++i)
+    {
+        wall += nsOf(1.0 / 28.0);
+        (void)pacer.recordStep(wall, dt30, dt30);
+    }
+    QVERIFY(!pacer.isSlow());
+
+    // 5. Low-FPS recording (1 fps running at 0.6 fps): pruning retains kMinSamples.
+    wall = t0;
+    (void)pacer.startWait(wall, 1.0);
+    for (int i = 1; i <= 4; ++i)
+    {
+        wall += nsOf(1.0 / 0.6);
+        (void)pacer.recordStep(wall, 1.0, 1.0);
+    }
+    QVERIFY(pacer.isSlow());
+}
+
+void UiTest::clipViewerPlaybackKeepsRecordedFpsAndShowsSlowWarning()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const auto writeSer = [&](const QString& name, int width, int height, int frames, int stepUs) {
+        const QString path = tmp.filePath(name);
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) return QString();
+        Frame frame;
+        frame.width = width;
+        frame.height = height;
+        frame.format = PixelFormat::Mono8;
+        frame.significantBits = 8;
+        frame.data.resize(static_cast<size_t>(width) * height);
+        SerWriter writer(file);
+        QString error;
+        if (!writer.start(frame, "TestCam", error, true)) return QString();
+        const auto t0 = std::chrono::system_clock::time_point(std::chrono::seconds{1796200000});
+        for (int f = 0; f < frames; ++f)
+        {
+            frame.frameIndex = static_cast<uint64_t>(f);
+            frame.timestamp = t0 + std::chrono::microseconds{static_cast<int64_t>(f) * stepUs};
+            std::fill(frame.data.begin(), frame.data.end(), static_cast<uint8_t>((f * 10) % 256));
+            if (!writer.append(frame, error)) return QString();
+        }
+        if (!writer.finish(error)) return QString();
+        return path;
+    };
+
+    // 80 fps recording: displayed and kept above the old 60 fps cap.
+    const QString path80 = writeSer("clip_80fps.ser", 96, 64, 25, 12500);
+    QVERIFY(!path80.isEmpty());
+    {
+        ClipViewerDialog dlg(path80);
+        dlg.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+        QVERIFY2(dlg.isValid(), qPrintable(dlg.errorText()));
+        QVERIFY2(std::abs(dlg.sourceFps() - 80.0) < 0.5, qPrintable(QString::number(dlg.sourceFps())));
+        auto* info = dlg.findChild<QLabel*>("clipViewerInfo");
+        auto* warning = dlg.findChild<QLabel*>("clipViewerPlaybackWarning");
+        QVERIFY(info && warning);
+        QVERIFY2(info->text().contains("80.0 fps"), qPrintable(info->text()));
+        QVERIFY(!warning->isVisible());
+    }
+
+    // 1000 fps large recording: triggers sustained slow-playback warning, cleared on Pause.
+    const QString path1000 = writeSer("clip_1000fps.ser", 640, 480, 25, 1000);
+    QVERIFY(!path1000.isEmpty());
+    {
+        ClipViewerDialog dlg(path1000);
+        dlg.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+        QVERIFY2(dlg.isValid(), qPrintable(dlg.errorText()));
+        QVERIFY2(std::abs(dlg.sourceFps() - 1000.0) < 1.0, qPrintable(QString::number(dlg.sourceFps())));
+        auto* play = dlg.findChild<QPushButton*>("clipViewerPlay");
+        auto* warning = dlg.findChild<QLabel*>("clipViewerPlaybackWarning");
+        auto* status = dlg.findChild<QLabel*>("clipViewerStatus");
+        QVERIFY(play && warning && status);
+        play->click();
+        QVERIFY(dlg.isPlaying());
+        QTRY_VERIFY_WITH_TIMEOUT(warning->isVisible(), 3000);
+        QVERIFY2(warning->text().contains("Playing at"), qPrintable(warning->text()));
+        QVERIFY2(warning->text().contains("recorded 1000.0 fps"), qPrintable(warning->text()));
+        QVERIFY(!status->isVisible());
+        play->click();
+        QVERIFY(!dlg.isPlaying());
+        QVERIFY(!warning->isVisible());
+        QVERIFY(status->isVisible());
+    }
 }
 
 int main(int argc, char** argv)
