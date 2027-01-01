@@ -2530,6 +2530,51 @@ The 11 events are nine meteors and the two aircraft. The five star clips are **O
 
 **Limits.** The three nights have about 30 frames a second and one camera. **Slow sky** was only checked with drawn frames. The group written into `event.txt` of older clips stays as it was; a report made again uses the new rules.
 
+### The design of Part 2 (1 January 2027)
+
+*By Claude Code. The maintainer approved Part 2 with the points of both reviews. This section replaces the design of Part 2 further up where they differ.*
+
+**1. What the observer gets.** A meteor is shown with its whole path, also on the frames where it was too faint for the detector. A meteor that the detector saw on one frame only becomes **Moving**, with its path, its duration and its speed.
+
+**2. Where it joins.**
+
+- `recording/streak_trace` looks in the clip's frames in memory. It uses `skyPaths` of Part 1 for what the detector followed.
+- `EventWriter` calls it once for a sky clip, before it describes the clip. So the result does not depend on whether the video is saved.
+- `EventCapture` gives each clip the place of the picture on every frame (`EventClip::offsets`), as the detector knew it, for watches that compensate star drift.
+- `event.txt` gets lines of its own, `streak_traces:` and `streak_trace:`. `EventMetadata` reads them, and `describeClip` describes the clip from them, in the writer and in a report made again.
+- The overview shows the traced ends with dashed marks, and its strip follows the whole path.
+- **Only keep meteors** reads the same lines. A fast traced path is one more reason to keep a video. It is never a reason to remove one, and the check of the neighbouring frames stays.
+
+**3. The rows of the list that matter.**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | The detector's own lines stay as they are. Every traced frame says whether the detector had it too. The text says "1 detected, 13 traced". |
+| Test flashes | The trace is part of a clip that is marked as a test as a whole. |
+| Time | It needs the order and the distance of the frames only, so undated recordings work too. It stops at a gap. |
+| Modes and watches | Both sky watches, live and in `SeleneWatchCli`. With more than 0.2 s between frames nothing is looked for, and `event.txt` says so. The Moon is not touched. |
+| Place | One path has its places in the detector's reference coordinates, as the patches have. The place on the sensor is saved beside it, for the pictures. |
+| All clips | Every way a sky clip can start, also without `event.ser`. Older clips have no trace and keep Part 1. |
+| Colour | All formats, through `frameIntensity`. |
+| Frame path, window | It runs on the writer's thread. |
+| Memory and disk | It uses the frames of the clip and small pieces of a few kilobytes. It writes one line for each frame of a path. |
+| More than one | Every path has a number. Each light of the detector is tried, at most 32 single spots, and the rest are counted. |
+| Three flash checks, mask | The mask and **Ignore brighter than** with its margin apply here too. |
+| Output | `event.txt`, overview, report, event page, MANUAL. |
+| Simpler | One method for all: no separate rule for pairs of spots, and no new setting. |
+
+Ending, group watch, settings and privacy are not affected.
+
+**4. How a path is found.**
+
+1. A light that the detector followed for at most 2 s is measured again on its own frames, and then followed beyond both ends.
+2. A spot that the detector saw alone is looked for on the frames before and after, 3.5 to 35 pixels away. If it is a streak, only along its direction.
+3. From there the path goes on frame by frame, in both directions. A light counts when it is where the steady motion puts it, has at least three pixels 2.5 σ above the sky of the frames around it, and reaches 7.5 σ for all its pixels together.
+4. Where there already was light three frames earlier, it is a star or an aircraft lamp and not a path.
+5. A path from single spots needs three frames and 10 pixels.
+
+**5. What could be left out.** The place of the picture on every frame (`EventClip::offsets`). Without it, tracing would have to be off while SeleneWatch compensates star drift.
+
 ## Ideas not yet proposed
 
 Work that earlier features set aside. None is designed yet; each would become a numbered feature when the observer asks for it or the data shows the need.
