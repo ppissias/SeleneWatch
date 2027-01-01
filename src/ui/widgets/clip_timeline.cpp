@@ -11,6 +11,9 @@
 namespace {
 constexpr double kHandleRadius = 6.0;
 constexpr double kHandleHitPx = 10.0;
+constexpr double kCurrentTriangleHalfWidth = 4.0;
+constexpr double kCurrentTriangleHeight = 6.0;
+constexpr double kCurrentTriangleHitPx = 7.0;
 } // namespace
 
 ClipTimeline::ClipTimeline(QWidget* parent) : QWidget(parent)
@@ -132,11 +135,21 @@ void ClipTimeline::mousePressEvent(QMouseEvent* event)
     const QRectF track = timelineRect();
     if (!QRectF(rect()).contains(event->position())) return;
     const double x = event->position().x();
+    const double y = event->position().y();
+    const double currentX = xForFrame(current_);
+    // Clicking directly on the current-frame triangle selects the playback marker
+    // even when a range handle is at the same frame.
+    if (std::abs(x - currentX) <= kCurrentTriangleHitPx
+        && y <= track.top() + kCurrentTriangleHeight + 0.5)
+    {
+        drag_ = Drag::Current;
+        return;
+    }
     const double startX = xForFrame(rangeFirst_);
     const double endX = xForFrame(rangeLast_);
     const double startDist = std::abs(x - startX);
     const double endDist = std::abs(x - endX);
-    if (std::min(startDist, endDist) <= kHandleHitPx && std::abs(event->position().y() - track.center().y()) <= 16.0)
+    if (std::min(startDist, endDist) <= kHandleHitPx && std::abs(y - track.center().y()) <= 16.0)
     {
         if (rangeFirst_ == rangeLast_)
             drag_ = x >= startX ? Drag::End : Drag::Start;
@@ -201,8 +214,9 @@ void ClipTimeline::paintEvent(QPaintEvent*)
     painter.setPen(QPen(currentColour, 1.5));
     painter.drawLine(QPointF(currentX, track.top()), QPointF(currentX, track.bottom()));
     painter.setBrush(currentColour);
-    const QPolygonF marker({QPointF(currentX - 4.0, track.top()), QPointF(currentX + 4.0, track.top()),
-        QPointF(currentX, track.top() + 6.0)});
+    const QPolygonF marker({QPointF(currentX - kCurrentTriangleHalfWidth, track.top()),
+        QPointF(currentX + kCurrentTriangleHalfWidth, track.top()),
+        QPointF(currentX, track.top() + kCurrentTriangleHeight)});
     painter.drawPolygon(marker);
     painter.setPen(QPen(background, 1.5));
     painter.setBrush(accent);

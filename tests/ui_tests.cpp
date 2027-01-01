@@ -3,6 +3,7 @@
 #include "ui/batch_scan_dialog.h"
 #include "ui/capture_storage_dialog.h"
 #include "ui/display_panel.h"
+#include "ui/widgets/clip_timeline.h"
 #include "ui/widgets/timelapse_stack_strip.h"
 #include "ui/cameras/camera_panel.h"
 #include "ui/measure_panel.h"
@@ -287,6 +288,7 @@ private slots:
     void resharpenQualityGraphAlignmentPointsAndHistogram();
     void resharpenAlignmentPointsAndZones();
     void clipViewerPlaysStretchesCropsAndExportsGif();
+    void clipTimelineTrianglePrefersCurrentOverCoincidentHandles();
 };
 
 // No source at start; View → Testing tools offers the synthetic source and the
@@ -8501,6 +8503,64 @@ void UiTest::aFailedStartClearsTheLunarCoordinates()
     QTRY_VERIFY_WITH_TIMEOUT(!window.findChild<QPushButton*>("stopButton")->isEnabled(), 3000);
     QCOMPARE(determine->text(), QString("Determine Lunar Coordinates"));
     QVERIFY(!determine->isEnabled());
+}
+
+void UiTest::clipTimelineTrianglePrefersCurrentOverCoincidentHandles()
+{
+    ClipTimeline timeline;
+    timeline.resize(420, 38);
+    timeline.setFrameCount(100);
+    timeline.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&timeline));
+
+    const QRectF track = timeline.timelineRect();
+    const auto frameX = [&](int frame) { return qRound(track.left() + track.width() * frame / 99.0); };
+    const int triangleY = qRound(track.top() + 3.0);
+    const int handleY = qRound(track.center().y());
+    const auto drag = [&](int fromX, int fromY, int toX, int toY) {
+        const QPoint from(fromX, fromY);
+        const QPoint to(toX, toY);
+        QTest::mousePress(&timeline, Qt::LeftButton, Qt::NoModifier, from);
+        QTest::mouseMove(&timeline, to);
+        QTest::mouseRelease(&timeline, Qt::LeftButton, Qt::NoModifier, to);
+    };
+
+    // 1. current == rangeStart == 0: dragging triangle moves current, not start.
+    QCOMPARE(timeline.current(), 0);
+    QCOMPARE(timeline.rangeStart(), 0);
+    QCOMPARE(timeline.rangeEnd(), 99);
+    drag(frameX(0), triangleY, frameX(40), triangleY);
+    QCOMPARE(timeline.current(), 40);
+    QCOMPARE(timeline.rangeStart(), 0);
+    QCOMPARE(timeline.rangeEnd(), 99);
+
+    // 2. current == rangeEnd == 99: dragging triangle moves current, not end.
+    timeline.setCurrent(99);
+    drag(frameX(99), triangleY, frameX(60), triangleY);
+    QCOMPARE(timeline.current(), 60);
+    QCOMPARE(timeline.rangeStart(), 0);
+    QCOMPARE(timeline.rangeEnd(), 99);
+
+    // 3. current == rangeStart == 0: dragging start circle moves start, not current.
+    timeline.setCurrent(0);
+    drag(frameX(0), handleY, frameX(25), handleY);
+    QCOMPARE(timeline.rangeStart(), 25);
+    QCOMPARE(timeline.current(), 0);
+
+    // 4. current == rangeEnd == 99: dragging end circle moves end, not current.
+    timeline.setRange(0, 99);
+    timeline.setCurrent(99);
+    drag(frameX(99), handleY, frameX(75), handleY);
+    QCOMPARE(timeline.rangeEnd(), 75);
+    QCOMPARE(timeline.current(), 99);
+
+    // 5. All three coincident: dragging triangle moves current, not start or end.
+    timeline.setRange(50, 50);
+    timeline.setCurrent(50);
+    drag(frameX(50), triangleY, frameX(20), triangleY);
+    QCOMPARE(timeline.current(), 20);
+    QCOMPARE(timeline.rangeStart(), 50);
+    QCOMPARE(timeline.rangeEnd(), 50);
 }
 
 int main(int argc, char** argv)
