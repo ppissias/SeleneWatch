@@ -1447,6 +1447,26 @@ It is the same for every change of the exposure of a live camera, also in Previe
 
 **Verification to date.** The code named above was read. The display, the levelling and the alignment of today were run in the program's own code, on drawn planets and, for the display, on three recordings of the maintainer. The signal of Titan and Dione was measured in a saved time-lapse of 9 December 2026. Part A was tried in the program's own code, on these recordings and on stacks of that time-lapse. No detail on a real moon was available. Part B was tried with drawn planets, fake cameras of all four families, and the simulated camera and mount. No real camera, mount or real pair of exposures was used.
 
+### Implementation review of Feature-141 (1 January 2027)
+
+I would fix H1 first because it affects the captured stacks. H2 can be corrected by combining the original stacks again.
+
+#### H1. The first short stack can contain the long exposure just tried
+
+- **When it happens** — A quick start after closing **Find the two exposures…** or shortening the exposure in Preview. Most likely to matter with a short capture window and a small percentage kept.
+- **What happens** — The camera has confirmed the short setting, but a bright frame from the old setting can still arrive. In the test the only frame kept for the planet was burnt out. Its FITS file said 50 ms. Combining takes the planet from that stack.
+- **How to reproduce it** — Reproduced with a temporary drawn source driving [`Session`](src/session/session.cpp). Report 50 ms with 2.8 s of settling after 900 ms. Start a 0.4 s short burst 150 ms after readback and keep 1%. Deliver one old frame at 300 ms, then normal frames every 50 ms. The saved peak was 1.0 instead of 140/255. [`PlanetExposureDialog::readback`](src/ui/planet_exposure_dialog.cpp) lets the window close on confirmation. `Session::onFrame` hands frames to the time-lapse before checking `settlingUntil_`. [`cameraReady` and `leaveOutWrongExposureLocked`](src/timelapse/timelapse_session.cpp) start with no wait and no previous long burst to compare against.
+- **Fix** — Let the first eligible frame after Preview settles start the interval clock. Wait for any pending camera edit before taking the short setting. A simpler option is to keep **Start time-lapse** unavailable until then, with the same check in `Session`. The observer would have to wait before clicking.
+
+#### H2. A small burnt-out moon can still come from the long stack
+
+- **When it happens** — A compact moon clips in just a few central pixels while the exposure is long enough to show fainter moons. This depends on the image scale and seeing.
+- **What happens** — The combined picture understates the moon's brightness. In the drawn example the peak fell from 0.1132 to 0.0675 of full scale and the measured light was 7.1% low. The original stacks were intact.
+- **How to reproduce it** — Reproduced in a temporary copy of [`bothExposuresBecomeOnePicture`](tests/two_exposure_tests.cpp), mono, with the existing 20-fold exposure ratio. Set the moon at (−30, −14) to 0.6 instead of 1.5 and use a width at half maximum of 2 pixels in every pair. The long stack reached 1.0 at (30, 46). [`keepBrightest`](src/timelapse/combine_exposures.cpp) blurs it below the 90% threshold before `shareOfShortStack` decides which pixels to protect. This follows the rule above, but misses the case promised in [the manual](MANUAL.md#two-exposures-for-a-planet-and-its-moons).
+- **Fix** — Add small groups of adjacent clipped pixels from the unblurred long stacks to the common mask before applying the margin and soft edge. Test a compact moon alongside an isolated hot pixel. Protecting every clipped pixel is simpler, but would also take the noisier short exposure around each hot pixel.
+
+**Checks** — The two-exposure and general time-lapse suites passed apart from two optional inputs that were absent. Both findings used temporary tests against the local build. No real camera or planet was used.
+
 ## Feature-142 — Flash persistence, motion and the lunar limb
 
 **Status: set aside by the maintainer on 31 December 2026. Not built.** The three parts add too little to what the observer already has:
@@ -2148,6 +2168,44 @@ The maintainer agreed to the three small corrections. They help every watch, not
 | 8 | Manual and other documents, whole runs with drawn stars | built. `recordsAnOccultation` goes the whole way in the real window with ASTAP and the mount simulator of ASCOM: a slew of 65° to the star, its name, a guide star, calibration, guiding, and a recording of 24 s with 384 frames and no loss |
 
 **Waiting for the observer:** a video opened in PyMovie and Tangra, the delay of both cameras with a GPS light, a real star at night.
+
+### Implementation review of Feature-144 (1 January 2027)
+
+I would address O1 and O2 together before relying on an unattended recording, then O3 and O4 before using the pictures and timing corrections as evidence.
+
+#### Keeping the recording for the event
+
+##### O1. Leaving Go to… open can lose the entire event
+
+- **When it happens** — An observer opens **Go to…** from the occultation window more than two minutes before the start and leaves it open while waiting for approval or after pointing. Occasional, and easy to miss because the recording still says “Switched on”.
+- **What happens** — Preview keeps receiving frames, but the schedule is gone until the dialog closes. Closing late loses the beginning. Closing after the end leaves no video at all.
+- **How to reproduce it** — Traced [`openGoToStar`](src/ui/mainwindow_occultation.cpp) through [`dialog.exec()`](src/ui/mainwindow_mount.cpp). The two-minute check runs on entry. Reproduced the effect without moving a mount in a temporary variant of [`aRunRecordsTheWholeTime`](tests/occultation_tests.cpp). Hold [`pause()`](src/ui/occultation_watch.cpp) across the whole scheduled interval while feeding frames and calling `tick()`. The state stayed `Waiting` with no schedule. On `resume()` it reported “Nothing was recorded.” **Find it in the picture** uses the same pause while solving.
+- **Fix** — Prefer finishing pointing and solving before **Record it**. Disable those two actions while armed and explain how to cancel. This costs a cancel and a new **Record it** if the telescope must move again. To keep late pointing, show the suspension explicitly and warn before the deadline, allowing time to end the operation safely and restore the camera.
+
+##### O2. An ordinary recording can take the occultation's notes
+
+- **When it happens** — A short test with the main **Record** button while waiting for the event. The button stays available even after the occultation window closes.
+- **What happens** — The test gets the occultation details and the window finishes following it. The scheduled video can then be saved without `occultation.txt`. A manual recording left running also lacks the scheduled stop.
+- **How to reproduce it** — Reproduced with the [drawn source](tests/occultation_tests.cpp) at 20 frames/s. Arm a start 4.5 s ahead, call `requestRecording(true, 20)` and keep ticking. The watch reached `Done` with the schedule still present. Only the early folder had `occultation.txt`. The later folder had `recording.ser` and the writer reported the scheduled end. [`beginRecording`](src/session/session.cpp) gives any Preview start the note and [`tick`](src/ui/occultation_watch.cpp) accepts any active recording.
+- **Fix** — Reserve the recorder while armed. Disable manual starts in [the window](src/ui/mainwindow.cpp) and reject them in `Session`, keeping **Stop** available. If separate test videos must remain possible, attach the note and follow the recording only when its schedule identifier matches, and handle an overlap explicitly.
+
+#### The finder picture and the camera delay
+
+##### O3. A practice picture can appear beside a real video without its test label
+
+- **When it happens** — Moving from practice to a live camera in the same window, keeping the same star and recording without a fresh solve. Less common, but practice with a simulated version of the observer's camera makes this plausible.
+- **What happens** — The folder can contain a simulated star field and mark presented as the finder picture for the live video. The video pixels themselves are unaffected.
+- **How to reproduce it** — Reproduced with two kinds of drawn input in [the recording test](tests/occultation_tests.cpp). Mark a solved frame with `testSource=true`, then supply frames from a differently named camera with `testSource=false` at the same size. The saved folder contained `star_marked.png` and a solved picture entry with no test warning. [`addFrame` and `takeMark`](src/ui/occultation_watch.cpp) retain the old solve when the camera changes. [`saveOccultation`](src/recording/occultation_note.cpp) labels the picture using the recording's test flag.
+- **Fix** — Forget the solve, pending work and readings on a change of camera or between practice and live input. Keep the chosen star and time. Allow recording without a solve, and show that a new one is needed for a finder picture. Check the picture's own origin again when saving it.
+
+##### O4. A changed readout can still be described as the calibrated one
+
+- **When it happens** — An observer who measured a camera delay changes QHY transfer speed or moves the capture region to different sensor rows while keeping its size. This matters when reusing a calibration.
+- **What happens** — The window marks the delay as matching. The file says it was measured with the recording settings and gives the sum without the usual qualification. The size of any timing error needs a measurement on that camera.
+- **How to reproduce it** — Found by reading the code. Keep the exposure, gain, format, binning, dimensions and USB traffic fixed. Change only transfer speed or the region's Y origin. [QHY readback](src/cameras/qhy_source.cpp) reports both, but [`cameraSettingsLine`](src/ui/mainwindow_occultation.cpp) includes neither. [The preparation step](src/ui/occultation_steps.cpp) and [the saved note](src/recording/occultation_note.cpp) compare that same text. [Saved delays](src/settings/camera_delay_settings.cpp) also use the camera name, so two units of the same model can share a calibration.
+- **Fix** — Compare the readout speed and full sensor region along with the existing settings. Distinguish devices locally where a stable identifier is available. Keep older measurements visible with the existing qualification when a match cannot be established.
+
+**Checks** — Reviewed the implementation through `6c4518b`. The star finder suite passed. The Gaia account check passed on rerun with Windows account encryption available. The optional online catalogue test was off. The original [video timing test](tests/occultation_tests.cpp) twice failed to find 20 peaks before solving. Its field depends on the current sidereal time. With the test field fixed at right ascension 10° and declination 55°, ASTAP identified the star and the saved video passed the disappearance and return checks. No real camera, mount or GPS timing reference was used.
 
 ## Ideas not yet proposed
 
