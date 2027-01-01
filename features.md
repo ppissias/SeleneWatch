@@ -15,7 +15,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Built, for planets only:** a smooth picture of a planet and its moons in **Process time-lapse**, a second, longer exposure for the moons in each interval, and a helper that finds the two exposures. **Open:** [an evening with a real planet](#work-plan-for-part-b). |
 | Future enhancements | [Feature-143 — Go to the Moon and the planets](#feature-143--go-to-the-moon-and-the-planets) | **Built, waiting for a real mount.** One button for the Moon, Jupiter, Saturn, Uranus and Neptune: solve, one Sync, slew, and correct until the target is near the middle. |
 | Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **[Built](#the-design-that-is-built), waiting for a real star.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Open: a night with a real mount and star, the delay of the cameras, and a video opened in PyMovie and Tangra. |
-| Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Proposed.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. |
+| Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Proposed.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. [Reviewed](#review-of-feature-145-1-january-2027): worth building, with six changes. Waiting for the maintainer's decision. |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -2402,6 +2402,46 @@ Summary across all 19 kept clips: **12/12 real meteors** receive accurate straig
 2. **Regression on real sessions:**
    - Re-run against all 19 kept clips from the 30–31 December 2026 session (`session-20261230-222544-843`) and verify every row of the table above, plus confirm `meteor_filter` loses zero real meteors on the 14 December 2026 sky replay and on this session.
    - Confirm Moon watches (`TrackRules::Moon`), `FlashDetector` live output, `candidates.txt` and existing unit suites remain unchanged.
+
+### Review of Feature-145 (1 January 2027)
+
+*By Claude Code. Both parts were rebuilt from the description above, outside the repository, and tried on three nights: all 1,112 clips of the night of 30–31 December, 129 clips of the evening before it, and 271 clips of 14–15 December. Nothing in the program was changed.*
+
+**In short: worth building, Part 1 first. Six points need a change.** The description of the problem is right. The rebuilt Part 1 gives the same paths and speeds as the table above.
+
+| | Today | Part 1, with the changes below |
+| --- | ---: | ---: |
+| Clips called **Moving**, 30–31 December | 222 of 1,112 | 61 |
+| Joined events in that night | 153 | 27 |
+| Of the 12 meteors, joined with an unrelated clip | 6 | 0 |
+
+In none of the clips that are no longer **Moving** had the detector followed a light for 5 pixels or more. The proposal looked only at the 19 clips with a video, so the gain is much larger than it says.
+
+**What to change**
+
+1. **Do not use the steady fit to join clips.** Over a whole crossing, the speed of an aircraft in the picture changes. With the steady fit, 7 of 28 long crossings came apart, one of them with 186 of 188 triggers on one line over almost two minutes. The joining rule of the Moon, which exists already, kept all 28 whole. It gives up two slow lights of 14 December that were seen only now and then, in three and four clips.
+2. **Keep the smallest length at 15 pixels, not 8.** With 8 pixels, one bright twinkling star stays **Moving** in three clips of 30–31 December, among them Event 18: its place wanders by 7 to 9 pixels. With 15 these are gone, and no track of a meteor is lost. A light seen three times along 12 pixels is then called **Other** too; what it was is not clear. A traced streak (Part 2) can keep its own limit.
+3. **Make the rule of three places milder.** Today two places must be a third of the length apart. This loses a real meteor of 14 December (`20261215-033022-441`), which moved 8, 11 and 8 pixels on four successive frames, and two slow lights. With a quarter of the length all three are found, and no star clip comes back.
+4. **Look for a second track.** "The track with the most frames" hides a meteor beside an aircraft. Take the points of the first track away and look again. In the three nights five clips have a second track. Three of these are fast: `20261214-202610-275` (209 px/s), `20261230-205832-481` (179 px/s) and `20261231-015248-821` (428 px/s). The last one is a clear meteor in its pictures. Its video was removed by the filter of that hour, and its report says 30 px/s, because the meteor and the aircraft were put on one line. For the same reason Part 2 must try every spot of a clip, not only the strongest: in the first of these clips the four strongest spots all belong to the aircraft.
+5. **Part 2 must not replace the check of the neighbouring frames in Only keep meteors.** The tracing needs three frames. The check of today also keeps a meteor that shows on two, and the maintainer wants no stricter rule. The tracing may add a reason to keep a video, never take one away. After Part 1, the meteor of Event 1 is kept only by this check.
+6. **Do not print more than was measured.** Event 1 has four faint frames. Its speed is 354, 429 or 501 px/s, depending on the frame the tracing starts from and on how the broken streak is measured. With so few frames give a rounded speed, and trace each object only once.
+
+**Part 2 works.** Event 2 was found on 13 frames and Event 5 on three. In each of the 271 clips of 14–15 December it was tried on up to four spots that were seen on one frame only, 601 in all. It found nothing in any of the 219 clips that the filter rejects, and a streak in 42 of the 46 likely meteors with such a spot. Of the other four, three are long tracks that need no tracing, and the fourth is the first clip of point 4.
+
+**Part 1 and Only keep meteors.** The filter uses the same fit, so its decisions were compared on the 291 clips that still have their video. No likely meteor is lost. Event 18, a star, is no longer kept.
+
+**It can make the code smaller.** When the new fit decides within a clip and the Moon's rule joins clips, nothing uses the old sky rule of `fitStraightLine` any more. It should then be removed, not kept as a third way.
+
+**Proposed answers to the four questions**
+
+1. Part 1 first, as a change of its own. Then Part 2.
+2. **Moving**, with the text "1 detected, 12 traced". The group says what was measured, and a steady path over three frames or more is a measured movement.
+3. Yes, with the joining rule of the Moon and not with the steady fit (point 1). This changes the decision of 14 December 2026 to leave the sky's rules as they are ([Feature-79](implemented%20features.md#current-state-14-december-2026)), so the maintainer has to confirm it.
+4. Yes, leave it out on the sky when the detector's own record exists. With a noisy sky this check is active on most frames and says nothing about the spot.
+
+**Correction.** Event 10 is an aircraft, as the proposal says: it moved steadily on 63 frames. So the 19 videos of that night are 12 meteors, 5 twinkling stars and 2 aircraft. [Feature-80](implemented%20features.md#only-likely-meteors-keep-their-video-31-december-2026) counted 6 stars and one aircraft.
+
+**Limits.** All three nights were recorded at about 30 frames a second. Another lens, colour and 16 bits were not tried. What is a star, an aircraft or a meteor was judged from path and pictures, not confirmed from elsewhere.
 
 ## Ideas not yet proposed
 
