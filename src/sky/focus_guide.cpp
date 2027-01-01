@@ -8,15 +8,23 @@ namespace {
 
 using std::chrono::milliseconds;
 
-// The exposures of the search, in seconds. Later the exposure follows the star.
+// The exposures of the search, in seconds.
 constexpr double kTrials[] = {0.03, 0.1, 0.2};
 constexpr double kShorter = 0.4, kLonger = 2.5;
 // A star this clear needs no longer exposure.
 constexpr double kClearEnough = 40;
 // Below this its own noise can spoil the readings.
 constexpr double kFaint = 15;
-// With a sharper star its brightest pixel gets brighter still.
-constexpr double kRoomInSearch = 0.7, kNearlyFull = 0.85;
+// The exposure for a star is such that it still stands out like this while it is wide, and no
+// longer than it takes to fill the camera's range when it is as sharp as this, in blocks.
+constexpr double kStandsOutWide = 40, kSharp = 2;
+// Noise alone scatters the width by this share, divided by how clear the star is. Measured on
+// drawn stars 2 to 13 pixels wide.
+constexpr double kScatter = 0.65;
+// Readings whose mean is less certain than this share of the width say nothing.
+constexpr double kUncertain = 0.12;
+// Widths that differ by more than this share are never called the same.
+constexpr double kSame = 0.1;
 // Advice needs so many readings over so long a time.
 constexpr size_t kReadings = 5;
 constexpr milliseconds kTime{750};
@@ -34,7 +42,7 @@ double middle(std::vector<double> values)
 void FocusGuide::forgetReadings()
 {
     readings_.clear();
-    missed_ = tooBright_ = 0;
+    missed_ = 0;
     restless_ = kRestless;
 }
 
@@ -43,6 +51,13 @@ void FocusGuide::forgetStar()
     forgetReadings();
     last_.reset();
     others_.clear();
+    fitted_ = false;
+    seenTimes_ = 0;
+    forgetWidths();
+}
+
+void FocusGuide::forgetWidths()
+{
     rest_.reset();
     bestBefore_.reset();
     widest_ = 0;
@@ -98,13 +113,28 @@ bool FocusGuide::want(double seconds)
     seconds = std::clamp(seconds, exposure_.shortest, exposure_.longest);
     if (std::abs(seconds - exposure_.now) <= 0.01 * exposure_.now) return false;
     wanted_ = seconds;
+    if (phase_ != Phase::Searching) say_ = Say::SettingExposure;
     return true;
 }
 
 bool FocusGuide::wantLonger()
 {
     const double longer = std::min(kLonger * exposure_.now, kLongest);
-    return longer > 1.05 * exposure_.now && want(longer);
+    return mayChangeExposure() && longer > 1.05 * exposure_.now && want(longer);
+}
+
+// Once for a star, before the lens is turned.
+void FocusGuide::fitExposure(const StarWidth& star)
+{
+    if (!mayChangeExposure() || ++seenTimes_ < 2) return;
+    // How much light there is cannot be seen then.
+    if (star.overexposed && want(kShorter * exposure_.now)) return;
+    if (star.clear < kFaint && wantLonger()) return;
+    fitted_ = true;
+    if (star.overexposed) return;
+    const double brightest = 4 * std::numbers::ln2 / std::numbers::pi * star.light / (kSharp * kSharp);
+    const double times = std::max(1 / brightest, kStandsOutWide / star.clear);
+    if (times < 0.75) want(times * exposure_.now);
 }
 
 void FocusGuide::choose(QPointF place, double reach, const Exposure& exposure)
@@ -135,13 +165,15 @@ void FocusGuide::exposureIs(double seconds)
     wanted_.reset();
     firstLook_.reset();
     forgetReadings();
-    notSeen_ = 0;
+    notSeen_ = seenTimes_ = 0;
     if (last_) last_->light = 0; // It sends another amount of light in another time.
 }
 
 void FocusGuide::observerChangedCamera(double seconds)
 {
     exposureIs(seconds);
+    forgetWidths();
+    if (phase_ == Phase::Following) say_ = Say::Wait;
     exposure_.shortest = exposure_.longest = 0;
     if (phase_ == Phase::Searching) trials_ = {seconds};
 }
@@ -156,8 +188,11 @@ void FocusGuide::found(std::vector<StarWidth> stars, int frameWidth, int frameHe
     }
     // A star is there in both frames, a satellite or a hit on the sensor is not.
     std::erase_if(stars, [this](const StarWidth& star) {
-        return star.peak > kRoomInSearch || std::ranges::none_of(*firstLook_, [&](const StarWidth& s) { return distance(s.place, star.place) < 5; });
+        return std::ranges::none_of(*firstLook_, [&](const StarWidth& s) { return distance(s.place, star.place) < 5; });
     });
+    // A very sharp one could still be something else.
+    if (std::ranges::any_of(stars, [](const StarWidth& star) { return !star.tiny(); }))
+        std::erase_if(stars, [](const StarWidth& star) { return star.tiny(); });
     if (!stars.empty())
     {
         // Of those that are about as clear, the one nearest to the middle of the picture.
@@ -176,7 +211,9 @@ void FocusGuide::found(std::vector<StarWidth> stars, int frameWidth, int frameHe
 // Twinkling changes the light of a star a little, and so does a thin cloud.
 bool FocusGuide::alike(const StarWidth& star) const
 {
-    return !last_ || last_->light <= 0 || star.overexposed || (star.light > 0.35 * last_->light && star.light < 3 * last_->light);
+    if (!last_ || last_->light <= 0 || star.overexposed) return true;
+    // Overexposed, it showed less light than it has.
+    return star.light > 0.35 * last_->light && (last_->overexposed || star.light < 3 * last_->light);
 }
 
 // The chosen star among everything that stands out near its last place. Out of focus it is
@@ -259,15 +296,8 @@ void FocusGuide::take(const StarWidth& star, const std::vector<StarWidth>& near,
     for (const StarWidth& other : near)
         if (distance(other.place, star.place) > 4 && alike(other)) others_.push_back(other.place - star.place);
 
-    tooBright_ = star.peak > kNearlyFull || star.overexposed ? tooBright_ + 1 : 0;
-    if (tooBright_ >= 2 && want(kShorter * exposure_.now)) return;
-    if (star.overexposed)
-    {
-        // It looks wider than it is.
-        readings_.clear();
-        if (tooBright_ >= 2) say_ = Say::TooBright;
-        return;
-    }
+    fitExposure(star);
+    if (wanted_) return;
     readings_.push_back({star, now});
     while (readings_.size() > kReadings && now - readings_[1].time >= kTime) readings_.pop_front();
     if (readings_.size() >= kReadings && now - readings_.front().time >= kTime) judge();
@@ -276,13 +306,12 @@ void FocusGuide::take(const StarWidth& star, const std::vector<StarWidth>& near,
 void FocusGuide::judge()
 {
     const size_t count = readings_.size(), half = (count + 1) / 2;
-    std::vector<double> widths, clears, peaks, steps, older, newer, olderX, olderY, newerX, newerY;
+    std::vector<double> widths, clears, steps, older, newer, olderX, olderY, newerX, newerY;
     for (size_t i = 0; i < count; ++i)
     {
         const StarWidth& star = readings_[i].star;
         widths.push_back(star.width);
         clears.push_back(star.clear);
-        peaks.push_back(star.peak);
         if (i > 0) steps.push_back(star.width - readings_[i - 1].star.width);
         if (i < half) { older.push_back(star.width); olderX.push_back(star.place.x()); olderY.push_back(star.place.y()); }
         if (i >= count - half) { newer.push_back(star.width); newerX.push_back(star.place.x()); newerY.push_back(star.place.y()); }
@@ -293,30 +322,31 @@ void FocusGuide::judge()
     // does not count as scatter.
     const double step = middle(steps);
     for (double& s : steps) s = std::abs(s - step);
-    const double scatter = 1.4826 * middle(steps) / std::numbers::sqrt2;
+    // A few readings can agree by chance.
+    const double scatter = std::max(1.4826 * middle(steps) / std::numbers::sqrt2, kScatter * width / clear);
     const double uncertain = 1.25 * scatter / std::sqrt(double(count));
-    if (uncertain > 0.12 * width && clear < kFaint)
+    if (uncertain > kUncertain * width && clear < kFaint)
     {
-        if (middle(peaks) * kLonger < 0.9 && wantLonger()) return;
         say_ = Say::TooFaint;
         return;
     }
     const double allowed = std::max(0.2 * block, 2.5 * 1.25 * scatter * std::sqrt(2.0 / half));
     const double moved = std::hypot(middle(newerX) - middle(olderX), middle(newerY) - middle(olderY));
-    if (std::abs(middle(newer) - middle(older)) > allowed || moved > std::max(1.0 * block, 0.15 * width) || uncertain > 0.12 * width)
+    if (std::abs(middle(newer) - middle(older)) > allowed || moved > std::max(1.0 * block, 0.15 * width) || uncertain > kUncertain * width)
     {
         ++restless_;
         return;
     }
     restless_ = 0;
-    // The width of a very sharp star jumps with its place on the pixels.
-    const double least = width < 1.6 * block ? 0.4 * block : 0.25 * block;
-    rest(width, std::max(least, 2.5 * uncertain));
+    // The width of a very sharp star jumps with its place on the pixels. An overexposed one
+    // covers many of them, and its width changes less with the focus.
+    const double least = width < 1.6 * block ? 0.4 * block : last_->overexposed ? 0.2 * block : 0.25 * block;
+    rest(width, std::max(least, std::min(3.5 * uncertain, kSame * width)));
 }
 
 void FocusGuide::rest(double width, double margin)
 {
-    const bool problem = say_ == Say::TooBright || say_ == Say::TooFaint || say_ == Say::Wait;
+    const bool problem = say_ == Say::SettingExposure || say_ == Say::TooFaint || say_ == Say::Wait;
     if (rest_ && std::abs(width - rest_->width()) <= std::max(margin, rest_->margin))
     {
         rest_->sum += width;
@@ -362,7 +392,8 @@ FocusGuide::View FocusGuide::view() const
         view.now = middle(latest);
         view.widest = std::max(view.widest, *view.now);
     }
-    if (say_ == Say::TooBright || say_ == Say::TooFaint) return view;
+    view.overexposed = last_ && last_->overexposed;
+    if (say_ == Say::SettingExposure || say_ == Say::TooFaint) return view;
     view.steady = rest_ && !wanted_ && restless_ < kRestless;
     if (!view.steady) view.say = Say::Wait;
     return view;

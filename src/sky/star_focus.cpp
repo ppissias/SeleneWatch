@@ -17,7 +17,12 @@ constexpr int kHalf = 24, kSkyFrom = 17;
 constexpr double kStandsOut = 8;
 // A single pixel so far above its neighbours, in noise, is a hot one.
 constexpr double kHot = 5;
+// A star in perfect focus lights the pixels beside it too, along and across: so much of its
+// light at least.
+constexpr double kBeside = 0.08;
 constexpr double kWidest = 22; // In blocks.
+// A wider one leaves too little sky around it to tell it from a lit roof.
+constexpr double kWidestToFind = 16;
 constexpr double kNarrowest = 0.45; // As sigma, in blocks.
 
 // A part of the frame as brightness above the sky, in units of its noise.
@@ -86,7 +91,8 @@ Map mapOf(const FrameLight& light, const QRect& area, const MemoryBudget& budget
     return map;
 }
 
-// Puts the middle value of its neighbourhood in the place of each single bright pixel.
+// Puts the middle value of its neighbourhood in the place of each single bright pixel. A very
+// sharp star is not single.
 void removeHotPixels(Map& map)
 {
     const int w = map.area.width(), h = map.area.height();
@@ -98,6 +104,8 @@ void removeHotPixels(Map& map)
         for (int x = 1; x < w - 1; ++x)
         {
             if (own[x] <= kHot) continue;
+            const double beside = std::max(3.0, kBeside * own[x]);
+            if (std::max(own[x - 1], own[x + 1]) > beside && std::max(above[x], map.at(x, y + 1)) > beside) continue;
             std::array<float, 9> around{above[x - 1], above[x], above[x + 1], own[x - 1], own[x], own[x + 1],
                 map.at(x - 1, y + 1), map.at(x, y + 1), map.at(x + 1, y + 1)};
             std::ranges::nth_element(around, around.begin() + 4);
@@ -169,21 +177,41 @@ std::vector<Spot> spotsIn(const Map& map, size_t most)
     return different;
 }
 
-// The square around a star, without its sky.
+// The square around a star, without its sky. Town lights make the sky brighter towards one
+// side, so its slope is taken away too.
 class Stamp
 {
 public:
     Stamp(const FrameLight& light, double x, double y)
         : left_(static_cast<int>(std::lround(x)) - kHalf), top_(static_cast<int>(std::lround(y)) - kHalf), light_(light)
     {
-        std::vector<double> around;
+        const auto sky = [&](double right, double down) {
+            std::vector<double> around;
+            for (int j = 0; j < kSide; ++j)
+                for (int i = 0; i < kSide; ++i)
+                    if (isSky(i, j)) around.push_back(light.at(left_ + i, top_ + j) - right * (i - kHalf) - down * (j - kHalf));
+            return skyOf(around);
+        };
+        sky_ = sky(0, 0);
+        double right = 0, down = 0, rightSquares = 0, downSquares = 0;
         for (int j = 0; j < kSide; ++j)
             for (int i = 0; i < kSide; ++i)
-                if (light.has(left_ + i, top_ + j) && std::hypot(i - kHalf, j - kHalf) > kSkyFrom) around.push_back(light.at(left_ + i, top_ + j));
-        sky_ = skyOf(around);
+            {
+                // Each pixel with the one opposite, so that only a slope counts.
+                if (!isSky(i, j) || !isSky(kSide - 1 - i, kSide - 1 - j)) continue;
+                const double above = light.at(left_ + i, top_ + j) - sky_.level;
+                if (std::abs(above) > 4 * sky_.noise) continue;
+                right += above * (i - kHalf);
+                down += above * (j - kHalf);
+                rightSquares += (i - kHalf) * (i - kHalf);
+                downSquares += (j - kHalf) * (j - kHalf);
+            }
+        if (rightSquares > 0 && downSquares > 0) { right /= rightSquares; down /= downSquares; }
+        sky_ = sky(right, down);
         for (int j = 0; j < kSide; ++j)
             for (int i = 0; i < kSide; ++i)
-                values_[size_t(j) * kSide + i] = light.has(left_ + i, top_ + j) ? light.at(left_ + i, top_ + j) - sky_.level : 0;
+                values_[size_t(j) * kSide + i] = light.has(left_ + i, top_ + j)
+                    ? light.at(left_ + i, top_ + j) - sky_.level - right * (i - kHalf) - down * (j - kHalf) : 0;
     }
 
     // A Gaussian window takes the size and the place of the star step by step. Noise far
@@ -234,9 +262,29 @@ public:
                 if (away <= std::max(2.0, width)) high = std::max(high, light_.highest(left_ + i, top_ + j));
             }
         star.clear = star.light / (sky_.noise * std::sqrt(double(std::max(1, count))));
+        star.light /= light_.range();
         star.peak = high / light_.range();
         star.overexposed = high >= light_.burntOut();
         return star;
+    }
+
+    // Light above, below, left and right of the brightest pixel. A hot pixel has none, and two
+    // of them side by side have it in one direction only.
+    [[nodiscard]] bool spreads() const
+    {
+        int x = kHalf, y = kHalf;
+        for (int j = kHalf - 2; j <= kHalf + 2; ++j)
+            for (int i = kHalf - 2; i <= kHalf + 2; ++i)
+                if (at(i, j) > at(x, y)) { x = i; y = j; }
+        double all = 0, along = 0, across = 0;
+        for (int j = -1; j <= 1; ++j)
+            for (int i = -1; i <= 1; ++i)
+            {
+                all += at(x + i, y + j);
+                if (i) along += at(x + i, y + j);
+                if (j) across += at(x + i, y + j);
+            }
+        return std::min(along, across) > std::max(kBeside * all, 4 * sky_.noise * std::sqrt(6.0));
     }
 
     // The sky around it is even, as it is not beside a roof or a cloud, and holds nothing
@@ -244,19 +292,24 @@ public:
     [[nodiscard]] bool onClearSky(const StarWidth& star) const
     {
         const double width = star.width / star.block;
+        const QPointF middle = light_.block(star.place) - QPointF(left_, top_);
         double top = 0, other = 0;
-        std::array<double, 4> quarter{};
+        std::array<double, 4> quarter{}, pixels{};
         for (int j = 1; j < kSide - 1; ++j)
             for (int i = 1; i < kSide - 1; ++i)
             {
                 double mean = 0;
                 for (int b = -1; b <= 1; ++b)
                     for (int a = -1; a <= 1; ++a) mean += at(i + a, j + b) / 9;
-                quarter[(j > kHalf ? 2 : 0) + (i > kHalf ? 1 : 0)] += at(i, j) / (kHalf * kHalf);
-                const double away = std::hypot(i - kHalf, j - kHalf);
+                const double away = std::hypot(i - middle.x(), j - middle.y());
                 if (away <= 4) top = std::max(top, mean);
                 else if (away > std::max(8.0, 1.6 * width)) other = std::max(other, mean);
+                if (away <= std::max(4.0, 1.3 * width)) continue;
+                const size_t q = (j > kHalf ? 2 : 0) + (i > kHalf ? 1 : 0);
+                quarter[q] += at(i, j);
+                ++pixels[q];
             }
+        for (size_t q = 0; q < 4; ++q) quarter[q] /= std::max(1.0, pixels[q]);
         const auto [least, most] = std::ranges::minmax(quarter);
         return most - least <= std::max(0.26 * sky_.noise, 0.06 * top) && other <= 0.5 * top;
     }
@@ -264,6 +317,7 @@ public:
 private:
     static constexpr int kSide = 2 * kHalf + 1;
     [[nodiscard]] double at(int i, int j) const { return values_[size_t(j) * kSide + i]; }
+    [[nodiscard]] bool isSky(int i, int j) const { return light_.has(left_ + i, top_ + j) && std::hypot(i - kHalf, j - kHalf) > kSkyFrom; }
 
     int left_, top_;
     const FrameLight& light_;
@@ -324,7 +378,7 @@ std::vector<StarWidth> starsToFocus(const Frame& frame, const DetectionMask& mas
                 return std::abs(other.x - spot.x) < reach && std::abs(other.y - spot.y) < reach && other.clear > 0.5 * spot.clear
                     && std::hypot(other.x - spot.x, other.y - spot.y) > std::max(6.0, star ? star->width / star->block : 0.0); }))
             continue;
-        if (!star || star->tiny() || star->width > kWidest * star->block || star->overexposed || !stamp.onClearSky(*star)) continue;
+        if (!star || (star->tiny() && !stamp.spreads()) || star->width > kWidestToFind * star->block || !stamp.onClearSky(*star)) continue;
         const auto x = static_cast<size_t>(std::clamp(star->place.x(), 0.0, frame.width - 1.0)), y = static_cast<size_t>(std::clamp(star->place.y(), 0.0, frame.height - 1.0));
         if (!masked.empty() && masked[y * frame.width + x]) continue;
         stars.push_back(*star);

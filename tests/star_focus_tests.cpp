@@ -43,9 +43,11 @@ struct Sky
     std::vector<Star> stars;
     std::vector<QPoint> hot;   // Single bright pixels, which no lens makes wider.
     double level{0.1};         // In 100 ms.
+    double slope{0};           // So much brighter at the right edge than at the left one.
     double noise{0.012};
     double sharp{2.0};         // The width of a star in focus.
     bool roof{false};          // A lit roof at the lower edge.
+    bool disc{false};          // The lens makes an even disc, as out of focus, and not a soft spot.
 };
 
 // blur: how wide the lens makes a point of light, added to its width in focus.
@@ -61,11 +63,23 @@ FramePtr draw(const Sky& sky, double blur, double exposure = 0.1, QPointF shift 
     const double range = frameMaxCode(*frame), times = exposure / 0.1;
     std::mt19937 random(seed);
     std::normal_distribution<double> noise(0, sky.noise);
-    std::vector<double> light(size_t(sky.width) * sky.height, sky.level * times);
-    const double sigma = std::hypot(sky.sharp, blur) / kFwhm;
-    for (const Star& star : sky.stars)
+    std::vector<double> light(size_t(sky.width) * sky.height);
+    for (size_t p = 0; p < light.size(); ++p) light[p] = (sky.level + sky.slope * double(p % size_t(sky.width)) / sky.width) * times;
+    const double sigma = sky.disc ? sky.sharp / kFwhm : std::hypot(sky.sharp, blur) / kFwhm;
+    // A disc is the sum of many points.
+    std::vector<QPointF> points{{0, 0}};
+    if (sky.disc && blur > 0)
     {
-        const double x = star.x + shift.x(), y = star.y + shift.y();
+        points.clear();
+        for (double j = -blur / 2; j <= blur / 2; j += 0.5)
+            for (double i = -blur / 2; i <= blur / 2; i += 0.5)
+                if (std::hypot(i, j) <= blur / 2) points.push_back({i, j});
+    }
+    for (const Star& whole : sky.stars)
+    for (const QPointF& point : points)
+    {
+        const Star star{whole.x, whole.y, whole.light / double(points.size())};
+        const double x = star.x + shift.x() + point.x(), y = star.y + shift.y() + point.y();
         const int reach = static_cast<int>(std::ceil(5 * sigma)) + 1;
         // The share of the light between two edges of a pixel.
         const auto part = [sigma](double from) { return 0.5 * (std::erf((from + 1) / (sigma * std::numbers::sqrt2)) - std::erf(from / (sigma * std::numbers::sqrt2))); };
@@ -133,7 +147,7 @@ public:
     QPointF shift;
     FocusGuide guide;
     FocusGuide::Time time{};
-    int overexposedReadings{0}, changes{0};
+    int changes{0};
     std::vector<Say> said;
 
     [[nodiscard]] FocusGuide::Exposure camera() const { return {exposure, shortest, longest}; }
@@ -187,14 +201,19 @@ private slots:
     void anOverexposedStarIsNamed();
     void findsAStarAndNothingElse_data();
     void findsAStarAndNothingElse();
+    void aSkyBrighterToOneSide();
     void findsNothingWhereNothingIs();
     void aMaskedStarIsNotTaken();
+    void brightAndVerySharpStarsAreFound();
     void throughTheFocusAndBack_data();
     void throughTheFocusAndBack();
     void turningBackEarlyClaimsNoBest();
     void aStarThatIsSharpAtFirst();
     void aShakeDoesNotSpoilTheBest();
     void brightAndFaintStars();
+    void theExposureStaysWhileTheLensIsTurned_data();
+    void theExposureStaysWhileTheLensIsTurned();
+    void findingAgainNearTheFocusIsFiner();
     void aNudgeAndANeighbour();
     void clicks();
     void withoutAnExposureToChange();
@@ -273,6 +292,22 @@ void StarFocusTests::findsAStarAndNothingElse()
         }
 }
 
+// Town lights. The stars are faint and wide there, and the roof still is no star.
+void StarFocusTests::aSkyBrighterToOneSide()
+{
+    Sky sky = someSky();
+    sky.slope = 0.3;
+    for (const double blur : {0.0, 5.0, 8.0})
+        for (const unsigned seed : {1u, 2u, 3u})
+        {
+            const auto stars = starsToFocus(*draw(sky, blur, 0.1, {}, seed), {});
+            QVERIFY2(!stars.empty(), qPrintable(QString("none with a blur of %1").arg(blur)));
+            for (const StarWidth& star : stars)
+                QVERIFY2(std::ranges::any_of(sky.stars, [&](const Star& s) { return apart(star.place, at(s)) < 2.5; }),
+                    qPrintable(QString("blur %1: no star at %2, %3 (width %4)").arg(blur).arg(star.place.x()).arg(star.place.y()).arg(star.width)));
+        }
+}
+
 void StarFocusTests::findsNothingWhereNothingIs()
 {
     Sky sky = someSky();
@@ -296,6 +331,30 @@ void StarFocusTests::aMaskedStarIsNotTaken()
     evening.mask = evening.mask.with(DetectionMask::rectangle(int(first.x()) - 20, int(first.y()) - 20, 40, 40));
     QVERIFY(evening.find());
     QVERIFY(apart(evening.guide.place(), first) > 40);
+}
+
+// Nearly in focus, the clearest stars of a 200 ms exposure are overexposed, and a star can be
+// almost as small as a hot pixel.
+void StarFocusTests::brightAndVerySharpStarsAreFound()
+{
+    Sky sky = someSky();
+    sky.stars = {{290.3, 200.7, 20}, {520.8, 120.1, 30}};
+    const auto bright = starsToFocus(*draw(sky, 0, 0.2), {});
+    QCOMPARE(bright.size(), size_t(2));
+    QVERIFY(bright[0].overexposed && bright[1].overexposed);
+
+    sky.sharp = 1.1;
+    sky.stars = {{290.5, 200.5, 1.2}, {520.5, 120.5, 1.4}};
+    const auto sharp = starsToFocus(*draw(sky, 0), {});
+    QCOMPARE(sharp.size(), size_t(2));
+    QVERIFY(sharp[0].tiny());
+    // It can be used, and it is not called sharp before it has changed.
+    Evening evening;
+    evening.sky = sky;
+    QVERIFY(evening.find());
+    evening.watch(2.5);
+    QCOMPARE(evening.guide.view().say, Say::VerySmall);
+    QCOMPARE(evening.turnTo(4), Say::Wider);
 }
 
 void StarFocusTests::throughTheFocusAndBack_data()
@@ -339,12 +398,18 @@ void StarFocusTests::throughTheFocusAndBack()
     }
     QVERIFY(wider);
     QVERIFY(focus < 0);
-    QVERIFY(evening.changes > changes); // It got too bright for the first exposure.
+    // Now with smaller turns, and always as the words say.
     Say say = Say::Wider;
-    while (say != Say::CloseToBest && focus < 4) say = evening.turnTo(std::abs(focus += std::min(step, 1.5)));
+    double turn = -std::min(step, 1.5);
+    for (int i = 0; i < 12 && say != Say::CloseToBest; ++i)
+    {
+        if (say == Say::Wider) turn = -turn;
+        say = evening.turnTo(std::abs(focus += turn));
+    }
     QCOMPARE(say, Say::CloseToBest);
     QVERIFY2(std::abs(focus) <= 2, qPrintable(QString::number(focus)));
-    QVERIFY(*evening.guide.view().best < 3);
+    QCOMPARE(evening.changes, changes); // The exposure stays while the lens is turned.
+    QVERIFY(*evening.guide.view().best < 5); // Overexposed, a star looks wider than its 2 pixels.
 }
 
 void StarFocusTests::turningBackEarlyClaimsNoBest()
@@ -407,10 +472,11 @@ void StarFocusTests::brightAndFaintStars()
     bright.sky.stars = {{300.3, 200.8, 60.0}};
     bright.shortest = 0.02;
     bright.guide.choose({300, 200}, 10, bright.camera());
-    bright.watch(2);
-    QCOMPARE(bright.guide.view().say, Say::TooBright);
+    // Too bright also with the shortest exposure: it can be used, and the tab says so.
+    bright.watch(3);
+    QCOMPARE(bright.guide.view().say, Say::TryATurn);
     QVERIFY(std::abs(bright.exposure - 0.02) < 1e-9);
-    QVERIFY(!bright.guide.view().best);
+    QVERIFY(bright.guide.view().overexposed);
 
     Evening faint;
     faint.sky.stars = {{300.3, 200.8, 0.16}};
@@ -430,6 +496,76 @@ void StarFocusTests::brightAndFaintStars()
     longer.guide.choose({300, 200}, 10, longer.camera());
     longer.watch(6);
     QCOMPARE(longer.guide.view().say, Say::TryATurn);
+}
+
+void StarFocusTests::theExposureStaysWhileTheLensIsTurned_data()
+{
+    QTest::addColumn<double>("light");
+    QTest::addColumn<double>("from");
+    QTest::addColumn<bool>("disc");
+    for (const double light : {2.0, 6.0, 20.0, 60.0})
+        for (const double from : {4.0, 9.0, 14.0})
+            for (const bool disc : {false, true})
+                QTest::addRow("light %g from %g%s", light, from, disc ? ", disc" : "") << light << from << disc;
+}
+
+// One exposure for all of it, with room for the star as it gets sharper, and the smallest
+// width still where the focus is best.
+void StarFocusTests::theExposureStaysWhileTheLensIsTurned()
+{
+    QFETCH(double, light);
+    QFETCH(double, from);
+    QFETCH(bool, disc);
+    Evening evening;
+    evening.sky.disc = disc;
+    evening.sky.stars = {{300.3, 200.8, light}};
+    evening.blur = from;
+    evening.exposure = 0.1;
+    evening.guide.choose({300, 200}, 12, evening.camera());
+    evening.watch(4);
+    if (evening.guide.view().say == Say::TooFaint || evening.guide.view().say == Say::NoStarHere) QSKIP("Too faint while it is so wide.");
+    QCOMPARE(evening.guide.view().say, Say::TryATurn);
+    const int changes = evening.changes;
+    const double exposure = evening.exposure;
+    double best = 99, bestAt = 99;
+    for (double focus = from - 1; focus >= 0; focus -= 1)
+    {
+        evening.turnTo(focus);
+        const auto view = evening.guide.view();
+        QVERIFY(view.now);
+        if (*view.now < best - 0.05) { best = *view.now; bestAt = focus; }
+    }
+    Say say = Say::Wait;
+    double closeAt = -1;
+    for (double focus = 1; focus <= 5 && say != Say::Wider; focus += 1) say = evening.turnTo(focus);
+    const double widerAt = evening.blur;
+    for (double focus = widerAt - 1; focus >= 0 && closeAt < 0; focus -= 0.5)
+        if (evening.turnTo(focus) == Say::CloseToBest) closeAt = focus;
+    QCOMPARE(evening.changes, changes);
+    QCOMPARE(evening.exposure, exposure);
+    QCOMPARE(bestAt, 0.0);
+    QVERIFY2(widerAt <= 3, qPrintable(QString::number(widerAt)));
+    QVERIFY2(closeAt >= 0 && closeAt <= 2, qPrintable(QString::number(closeAt)));
+    QVERIFY2(best < 3.2, qPrintable(QString::number(best))); // At most a few times overexposed.
+}
+
+// From far out the exposure must be long, and the star is overexposed in focus.
+void StarFocusTests::findingAgainNearTheFocusIsFiner()
+{
+    Evening evening;
+    evening.sky.stars = {{300.3, 200.8, 20.0}};
+    evening.blur = 14;
+    QVERIFY(evening.find());
+    evening.watch(3);
+    evening.turnTo(1);
+    QVERIFY(evening.guide.view().overexposed);
+    const double exposure = evening.exposure, width = *evening.guide.view().now;
+    QVERIFY(evening.find());
+    evening.watch(3);
+    QCOMPARE(evening.guide.view().say, Say::TryATurn);
+    QVERIFY(!evening.guide.view().overexposed);
+    QVERIFY(evening.exposure < 0.7 * exposure);
+    QVERIFY(*evening.guide.view().best < width);
 }
 
 void StarFocusTests::aNudgeAndANeighbour()
@@ -525,8 +661,11 @@ void StarFocusTests::theObserverChangesTheCamera()
     evening.exposure = 0.15;
     evening.guide.observerChangedCamera(0.15);
     const int changes = evening.changes;
-    evening.turnTo(0);
-    QCOMPARE(evening.guide.view().say, Say::TooBright);
+    QVERIFY(!evening.guide.view().best); // Widths of another exposure do not compare.
+    evening.watch(2.5);
+    QCOMPARE(evening.guide.view().say, Say::TryATurn);
+    QCOMPARE(evening.turnTo(0), Say::Sharper);
+    QVERIFY(evening.guide.view().overexposed);
     QCOMPARE(evening.changes, changes);
     QCOMPARE(evening.exposure, 0.15);
 }

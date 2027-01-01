@@ -17,7 +17,7 @@ struct StarWidth
 {
     QPointF place;
     double width{0};         // Across, where it has half its brightness (FWHM), in native pixels.
-    double light{0};         // The sum above the sky around it, in the numbers of the camera.
+    double light{0};         // The sum above the sky around it. 1 is one pixel at the end of the camera's range.
     double clear{0};         // This light against its noise.
     double peak{0};          // Its brightest sample, as a share of the camera's range.
     bool overexposed{false}; // Then it looks wider than it is.
@@ -30,8 +30,8 @@ struct StarWidth
 // Everything that stands out near a place, hot pixels too. Fast.
 [[nodiscard]] std::vector<StarWidth> starsNear(const Frame& frame, QPointF place, double within);
 
-// The stars that are good for focusing: not overexposed, alone, on clear sky, outside the
-// mask and no hot pixels. The clearest first. Takes a noticeable part of a second.
+// The stars that are good for focusing: alone, on clear sky, outside the mask and no hot
+// pixels. The clearest first. Takes a noticeable part of a second.
 [[nodiscard]] std::vector<StarWidth> starsToFocus(const Frame& frame, const DetectionMask& mask);
 
 // How far around a star nothing else may stand out, in native pixels. So far it is looked

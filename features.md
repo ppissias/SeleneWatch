@@ -17,7 +17,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-143 — Go to the Moon and the planets](#feature-143--go-to-the-moon-and-the-planets) | **Built, waiting for a real mount.** One button for the Moon, Jupiter, Saturn, Uranus and Neptune: solve, one Sync, slew, and correct until the target is near the middle. |
 | Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **[Built](#the-design-that-is-built), waiting for a real star.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Open: a night with a real mount and star, the delay of the cameras, and a video opened in PyMovie and Tangra. |
 | Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Built, both parts.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. [First review](#review-of-feature-145-1-january-2027), [second review](#second-review-of-feature-145-1-january-2027). What was built: [Part 1](#what-was-built-for-part-1-of-feature-145-1-january-2027), [Part 2](#what-was-built-for-part-2-of-feature-145-1-january-2027). A night under the sky with the new program is open. |
-| Future enhancements | [Feature-147 — Focus a wide lens with a star](#feature-147--focus-a-wide-lens-with-a-star) | **Built, waiting for a night with a real lens.** A **Focus** tab in **Measure**: SeleneWatch finds a star and a fitting exposure, you turn the lens by hand and see whether the star gets sharper or wider. [What was built](#what-was-built-for-feature-147-1-january-2027), [the design](#the-design-to-build-1-january-2027), [design review](#review-of-feature-147-1-january-2027). |
+| Future enhancements | [Feature-147 — Focus a wide lens with a star](#feature-147--focus-a-wide-lens-with-a-star) | **Built, and used on one evening with a real lens.** The fixed exposure and the better search that came [out of it](#after-the-first-evening-with-a-real-lens-2-january-2027) wait for the next one. A **Focus** tab in **Measure**: SeleneWatch finds a star and a fitting exposure, you turn the lens by hand and see whether the star gets sharper or wider. [What was built](#what-was-built-for-feature-147-1-january-2027), [the design](#the-design-to-build-1-january-2027), [design review](#review-of-feature-147-1-january-2027). |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -2829,7 +2829,7 @@ Claude checked the six findings against the code, in tests and with finished rec
 
 ## Feature-147 — Focus a wide lens with a star
 
-**Proposed and built on 1 January 2027.** [What was built](#what-was-built-for-feature-147-1-january-2027) is at the end, after [the design](#the-design-to-build-1-january-2027). The sections before them are the proposal, and the review of it. The idea is the maintainer's: a small wide lens, as for a meteor watch, is focused by turning it a little back and forth by hand. SeleneWatch should show live how close to the best focus it is.
+**Proposed and built on 1 January 2027.** [What was built](#what-was-built-for-feature-147-1-january-2027) is at the end, after [the design](#the-design-to-build-1-january-2027), and after it [what the first evening changed](#after-the-first-evening-with-a-real-lens-2-january-2027). The sections before them are the proposal, and the review of it. The idea is the maintainer's: a small wide lens, as for a meteor watch, is focused by turning it a little back and forth by hand. SeleneWatch should show live how close to the best focus it is.
 
 ### How it fits
 
@@ -3142,6 +3142,54 @@ The three steps, the words and the rules of [the design](#the-design-to-build-1-
 
 **Not tried:** a real lens that is turned at night, a real camera that changes its exposure for this tab, and how far the camera moves when the lens is tightened. See [Field validation](#field-validation).
 
+### After the first evening with a real lens (2 January 2027)
+
+The maintainer used **Focus** with the 8 mm lens on the evening of 1 January 2027, found it good, and believes the focus is better than the night before. Two things were not good:
+
+1. **The exposure changed in the middle of turning.** The star got sharper, so it got too bright, and SeleneWatch shortened the exposure. This was distracting. The maintainer asked whether the exposure could be held, and used as well as possible with an overexposed star.
+2. **Find a star found none.** A click then worked.
+
+**Decided:** both are changed. The exposure is set once, before the lens is turned, and stays. There is no button for it.
+
+**The exposure**
+
+- **How often it changed:** by calculation three or four times on the way from 9 pixels of blur to the best focus. Each time the tab said "Wait: let go of the lens", which was not the reason.
+- **What an overexposed star still shows** was calculated from the profiles of six real stars of the saved clips, with the even disc of a lens out of focus:
+
+| Brightest point in focus | In focus | 2 px of blur | 4 px of blur |
+| --- | ---: | ---: | ---: |
+| 0.7 of the range | 2.5 px | 3.1 px | 4.3 px |
+| 3 times the range | 4.0 px | 4.2 px | 4.6 px |
+| 10 times the range | 6.5 px | 6.5 px | 6.8 px |
+
+- **So holding any exposure is not enough.** The smallest width stays at the best focus, but the more a star is overexposed, the less its width shows. SeleneWatch therefore chooses the exposure with room: short enough that the star would just fill the range when it is 2 pixels wide, but not so short that the wide star is lost in the noise. After that it changes nothing.
+- **From far out both cannot be had.** The star is then overexposed in focus. The tab says so, and that **Find a star**, pressed again near the focus, gives a finer comparison.
+- **The best width now belongs to one exposure.** This replaces the first point of the differences above. Only the observer can change the exposure later, and then **Best seen** starts again.
+- **How sure a width is** now follows from how clearly the star stands out: noise scatters the width by 0.65 divided by this number, measured on drawn stars of 2 to 13 pixels. Before, a few readings that agreed by chance could bring a wrong "Wider".
+- **Too bright** is gone from the words, and **Setting the exposure** is new.
+
+**The search**
+
+- **Why it failed** cannot be proved, because nothing is saved while focusing. The likely reason was found by trying the search on clips of 30 December with the brighter sky of 1 January added to them. Near the focus the search worked. Far out of focus it found the stars, but refused them, because the sky around them was not even: it got brighter towards one side.
+- **Now the slope of the sky is taken away first,** and only the sky outside the star is judged. A lit roof is still refused. In the search, a star may be at most 16 pixels wide, because wider spots were pieces of the roof.
+- **Overexposed stars are accepted,** because the exposure is set for them afterwards. So are very sharp ones that light the pixels beside them in both directions, which a hot pixel does not. The tab then says **Very small** and how to check it.
+- **Adding up frames was considered and left out.** A star that is found only in a sum could not be followed in single frames.
+
+| Star found, of 13 clips, with the sky of 1 January | Before | Now |
+| --- | ---: | ---: |
+| As the clips are | 12 | 13 |
+| 3 px of blur added | 13 | 13 |
+| 6 px | 10 | 12 |
+| 10 px | 2 | 7 |
+
+All stars found in these trials were real. With eight frames added, which makes about the longest exposure of the search, the old rules accepted a star in 2 of 19 clips, because nearly all were too bright for them. Now it is all 19, and none of the first ones stands at the same place in another clip.
+
+**What was tried:** 24 runs through the focus with drawn stars of four brightnesses, from 4, 9 and 14 pixels of blur, with a soft and with an even blur. The exposure never changed, the smallest width was always at the best focus, **Wider** came within 3 pixels of blur, and **Close to best seen** within 2. The window with a pretended camera holds its exposure too.
+
+**Test runs.** All 62 suites passed in Release. After that one variable was renamed, and the suites for focusing, for finding stars and for the dependency rules passed again. In Debug the window tests of this tab and the tests of the guide and the search that cover the changes passed. The test on the real desktop was not run, because a watch was running on the same computer.
+
+**Not tried:** the new exposure and the new search with a real lens at night.
+
 ## Ideas not yet proposed
 
 Work that earlier features set aside. None is designed yet; each would become a numbered feature when the observer asks for it or the data shows the need.
@@ -3190,7 +3238,7 @@ What each implemented feature still needs outside the tests. Grouped by the kind
 | Moon, sunlit | Feature-85 | A whole **Shadows / crossings** watch with **Enhanced shadow detection** and **Filter out lunar edge artifacts** on: how many false triggers in an hour, and whether a predicted ISS or satellite crossing is found. |
 | Moon, sunlit | Feature-96 | A Moon time-lapse with **Multi-point alignment in each burst** on and, if the disk allows, **Also save raw SER bursts**: rebuild it with one shift per frame and compare. Then decide whether tiles are on by default for the Moon. Try exclusion zones and points placed by hand on a creeping shadow. |
 | Moon, any phase | Feature-40 | Guided lunar run with rough polar alignment and real Dec backlash: verify drift compensation, backlash take-up, and no false fruitless stops. |
-| Night sky | Feature-147 | Focus the 8 mm lens with **Measure → Focus**, from well out of focus: does **Find a star** take a real star, do the words follow the hand fast enough, does the camera move less than 40 pixels when the lens is turned and tightened, and is the exposure back afterwards? Then look at the stars in the corners. Also once with a raw colour camera. |
+| Night sky | Feature-147 | Used once, on 1 January 2027. Again with the fixed exposure and the new search: focus the 8 mm lens with **Measure → Focus**, from well out of focus. Does **Find a star** take a real star, does the exposure stay, do the words follow the hand fast enough, does the camera move less than 40 pixels when the lens is turned and tightened, and is the exposure back afterwards? Then look at the stars in the corners. Also once with a raw colour camera. |
 | Night sky | Feature-80 | Use **Only keep meteors** on independent nights with different lenses, frame rates and image scales. Since 31 December 2026 only likely meteors keep their video, so look for lost ones. In each report, inspect **Filtered clips and reasons** and the kept previews of removed clips for faint continuations, edge crossings and simultaneous meteors. |
 | Night sky, fixed tripod | Feature-54 | Record a raw sequence at 400–800 mm on a tripod, with a mono and a raw colour camera. Replay the same span with **Compensate for star drift** off and on (`SeleneWatchProbe star-drift INPUT OUTPUT.json` counts both), count candidates and known trails, and check lock recovery through clouds and at slow-watch exposures. Include a bright masked foreground and compare the saved frame pixels to the source. Synthetic stars on capped-camera dark frames from both cameras already gave 0 false candidates with compensation on. |
 | Moon, any phase | Feature-119 | Two evenings with your own agent at the telescope: does it set up **Flashes** and a **Time-lapse** as well as you do, does guiding hold afterwards, and where did it guess or ask? Feature-118 on the same evenings: compare the simulated picture with the real one at another phase than those of 13 and 16 December. |

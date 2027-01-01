@@ -247,7 +247,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
         if (plateSolve_) plateSolve_->readback(session_->streamInfo().liveExposureSeconds);
         if (planetExposure_) planetExposure_->readback(session_->streamInfo().liveExposureSeconds);
         focusRun_->cameraReadBack(session_->streamInfo().liveExposureSeconds);
-        // It changes the exposure often, and the tab says so.
+        // It sets the exposure itself, and the tab says so.
         if (!focusRun_->active()) showMessage("Camera controls read back. Preview is settling and relearning.",4000);
     };
     notifications.autoTuneChanged = [this] {

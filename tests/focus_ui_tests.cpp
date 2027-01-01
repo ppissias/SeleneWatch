@@ -192,6 +192,7 @@ void FocusUiTests::focusAndBack()
     if (const QString folder = qEnvironmentVariable("SELENEWATCH_FOCUS_PICTURES"); !folder.isEmpty())
         QVERIFY(night.window->findChild<QDialog*>("measureWindow")->grab().save(QDir(folder).filePath("first.png")));
 
+    const double exposure = night.exposureMs(); // It stays while the lens is turned.
     night.lens->blur = 2;
     QTRY_VERIFY2_WITH_TIMEOUT(night.text("focusAdvice") == "Sharper: go on", qPrintable(night.text("focusAdvice")), 15000);
     // The drawn stars are 2 pixels wide at their best.
@@ -216,6 +217,7 @@ void FocusUiTests::focusAndBack()
     QTRY_VERIFY2_WITH_TIMEOUT(night.text("focusAdvice") == "Try a small turn", qPrintable(night.text("focusAdvice")), 15000);
     QVERIFY2(sharp(night.text("focusReading")), qPrintable(night.text("focusReading")));
 
+    QCOMPARE(night.exposureMs(), exposure);
     night.button("focusDone")->click();
     QVERIFY(!night.window->findChild<QDialog*>("measureWindow")->isVisible());
     QTRY_COMPARE_WITH_TIMEOUT(night.exposureMs(), 30.0, 10000);

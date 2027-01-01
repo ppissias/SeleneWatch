@@ -57,6 +57,8 @@ Words wordsFor(const FocusGuide::View& view, bool live)
     using Say = FocusGuide::Say;
     // SeleneWatch has tried longer ones, or must not because the observer has set this one.
     const QString byHand = live && !view.canChangeExposure ? QStringLiteral(" A longer exposure, set by hand, can help too.") : QString();
+    // It was bright enough before.
+    const QString back = view.best ? QStringLiteral("Turn the lens back a little, or click a brighter star.") : QStringLiteral("Click a brighter star.");
     switch (view.say)
     {
     case Say::Nothing: return {"Point the camera at the sky", "Then press Find a star, or click a star in the preview that stands alone."};
@@ -69,10 +71,10 @@ Words wordsFor(const FocusGuide::View& view, bool live)
     case Say::Sharper: return {"Sharper: go on", "Turn a little further in the same direction."};
     case Say::Wider: return {"Wider: turn back", "The star was smaller before."};
     case Say::CloseToBest: return {"Close to best seen", "Tighten the lens and check here again: tightening can turn it."};
-    case Say::TooBright: return {"Too bright", "An overexposed star looks wider than it is. Click a fainter one."};
-    case Say::TooFaint: return {"Too faint", "Click a brighter star." + byHand};
+    case Say::SettingExposure: return {"Setting the exposure…", "Do not turn the lens yet. After this the exposure stays."};
+    case Say::TooFaint: return {"Too faint", back + byHand};
     case Say::VerySmall: return {"Very small", "A very sharp star or a hot pixel. If it does not change when you turn the lens, click another one."};
-    case Say::Lost: return {"Star lost", "Click the same star again. Best seen stays."};
+    case Say::Lost: return {"Star lost", "The camera moved too far, or the star got too faint. Click the same star again. Best seen stays."};
     }
     return {};
 }
@@ -150,7 +152,7 @@ void FocusTab::setState(const State& state)
     advice_->setText(words.advice);
     detail_->setText(words.detail);
     // Pale while it is not about the lens as it is now.
-    advice_->setEnabled(possible && view.say != FocusGuide::Say::Wait && view.say != FocusGuide::Say::Searching);
+    advice_->setEnabled(possible && view.say != FocusGuide::Say::Wait && view.say != FocusGuide::Say::Searching && view.say != FocusGuide::Say::SettingExposure);
 
     const bool following = state.active && (view.now || view.best);
     bar_->setVisible(following);
@@ -180,5 +182,10 @@ void FocusTab::setState(const State& state)
         exposure = QString("Exposure %1.").arg(milliseconds(state.exposure));
         if (state.own) exposure += QString(" Yours, %1, comes back when you leave this tab.").arg(milliseconds(*state.own));
     }
-    exposure_->setText(exposure);
+    if (following && view.overexposed)
+    {
+        exposure += " The star is overexposed and looks wider than it is. Smaller is still sharper.";
+        if (view.canChangeExposure) exposure += " For a finer comparison near the focus, press Find a star again.";
+    }
+    exposure_->setText(exposure.trimmed());
 }
