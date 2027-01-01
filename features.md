@@ -17,7 +17,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-143 — Go to the Moon and the planets](#feature-143--go-to-the-moon-and-the-planets) | **Built, waiting for a real mount.** One button for the Moon, Jupiter, Saturn, Uranus and Neptune: solve, one Sync, slew, and correct until the target is near the middle. |
 | Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **[Built](#the-design-that-is-built), waiting for a real star.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Open: a night with a real mount and star, the delay of the cameras, and a video opened in PyMovie and Tangra. |
 | Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Built, both parts.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. [First review](#review-of-feature-145-1-january-2027), [second review](#second-review-of-feature-145-1-january-2027). What was built: [Part 1](#what-was-built-for-part-1-of-feature-145-1-january-2027), [Part 2](#what-was-built-for-part-2-of-feature-145-1-january-2027). A night under the sky with the new program is open. |
-| Future enhancements | [Feature-147 — Focus a wide lens with a star](#feature-147--focus-a-wide-lens-with-a-star) | **Designed, not built.** A **Focus** tab in **Measure**: click a star, turn the lens by hand, and see how close to the best focus it is. Readings count only while the camera on its tripod stands still. |
+| Future enhancements | [Feature-147 — Focus a wide lens with a star](#feature-147--focus-a-wide-lens-with-a-star) | **Designed, not built.** A **Focus** tab in **Measure**: click a star, turn the lens by hand, and see how close to the best focus it is. Readings count only while the camera on its tripod stands still. [Design review](#review-of-feature-147-1-january-2027). |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -2835,6 +2835,8 @@ Claude checked the six findings against the code, in tests and with finished rec
 
 **1. What the observer gets.** You click a star in Preview and turn the lens. A large bar shows how wide the star is now and the smallest width so far, and a few words say whether to go on, turn back, or stop.
 
+**The maintainer's clarification, 1 January 2027.** Focus the lens at any exposure that gives a clear reading. Afterwards choose the exposure and gain for the meteor watch and measure the background separately. A suggestion for a temporary focusing exposure would be useful. The tab need not work out the settings for the night.
+
 **2. Where it joins.** [Measure](MANUAL.md#17-measure) gets a third tab, **Focus**, beside **Area** and **Seeing**. It reads the newest preview frame in a worker, as **Area** does (`src/ui/mainwindow_measure.cpp`). Stars are found with [`findStars` and `starNear`](src/sky/star_finder.h) of Feature-144. New are two things: the width of one star, next to the width from the Moon's limb in [`point_spread`](src/sky/point_spread.h), and a small class without a window that decides from the readings what to say.
 
 **3. Checks against the project rules**
@@ -2860,12 +2862,14 @@ The other rows do not apply: there are no flashes, test flashes, clips or partne
 ### One evening
 
 1. Put the camera on the tripod, choose the sky watch and start Preview.
-2. Set a longer exposure by hand, for example 200 ms, until stars are clear.
-3. Open **Measure → Focus** and click a star near the middle that is clear but not too bright.
-4. Turn the lens **a little, let go, and wait about a second**. Go on while the star gets smaller. When it gets larger again, you have passed the best focus: turn back.
-5. At **At the best focus**, tighten the lens. The tab keeps measuring, so it shows if this moved the focus.
-6. Press **Put back** for the exposure of before.
-7. Now frame the picture and draw the mask. Focusing moves the camera a little, so a mask drawn earlier may no longer fit.
+2. Open **Measure → Focus** before changing the exposure. It remembers the exposure and gain you came in with.
+3. If you can already see a clear star near the middle, click it. Otherwise try a longer exposure by hand, for example 200 ms with the 8 mm lens. Choose an isolated star that is bright enough to follow without clipping.
+4. Turn the lens **a little, let go, and wait about a second**. Go on while the star gets smaller. When it gets larger again, turn back. Try a little on both sides.
+5. Return to the smallest steady reading and tighten the ring. Let go and check again at the same exposure. If the star has widened, loosen the ring and adjust a little.
+6. Once the star stays small with the ring tight, you are done focusing. Use **Put back** if you want the earlier exposure and gain as a starting point. The star may be too faint to measure at the shorter exposure. Leave the lens where it is.
+7. Leave Focus, frame the picture and draw the mask. Focusing moves the camera a little, so a mask drawn earlier may no longer fit.
+8. Choose the exposure and gain for the watch. For [fast sky events](MANUAL.md#2-watching-the-sky) use up to 40 ms. Draw around clear sky in [Measure → Area](MANUAL.md#17-measure) to check the background brightness (median guide 8–30%). Adjust as needed.
+9. For the noise, let the detector learn the background at those settings. Run [Measure noise level](MANUAL.md#setting-k-close-to-the-noise) in Preview for about 20 seconds. In the sky watches it offers a K for the chosen minimum patch. The observer decides whether to use it. If exposure or gain changes, measure again.
 
 ### What the tab shows
 
@@ -2903,6 +2907,8 @@ So a reading counts only while the star stands still. Each reading gives a width
 **Another star starts anew.** In one and the same picture, real stars were between 1 and 3 pixels wide, depending on where they stand. The best width of one star says nothing about another, so a new click forgets it.
 
 ### The exposure
+
+**Suggested help on the screen.** Start with the exposure already in use. If a star is too faint for a steady reading at 30 ms with this wide lens, show **For focusing, try 200 ms**. If the star clips at 200 ms, show **Try 100 ms or a fainter star**. A steady, unclipped star needs no change. These are examples to try by hand, subject to the camera's range. No automatic search for an exposure. On replay there is no exposure to change.
 
 **A longer exposure helps.** Real frames of the 8 mm lens, one reading after the other. The 180 ms are six frames of 30 ms added up:
 
@@ -2952,9 +2958,64 @@ The limits above (half a pixel of movement, 0.35 pixels of difference, one secon
 - A run through the focus ends with **At the best focus** within 2 pixels of blur, from either side, and never says it before the best point was passed.
 - A nudge during the exposure never changes the best width. After a nudge of 3° the same star is found again, or the tab asks. It never goes on with another star silently.
 - An overexposed star and a single hot pixel give no width.
+- Try a star too faint at 30 ms, steady at a longer exposure and too bright at a still longer one. Check the hints in both directions. After focusing, return to 30 ms and measure noise there. Neither the star's width nor the temporary exposure supplies a K.
 - The camera's settings change only when **Put back** is pressed, and **Follow the sky's brightness** goes on when the tab closes.
 - At the camera's full rate no frame is lost because of the tab.
 - **At night, by the maintainer:** the 8 mm lens on the tripod, turned by hand through the best focus, tightened, and checked.
+
+### Review of Feature-147 (1 January 2027)
+
+*OpenAI Codex reviewed the design and tried the existing star finder on drawn pictures and the 8 mm clip above. These are proposals for the maintainer. The Focus tab and its width measurement do not exist yet.*
+
+**Keep it simple at the tripod.** I would keep the one star, the enlarged picture and the large bar. The useful question after tightening the lens is “Is this star still as small as I could get it?” A good answer to that is enough to start a meteor watch. One star near the middle says little about the corners.
+
+#### 1. Show when it is good enough to stop
+
+**When it happens.** On an ordinary evening the lens may already be close to focus. The observer tries a small turn, turns back and tightens the ring.
+
+**What happens.** The observer knows which way the ring turned. The program sees only widths. Turning back early can give the same readings as passing through focus. A single unusually small reading can also leave a best mark that the observer can never reach again.
+
+**How to reproduce it.** From the design. Feed the decision class settled widths of 3.0, 2.2, 2.8 and 2.2 pixels. The third reading could be a turn past the minimum or a return towards the starting place. Also try a minute without touching the lens, with one unusually narrow reading, and a run that starts in focus.
+
+**Fix.** Keep the enlargement and bar at a fixed scale as the star shrinks. Show **Now** and a distinct tick for **Best seen**, readable from the tripod without relying on colour. Compare each settled reading with the previous settled one for **Sharper** or **Wider**. Take the best from repeated good readings, for example the median of several fresh frames at rest. Leave it alone while the camera shakes. Keep the enlarged patch visible even when the star is too blurred to measure.
+
+On the first steady reading say **Try a small turn**. Ask the observer to try a little on both sides. Once the star has sharpened, widened and come back within the measured scatter of the smallest width, say **Close to best seen — tighten and check again**. If it widens on tightening, show that immediately after it settles. This drops the promise to know when the ring crossed the best point. Keep the test of finishing within two pixels of known blur on a drawn run in either direction.
+
+#### 2. Make Put back remember the meteor settings
+
+**When it happens.** Whenever the observer lengthens the exposure before opening the tab, as in the original order of **One evening**.
+
+**What happens.** Starting at 30 ms, the observer sets 200 ms and then opens Focus. The tab remembers 200 ms. **Put back** and the warning can both be absent when the observer starts the watch.
+
+**How to reproduce it.** Walk through the steps with those values. By inspection, [`checkSkyExposure`](src/ui/mainwindow.cpp) can also adjust the camera in Preview before the first click.
+
+**Fix.** The steps above now open **Measure → Focus** first. Pause **Follow the sky's brightness** on entry and remember the current exposure and gain. Show the original values on **Put back**. Check the focus after tightening while the star is still easy to see. Warn on leaving with changed settings and resume the follower if enabled. No automatic restore.
+
+Keep that original pair for this camera while the tab is open. An exposure or gain change starts fresh measurements once the change takes effect. Discard old worker results. A different camera must never inherit the pair. Respect [`cameraSettingsEditable()`](src/session/session.cpp), including a recording about to start, and omit **Put back** on replay. Test 30 → 200 → 30 ms with a gain change, with the follower on and off.
+
+#### 3. A steady centre can hide a shake
+
+**When it happens.** A finger shakes the tripod during a long exposure, or the observer lets go and a faint star wanders a little in the noise.
+
+**What happens.** Two positions tell us the movement between readings. A star can spread out and return to the same centre during one exposure. Conversely the proposed half-pixel check can reject readings with the lens untouched.
+
+**How to reproduce it.** Reproduced with [`starNear`](src/sky/star_finder.cpp). On a Mono8 background of 20, draw a Gaussian star of peak 120 above sky and σ of 1 pixel. Average five copies shifted horizontally by −2, −1, 0, 1 and 2 pixels in one exposure. Both centres were (64.5, 64.5) and both light sums were 752. The root mean square radius grew from 1.40 to 1.97 pixels. This measures the spread in the test picture, independently of the proposed width.
+
+In the first 60 frames of clip `20261231-024739-467`, search within 5 pixels of the spot found in frame 0 near (953.8, 306.2). All 60 searches found a spot. Using successive centres, the SER frame times and 30 ms exposure, 18 of 59 pairs exceeded the half-pixel limit for **Moving**. The cause of the movement is unknown.
+
+**Fix.** Use movement as a warning. Wait for several new frames with consistent positions and widths before updating the advice. Ignore an isolated broad frame in the middle of otherwise steady readings. Grey the live advice while waiting, including when frames stop arriving. Count each frame once as [Area](src/ui/mainwindow_measure.cpp) does. Use [`intervalTime()`](src/core/frame.h) for intervals. A recording may lack the exposure, so do not equate it with the frame interval. Test the shake above, a real change of focus that persists, a paused replay and a loop.
+
+#### 4. Keep measuring the star the observer chose
+
+**When it happens.** After a nudge a second star enters the search area. A pair of hot pixels can also look attractive when choosing a star in a wide field.
+
+**What happens.** The bar can improve simply because another spot took over. An unchanging defect can appear to be **As sharp as this camera can show**.
+
+**How to reproduce it.** Reproduced with the same drawn star. Add a second star 10 pixels to the right, 10% brighter. [`findStars`](src/sky/star_finder.cpp) found both. `starNear` centred exactly on the first with a radius of 14 pixels returned the second. In a separate picture two adjacent pixels 120 and 95 above the same sky passed both searches. In the 60 real frames above the spot's measured light ranged from 233 to 536 between the 10th and 90th percentiles. One light reading is a poor way to identify it.
+
+**Fix.** Mark the chosen spot in Preview. Use the local search for small steps. On a wider search check for competing matches before accepting one. The simpler first version could ask for a new click whenever the local search loses the star. That costs the best mark after a large nudge and avoids guessing. For a tiny spot that never responds to a turn, say **Too small to judge — try another star**. Keep the native sample clipping check in `Light::highest` even when measuring Bayer blocks. Test one clipped sample in a block and one clipped RGB channel. [Frame](src/core/frame.h) supports RGB888 and 8- or 16-bit mono and Bayer storage.
+
+**Order of work.** Try the width and decision tests first, then the tab and the settings round trip. Finally stand at the tripod with the 8 mm lens. Turn a little either side of focus, return, tighten and check again without walking up to the screen. Finish with a star visible at 200 ms that fades at 30 ms. It should be possible to go straight on to checking the sky and measuring the noise at 30 ms without touching the lens again.
 
 ## Ideas not yet proposed
 
