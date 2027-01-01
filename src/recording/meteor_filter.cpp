@@ -56,17 +56,20 @@ bool fastTrack(const std::vector<PatchPoint>& points, const SpeedLimits& limits)
             && std::max(a.elongation, b.elongation) >= 1.5
             && distance(a.centre, b.centre) <= 4 * std::max(a.length, b.length) + 4;
     }
-    const auto fit = skyMotion(points);
-    if (!fit || fit->pixelsPerSecond < limits.fast) return false;
-    for (size_t i = 1; i < points.size(); ++i)
+    // Each path is judged by its own points, whatever else was lit on the
+    // same frames.
+    for (const SkyPath& path : skyPaths(points))
     {
-        const auto& a = points[i - 1];
-        const auto& b = points[i];
-        if (!fit->inliers[i - 1] || !fit->inliers[i] || !fastPair(a, b, limits)) continue;
-        // A line can also join two unrelated lights far apart. The step
-        // between the two frames must suit the speed of the whole path.
-        const double dt = std::chrono::duration<double>(b.time - a.time).count();
-        if (distance(a.centre, b.centre) <= 3 * fit->pixelsPerSecond * dt) return true;
+        if (path.pixelsPerSecond < limits.fast) continue;
+        for (size_t i = 1; i < path.points.size(); ++i)
+        {
+            const auto& a = points[path.points[i - 1]];
+            const auto& b = points[path.points[i]];
+            if (!fastPair(a, b, limits)) continue;
+            // The step between the two frames must suit the speed of the whole path.
+            const double dt = std::chrono::duration<double>(b.time - a.time).count();
+            if (distance(a.centre, b.centre) <= 3 * path.pixelsPerSecond * dt) return true;
+        }
     }
     return false;
 }
@@ -76,10 +79,11 @@ bool fastTrack(const std::vector<PatchPoint>& points, const SpeedLimits& limits)
 bool slowCrossing(const std::vector<TriggerPoint>& triggers, const std::vector<PatchPoint>& points,
     const SpeedLimits& limits)
 {
-    auto fit = skyMotion(triggers);
-    if (!fit) fit = skyMotion(points);
-    if (!fit || fit->seconds < 1 || fit->pixelsPerSecond > limits.slow
-        || std::find(fit->inliers.begin(), fit->inliers.end(), false) != fit->inliers.end()) return false;
+    auto paths = skyPaths(triggers);
+    const size_t all = paths.empty() ? points.size() : triggers.size();
+    if (paths.empty()) paths = skyPaths(points);
+    if (paths.empty() || paths.front().seconds < 1 || paths.front().pixelsPerSecond > limits.slow
+        || paths.front().points.size() != all) return false;
     const auto& first = points.front();
     const auto& last = points.back();
     const double seconds = std::chrono::duration<double>(last.time - first.time).count();

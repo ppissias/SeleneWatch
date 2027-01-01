@@ -147,6 +147,7 @@ private slots:
     void geminidReplay();
     void meteorRetention_data();
     void meteorRetention();
+    void aFastPathIsKeptBesideAFixedStar();
     void theLimbAndStarsGiveTheWidthOfAPoint();
     void theEarthlitLimbGivesTheWidthToo();
     void theSunsAltitudeMatchesPublishedValues();
@@ -160,6 +161,9 @@ private slots:
     void clipGroupsComeFromWhatWasMeasured();
     void consecutiveClipsOfOneCrossingAreOneEvent();
     void whatTheDetectorFollowedDecidesTheGroup();
+    void aSkyPathIsSteadyWhateverElseTwinkles();
+    void aSkyPathHoldsInLongExposures();
+    void fewSkyPathsComeAboutByChance();
     void theDetectorFollowsALightIntoTheClipAndTheReport();
     void eventCardLinksToItsEventPage();
     void aPolygonMaskIsFilledSavedAndObeyed();
@@ -708,19 +712,19 @@ void SkyExtrasTest::consecutiveClipsOfOneCrossingAreOneEvent()
     // crossing on as few frames is one, and so is one seen in two parts at once.
     const std::vector<TriggerPoint> flickers{at(0, 220, 324), at(1.136, 831, 134), at(1.203, 915, 93)};
     QVERIFY(describeClip(flickers, {}, {}, moon).group != ClipGroup::Moving);
-    QCOMPARE(describeClip(flickers).group, ClipGroup::Moving);
+    QCOMPARE(describeClip(flickers).group, ClipGroup::Other); // Feature-145: nor in the sky.
     const std::vector<TriggerPoint> satellite{at(0, 220, 324), at(0.067, 313, 283), at(0.134, 401, 243)};
     QCOMPARE(describeClip(satellite, {}, {}, moon).group, ClipGroup::Moving);
     const std::vector<TriggerPoint> parts{at(0, 220, 324), at(0.067, 308, 285), at(0.067, 318, 281), at(0.134, 401, 243)};
     QCOMPARE(describeClip(parts, {}, {}, moon).group, ClipGroup::Moving);
 
-    // The sky keeps Feature-46's rules, which link a satellite or an aircraft
-    // across clips: the same clips join there as they always did.
+    // Feature-145: the sky joins clips by the same rule, so stars that twinkle
+    // in two places are not one event and not a moving light.
     const auto sky = [](ClipSpan span) { span.rules = TrackRules::Sky; return span; };
-    QCOMPARE(clipsIntoEvents({sky(early), sky(late)}).size(), size_t{1});
+    QCOMPARE(clipsIntoEvents({sky(early), sky(late)}).size(), size_t{2});
     QCOMPARE(clipsIntoEvents({sky(early), sky(steady)}).size(), size_t{1});
-    QCOMPARE(clipsIntoEvents({sky(hornA), sky(hornB)}).size(), size_t{1});
-    QCOMPARE(describeClip(horns).group, ClipGroup::Moving);
+    QCOMPARE(clipsIntoEvents({sky(hornA), sky(hornB)}).size(), size_t{2});
+    QCOMPARE(describeClip(horns).group, ClipGroup::Other);
 }
 
 // Done-when 4.
@@ -887,11 +891,15 @@ void SkyExtrasTest::whatTheDetectorFollowedDecidesTheGroup()
     };
 
     // The overview's run grew into activity nearby and moved; the detector
-    // saw the light on one frame. Brief, with the run reported beside it.
+    // saw the light on one frame. Brief, with the run reported beside it on the
+    // Moon. In the sky it says nothing about the spot (Feature-145).
     const ActivityRun grown{12, 0.4, 40};
-    ClipDescription d = describeClip({trigger}, grown, {}, TrackRules::Sky, std::vector<PatchPoint>{patchAt(1, 30, 60, 40)});
+    ClipDescription d = describeClip({trigger}, grown, {}, TrackRules::Moon, std::vector<PatchPoint>{patchAt(1, 30, 60, 40)});
     QCOMPARE(d.group, ClipGroup::Brief);
     QVERIFY2(d.facts.contains("followed on 1 frame; clip-only check saw activity on 12 frames over 0.400 s, moving 40 px"), qPrintable(d.facts));
+    d = describeClip({trigger}, grown, {}, TrackRules::Sky, std::vector<PatchPoint>{patchAt(1, 30, 60, 40)});
+    QCOMPARE(d.group, ClipGroup::Brief);
+    QVERIFY2(d.facts.contains("followed on 1 frame") && !d.facts.contains("clip-only"), qPrintable(d.facts));
     // The same clip saved before Feature-75: the run decides, as before.
     QCOMPARE(describeClip({trigger}, grown).group, ClipGroup::Moving);
 
@@ -903,7 +911,6 @@ void SkyExtrasTest::whatTheDetectorFollowedDecidesTheGroup()
     QCOMPARE(d.group, ClipGroup::Moving);
     QVERIFY2(d.facts.contains("1 trigger, followed on 10 frames over 0.300 s along a straight line from (60, 40) to (114, 49)"), qPrintable(d.facts));
     QVERIFY2(std::abs(speedOf(d.facts) - std::hypot(180.0, 30.0)) <= 0.1 * std::hypot(180.0, 30.0), qPrintable(d.facts));
-    QVERIFY2(d.facts.contains("clip-only check saw activity on 1 frame"), qPrintable(d.facts));
 
     // Only the exact triggering patch belongs to this lunar track. Manual
     // saves and independent spots must retain their original indices.
@@ -951,9 +958,14 @@ void SkyExtrasTest::whatTheDetectorFollowedDecidesTheGroup()
     meteor.erase(meteor.begin());
     QCOMPARE(describeClip({continued}, {}, {}, TrackRules::Sky, meteor).group, ClipGroup::Moving);
     continued.track = 42;
-    d = describeClip({continued}, {}, {}, TrackRules::Sky, meteor);
+    d = describeClip({continued}, {}, {}, TrackRules::Sky, steady);
     QCOMPARE(d.group, ClipGroup::Other);
     QVERIFY(d.facts.contains("track unavailable"));
+    // Another light that moves is still reported, and not as the trigger's.
+    d = describeClip({continued}, {}, {}, TrackRules::Sky, meteor);
+    QCOMPARE(d.group, ClipGroup::Moving);
+    QVERIFY2(d.facts.contains("(no trigger on it); detector track unavailable"), qPrintable(d.facts));
+    QVERIFY(!d.onMovingTrack(0));
 
     // A line of light on one frame is reported as a streak, a measurement
     // and not a name.
@@ -980,6 +992,131 @@ void SkyExtrasTest::whatTheDetectorFollowedDecidesTheGroup()
     // by its motion.
     d = describeClip({trigger}, {}, {}, TrackRules::Sky, std::vector<PatchPoint>{patchAt(6, 30, 10, 10)});
     QCOMPARE(d.group, ClipGroup::Brief);
+}
+
+// Feature-145: the trigger of a patch, as the detector records both.
+TriggerPoint triggerOf(const PatchPoint& patch)
+{
+    TriggerPoint trigger;
+    trigger.time = patch.time;
+    trigger.frameIndex = patch.frameIndex;
+    trigger.peak = patch.peak;
+    trigger.box = patch.box;
+    trigger.pixels = patch.pixels;
+    trigger.sigma = patch.sigma;
+    trigger.track = patch.track;
+    return trigger;
+}
+
+ClipDescription describeSky(const std::vector<PatchPoint>& patches)
+{
+    std::vector<TriggerPoint> triggers;
+    for (const PatchPoint& patch : patches)
+        if (patch.triggered) triggers.push_back(triggerOf(patch));
+    return describeClip(triggers, {}, {}, TrackRules::Sky, patches);
+}
+
+// Feature-145: the clips of 30-31 December 2026 that were described wrongly,
+// and what stands beside them.
+void SkyExtrasTest::aSkyPathIsSteadyWhateverElseTwinkles()
+{
+    // A meteor on four frames and as many stars, seconds before and after it.
+    std::vector<PatchPoint> meteor;
+    for (int i = 0; i < 4; ++i) meteor.push_back(patchAt(static_cast<uint32_t>(10 + i), 100 + static_cast<uint64_t>(i), 1275 - 5 * i, 194 + 17.3 * i));
+    std::vector<PatchPoint> withStars{patchAt(1, 0, 828, 486), patchAt(2, 20, 612, 800)};
+    withStars.insert(withStars.end(), meteor.begin(), meteor.end());
+    withStars.push_back(patchAt(3, 170, 1000, 870));
+    withStars.push_back(patchAt(4, 230, 828, 487));
+    ClipDescription d = describeSky(withStars);
+    QCOMPARE(d.group, ClipGroup::Moving);
+    QVERIFY2(d.facts.startsWith("8 triggers on 8 frames over 7.7 s, along a straight line from (1275, 194) to (1260, 246) at 540 px/s (4 of the 8 triggers)")
+        || d.facts.contains("followed on 4 frames over 0.100 s along a straight line from (1275, 194) to (1260, 246) at 540 px/s (4 of the 8 triggers)"), qPrintable(d.facts));
+    for (size_t i = 0; i < 8; ++i) QCOMPARE(d.onMovingTrack(i), i >= 2 && i < 6);
+
+    // Its track broke into two: still one path.
+    std::vector<PatchPoint> broken;
+    for (int i = 0; i < 7; ++i) broken.push_back(patchAt(i < 4 ? 1 : 2, static_cast<uint64_t>(i), 423 - 4.7 * i, 8 + 13.5 * i));
+    for (int i = 0; i < 7; ++i) broken[static_cast<size_t>(i)].triggered = i == 0 || i == 4;
+    d = describeSky(broken);
+    QVERIFY2(d.facts.contains("2 triggers on 2 frames over 0.133 s, followed on 7 frames over 0.200 s along a straight line from (423, 8) to (395, 89)"), qPrintable(d.facts));
+
+    // 14-15 December 2026: a meteor with uneven steps of 8, 11 and 8 px.
+    const std::vector<PatchPoint> uneven{patchAt(1, 0, 918, 546), patchAt(2, 1, 921.3, 553.1), patchAt(3, 2, 925.8, 563), patchAt(4, 3, 929.1, 570.5)};
+    QCOMPARE(describeSky(uneven).group, ClipGroup::Moving);
+
+    // Two stars that twinkle in turn, and one whose place wanders by 9 px.
+    QCOMPARE(describeSky({patchAt(1, 0, 963, 796), patchAt(2, 50, 1188, 825), patchAt(3, 90, 1188, 825), patchAt(4, 120, 1188, 825)}).group, ClipGroup::Other);
+    QCOMPARE(describeSky({patchAt(1, 0, 1253.6, 740.2), patchAt(2, 150, 1255.4, 734.8), patchAt(3, 250, 1255.6, 733.6), patchAt(4, 400, 1259.5, 732.5)}).group, ClipGroup::Other);
+
+    // 14 December 2026: a meteor in the clip of a blinking aircraft. Both are
+    // named, and each keeps its own speed.
+    std::vector<PatchPoint> both;
+    for (int i = 0; i < 20; ++i) both.push_back(patchAt(static_cast<uint32_t>(100 + i), static_cast<uint64_t>(20 * i), 236 - 8.0 * i, 884 - 2.5 * i));
+    for (int i = 0; i < 5; ++i) both.push_back(patchAt(static_cast<uint32_t>(200 + i), 210 + static_cast<uint64_t>(i), 283 - 6.0 * i, 453 + 3.5 * i));
+    std::stable_sort(both.begin(), both.end(), [](const PatchPoint& a, const PatchPoint& b) { return a.frameIndex < b.frameIndex; });
+    d = describeSky(both);
+    QVERIFY2(d.facts.contains("along a straight line from (236, 884) to (84, 837) at 13 px/s (20 of the 25 triggers)"), qPrintable(d.facts));
+    QVERIFY2(d.facts.endsWith("; another path on 5 frames over 0.133 s from (283, 453) to (259, 467) at 208 px/s"), qPrintable(d.facts));
+
+    // The aircraft goes on in the next clip. The line of the event is the
+    // aircraft's, and it still names the meteor.
+    std::vector<PatchPoint> next;
+    for (int i = 20; i < 30; ++i) next.push_back(patchAt(static_cast<uint32_t>(100 + i), static_cast<uint64_t>(20 * i), 236 - 8.0 * i, 884 - 2.5 * i));
+    std::vector<ClipSpan> clips(2);
+    for (const PatchPoint& patch : both) clips[0].triggers.push_back(triggerOf(patch));
+    for (const PatchPoint& patch : next) clips[1].triggers.push_back(triggerOf(patch));
+    const ClipDescription event = describeEvent(clips, {d, describeSky(next)});
+    QCOMPARE(event.group, ClipGroup::Moving);
+    QVERIFY2(event.facts.contains("another path on 5 frames over 0.133 s from (283, 453) to (259, 467)"), qPrintable(event.facts));
+    QCOMPARE(event.facts.count("another path"), 1);
+}
+
+// Feature-145: at two seconds a frame, a blink can come anywhere within a
+// frame, and a bright light breaks into pieces along its line.
+void SkyExtrasTest::aSkyPathHoldsInLongExposures()
+{
+    const auto slow = [](uint32_t track, uint64_t frame, double x, double y) {
+        PatchPoint point = patchAt(track, frame, x, y);
+        point.time = utc(2026, 11, 20, 22, 11, 58) + seconds{2 * frame};
+        return point;
+    };
+    // 40 px/s: 80 px a frame, seen up to 38 px early or late.
+    const double early[8] = {0, 38, -30, 12, -38, 25, -8, 30};
+    std::vector<PatchPoint> blinks, pieces, slowing;
+    for (int i = 0; i < 8; ++i) blinks.push_back(slow(static_cast<uint32_t>(i + 1), static_cast<uint64_t>(i), 60 + 80 * i + early[i], 280 - 16 * i - early[i] / 5));
+    ClipDescription d = describeSky(blinks);
+    QCOMPARE(d.group, ClipGroup::Moving);
+    QVERIFY2(!d.facts.contains("of the 8 triggers") && !d.facts.contains("another path"), qPrintable(d.facts));
+    for (int i = 0; i < 6; ++i)
+        for (int k = -2; k <= 2; ++k) pieces.push_back(slow(static_cast<uint32_t>(10 * i + k + 3), static_cast<uint64_t>(i), 600 - 100 * i + 18 * k, 80 + 40 * i - 7.2 * k));
+    d = describeSky(pieces);
+    QVERIFY2(d.facts.startsWith("30 triggers on 6 frames over 10.0 s, along a straight line"), qPrintable(d.facts));
+    QVERIFY2(!d.facts.contains("of the 30 triggers") && !d.facts.contains("another path"), qPrintable(d.facts));
+    // An aircraft that halves its speed in the picture is one light.
+    for (int i = 0; i < 14; ++i)
+    {
+        const double gone = 900 * (1 - std::exp(-2.0 * i / 40));
+        slowing.push_back(slow(static_cast<uint32_t>(i + 1), static_cast<uint64_t>(i), gone, 340 - 0.27 * gone));
+    }
+    d = describeSky(slowing);
+    QVERIFY2(!d.facts.contains("of the 14 triggers") && !d.facts.contains("another path"), qPrintable(d.facts));
+}
+
+// Feature-145: among many scattered spots, such as a lit cloud's, some always
+// lie on a steady path. Without a limit three of four clips with 50 spots had one.
+void SkyExtrasTest::fewSkyPathsComeAboutByChance()
+{
+    std::mt19937 random(145);
+    std::uniform_real_distribution<double> x(0, 1280), y(0, 960);
+    std::uniform_int_distribution<int> frame(0, 600);
+    int found = 0;
+    for (int clip = 0; clip < 200; ++clip)
+    {
+        std::vector<PatchPoint> spots;
+        for (uint32_t i = 1; i <= 50; ++i) spots.push_back(patchAt(i, static_cast<uint64_t>(frame(random)), x(random), y(random)));
+        if (!skyPaths(spots).empty()) ++found;
+    }
+    QVERIFY2(found <= 30, qPrintable(QString::number(found)));
 }
 
 // Feature-75 end to end: the detector's patches travel with the frames into
@@ -1313,6 +1450,54 @@ void SkyExtrasTest::meteorRetention()
     else if (scenario.startsWith("faint") || scenario.startsWith("jumps")) QVERIFY2(note.contains("decision: Likely meteor"), qPrintable(note));
     else if (scenario == "off" || scenario == "manual" || scenario == "test") QVERIFY(!dir.exists("meteor.txt"));
     else QVERIFY2(note.contains("decision: Review"), qPrintable(note));
+}
+
+// Feature-145, from the second review: a compact meteor whose track breaks on
+// every frame, and a star that is lit on the same frames. The order of the two
+// in the record decided whether the video was kept.
+void SkyExtrasTest::aFastPathIsKeptBesideAFixedStar()
+{
+    const auto review = [](const QList<int>& steps, const QList<bool>& starFirst) {
+        QTemporaryDir dir;
+        QString triggers, patches, frames;
+        const auto line = [](int index, int track, int x, int y, int pixels) {
+            return QString("frame_index=%1 after_s=%2 track=%3 peak=(%4,%5) centre=(%4.00,%5.00) box=(%6,%7,5,5) pixels=%8 "
+                "peak_sigma=8.00 length_px=5.0 elongation=1.00 triggered=yes\n").arg(index).arg((index - 10) * 0.033, 0, 'f', 6)
+                .arg(track).arg(x).arg(y).arg(x - 2).arg(y - 2).arg(pixels);
+        };
+        for (int i = 0; i < steps.size(); ++i)
+        {
+            const int index = 10 + steps[i], x = 100 + 15 * steps[i];
+            const QString meteor = "patch: " + line(index, 10 + i, x, 100, 20), star = "patch: " + line(index, 1, 800, 400, 4);
+            patches += starFirst[i] ? star + meteor : meteor + star;
+            triggers += QString("trigger: trigger_frame_index=%1 bright_pixel_count=20 peak_sigma=8 peak=(%2,100) box=(%3,98,5,5) "
+                "kind=automatic patch_track=%4 trigger_time=%5\n").arg(index).arg(x).arg(x - 2).arg(10 + i)
+                .arg(QDateTime(QDate(2026, 12, 31), QTime(1, 0), QTimeZone::UTC).addMSecs(33 * steps[i]).toString(Qt::ISODateWithMs));
+        }
+        for (int i = 0; i < 30; ++i)
+            frames += QString("%1 %2 2026-12-31T01:00:00.%3Z\n").arg(i, 4, 10, QChar('0')).arg(i).arg(i, 3, 10, QChar('0'));
+        const auto write = [&](const QString& name, const QString& text) {
+            QFile file(dir.filePath(name));
+            return file.open(QIODevice::WriteOnly) && file.write(text.toUtf8()) == text.toUtf8().size();
+        };
+        // The pictures are never opened when the record alone decides.
+        if (!write("event.ser", "not a video") || !write("event.txt", QString("mode: sky\nframe_size: 1280x960\ncontains_test_signal: no\n"
+                "triggers: %1\n%2patch_records: frames=%1 patches=%3 omitted=0; test\n%4frames_before: 10\nframes_after: 19\n"
+                "collection_end: post-event interval complete\n%5complete: yes\n")
+                .arg(steps.size()).arg(triggers).arg(2 * steps.size()).arg(patches, frames)))
+            return MeteorReview{};
+        return reviewMeteorClip(dir.path());
+    };
+    for (const QList<bool>& order : {QList<bool>{false, false, false}, QList<bool>{false, true, false}, QList<bool>{true, true, true}})
+    {
+        const MeteorReview kept = review({0, 1, 2}, order);
+        QVERIFY2(kept.decision == MeteorReview::Decision::Likely, qPrintable(kept.reason));
+        QCOMPARE(kept.reason, QString("Fast motion on successive frames"));
+    }
+    // One of its frames is missing from the record: two successive ones are left.
+    QCOMPARE(review({0, 1, 3}, {false, false, false}).decision, MeteorReview::Decision::Likely);
+    // Never on two successive frames: that could be a blinking aircraft.
+    QVERIFY(review({0, 2, 4}, {false, false, false}).decision != MeteorReview::Decision::Likely);
 }
 
 int main(int argc, char** argv)

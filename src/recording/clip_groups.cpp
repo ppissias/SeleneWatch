@@ -28,11 +28,21 @@ constexpr double kDominantShare = 0.65;
 constexpr size_t kMaxTrackSeeds = 24;
 // Positions closer than this are one place.
 constexpr double kOnePlacePixels = 10;
+// Feature-145, in the sky: every point of a path lies within kTrackJitter of
+// one steady motion. A path seen all along may stray more, because an aircraft
+// slows down in the picture: by kTrackTolerance of its length, but never more
+// than this, to the side, and by this share of its length along it.
+constexpr double kMaxPathTolerance = 10;
+constexpr double kPathSpeedShare = 0.1;
+// The strongest places a path is looked for through, and how many paths one
+// clip can have: an aircraft, and a meteor beside it.
+constexpr size_t kMaxPathSeeds = 100;
+constexpr size_t kMaxPaths = 3;
 // A clip that was cut is continued by one that starts this soon after it.
 constexpr double kContinuationSeconds = 1;
 // A clip joins an event's track when it starts this soon after its last trigger.
 constexpr double kMaxTrackGapSeconds = 60;
-// Feature-79, on the Moon: a track passes through at least this many separate places, and
+// Feature-79: a track passes through at least this many separate places, and
 // across a gap between clips it keeps its speed within this factor.
 constexpr size_t kMinTrackPlaces = 3;
 constexpr double kMaxSpeedChange = 2;
@@ -40,7 +50,7 @@ constexpr double kMaxSpeedChange = 2;
 // track's length of a steady motion. An aircraft that halves its speed in
 // the frame strays by about 8 %; spots jumping between the horns by far more.
 constexpr double kMaxUnsteadyShare = 0.2;
-// Feature-85, on the Moon: three spots nearly always pass for a steady motion.
+// Feature-85: three spots nearly always pass for a steady motion.
 // With fewer frames than this, each step from one frame to the next must also
 // fit the speed within this share. What enters or leaves over the limb shows
 // only in part, so half its box is allowed as well.
@@ -128,7 +138,7 @@ struct Track
     QPointF from, to;
     // Which of the triggers given lie on it; strays and wide changes do not.
     std::vector<bool> kept;
-    // A group fit allows scatter. An individual flash must also agree
+    // A group fit allows scatter. An individual trigger must also agree
     // with the fitted position across and along the line at its own time.
     std::vector<bool> matched;
     size_t used{0}, of{0};
@@ -169,7 +179,7 @@ bool stepsFitSpeed(const std::vector<TriggerPoint>& triggers, const std::vector<
 // and advance monotonically along it. On failure, sets worst to the index
 // inside points with the largest residual or backtrack.
 std::optional<Track> fitStraightLine(const std::vector<TriggerPoint>& triggers,
-    const std::vector<size_t>& points, size_t of, size_t& worst, TrackRules rules)
+    const std::vector<size_t>& points, size_t of, size_t& worst)
 {
     Track track;
     const double n = static_cast<double>(points.size());
@@ -209,8 +219,8 @@ std::optional<Track> fitStraightLine(const std::vector<TriggerPoint>& triggers,
     }
     const double length = high - low;
     track.tolerance = std::max(kTrackJitter, kTrackTolerance * length);
-    // Feature-79, on the Moon only: two places seen on three frames (the
-    // two horns of a crescent) are not a track. Count separate places along the line, at
+    // Feature-79: two places seen on three frames (the two horns of a
+    // crescent, two stars) are not a track. Count separate places along the line, at
     // least kOnePlacePixels apart, or a third of a shorter track's length.
     std::vector<double> stations;
     for (size_t i : points) stations.push_back(track.along(centreOf(triggers[i])));
@@ -251,8 +261,7 @@ std::optional<Track> fitStraightLine(const std::vector<TriggerPoint>& triggers,
         if (score > worstScore) { worstScore = score; worst = k; }
         furthest = std::max(furthest, track.along(c));
     }
-    const bool lunarRules = places >= kMinTrackPlaces && steady;
-    if (length >= kMinTrackPixels && (rules == TrackRules::Sky || lunarRules) && std::sqrt(squares / n) <= track.tolerance
+    if (length >= kMinTrackPixels && places >= kMinTrackPlaces && steady && std::sqrt(squares / n) <= track.tolerance
         && back <= 2 * track.tolerance)
     {
         const QPointF first = centreOf(triggers[points.front()]), last = centreOf(triggers[points.back()]);
@@ -260,18 +269,15 @@ std::optional<Track> fitStraightLine(const std::vector<TriggerPoint>& triggers,
         track.to = last;
         track.duration = secondsOf(triggers[points.back()].time - origin);
         track.kept.assign(triggers.size(), false);
-        if (rules == TrackRules::Moon) track.matched.assign(triggers.size(), false);
+        track.matched.assign(triggers.size(), false);
         for (size_t i : points)
         {
             track.kept[i] = true;
-            if (rules == TrackRules::Moon)
-            {
-                const auto c = centreOf(triggers[i]);
-                const double t = secondsOf(triggers[i].time - origin);
-                const double expected = ss / n + rate * (t - st / n);
-                track.matched[i] = track.offset(c) <= track.tolerance
-                    && std::abs(track.along(c) - expected) <= track.tolerance;
-            }
+            const auto c = centreOf(triggers[i]);
+            const double t = secondsOf(triggers[i].time - origin);
+            const double expected = ss / n + rate * (t - st / n);
+            track.matched[i] = track.offset(c) <= track.tolerance
+                && std::abs(track.along(c) - expected) <= track.tolerance;
         }
         track.used = points.size();
         track.of = of;
@@ -286,7 +292,7 @@ std::optional<Track> fitStraightLine(const std::vector<TriggerPoint>& triggers,
 // three frames. If small stray triggers exceed kStrayShare by count, also
 // checks for a dominant straight track carrying at least kDominantShare of
 // total detected pixels and pixel*sigma signal.
-std::optional<Track> straightTrack(const std::vector<TriggerPoint>& triggers, TrackRules rules)
+std::optional<Track> straightTrack(const std::vector<TriggerPoint>& triggers)
 {
     std::vector<size_t> allPoints;
     for (size_t i = 0; i < triggers.size(); ++i)
@@ -305,7 +311,7 @@ std::optional<Track> straightTrack(const std::vector<TriggerPoint>& triggers, Tr
     while (framesIn(points) >= 3)
     {
         size_t worst = 0;
-        if (auto track = fitStraightLine(triggers, points, of, worst, rules)) return track;
+        if (auto track = fitStraightLine(triggers, points, of, worst)) return track;
         if (strays == 0) break;
         points.erase(points.begin() + static_cast<std::ptrdiff_t>(worst));
         --strays;
@@ -352,7 +358,7 @@ std::optional<Track> straightTrack(const std::vector<TriggerPoint>& triggers, Tr
             while (framesIn(inliers) >= 3)
             {
                 size_t worst = 0;
-                if (auto track = fitStraightLine(triggers, inliers, of, worst, rules))
+                if (auto track = fitStraightLine(triggers, inliers, of, worst))
                 {
                     double keptPixels = 0, keptSignal = 0;
                     for (size_t idx : inliers)
@@ -373,6 +379,143 @@ std::optional<Track> straightTrack(const std::vector<TriggerPoint>& triggers, Tr
         }
     }
     return bestTrack;
+}
+
+// Feature-145: one place at which something was seen in a sky clip, a trigger
+// or a patch the detector passed.
+struct Sight
+{
+    double seconds{0};
+    uint64_t frame{0};
+    QPointF centre;
+    double signal{0};
+};
+
+// The steady motion that explains most frames among the sights chosen, in
+// time order, or none. Each pair of them sets a motion, which is fitted again
+// to all that follow it, so what lies elsewhere never pulls at the path.
+std::optional<SkyPath> steadyPath(const std::vector<Sight>& sights, const std::vector<size_t>& chosen)
+{
+    if (chosen.empty()) return std::nullopt;
+    // A blink can come at any moment of an exposure, so along the path the
+    // light can be half a frame early or late. At 2 s a frame that is far.
+    const Sight &first = sights[chosen.front()], &last = sights[chosen.back()];
+    const double halfFrame = last.frame > first.frame
+        ? (last.seconds - first.seconds) / static_cast<double>(last.frame - first.frame) / 2 : 0;
+    // One seed a place: a star that twinkles all the time takes only one.
+    std::vector<size_t> byStrength = chosen, seeds;
+    std::stable_sort(byStrength.begin(), byStrength.end(), [&](size_t a, size_t b) { return sights[a].signal > sights[b].signal; });
+    for (size_t i : byStrength)
+        if (seeds.size() < kMaxPathSeeds && std::none_of(seeds.begin(), seeds.end(),
+                [&](size_t s) { return distance(sights[s].centre, sights[i].centre) < kTrackJitter; }))
+            seeds.push_back(i);
+
+    std::optional<SkyPath> best;
+    double bestSignal = 0;
+    for (size_t x = 0; x < seeds.size(); ++x)
+        for (size_t y = x + 1; y < seeds.size(); ++y)
+        {
+            const Sight &a = sights[seeds[x]], &b = sights[seeds[y]];
+            if (a.seconds == b.seconds || distance(a.centre, b.centre) < kMinTrackPixels / 2) continue;
+            QPointF from = a.centre, velocity = (b.centre - a.centre) / (b.seconds - a.seconds);
+            double start = a.seconds, speed = std::hypot(velocity.x(), velocity.y()), length = distance(a.centre, b.centre);
+            std::vector<size_t> points;
+            size_t frames = 0;
+            bool allAlong = true;
+            double along = 0, across = 0;
+            const auto follows = [&](size_t i, double more) {
+                const QPointF off = sights[i].centre - (from + velocity * (sights[i].seconds - start));
+                return std::abs(off.x() * velocity.x() + off.y() * velocity.y()) <= (along + more) * speed
+                    && std::abs(off.x() * velocity.y() - off.y() * velocity.x()) <= (across + more) * speed;
+            };
+            bool settled = false;
+            for (int pass = 0; pass < 10 && !settled && speed > 0; ++pass)
+            {
+                // Everything that is where the motion puts the light at that
+                // time. The two seeds can be half a frame off as well.
+                across = allAlong ? std::clamp(kTrackTolerance * length, kTrackJitter, kMaxPathTolerance) : kTrackJitter;
+                along = (allAlong ? std::max(across, kPathSpeedShare * length) : across) + speed * halfFrame * (pass ? 1 : 2);
+                std::vector<size_t> next;
+                for (size_t i : chosen)
+                    if (follows(i, 0)) next.push_back(i);
+                settled = next == points;
+                points = std::move(next);
+                frames = points.empty() ? 0 : 1;
+                double gap = 0;
+                for (size_t k = 1; k < points.size(); ++k)
+                    if (const double step = sights[points[k]].seconds - sights[points[k - 1]].seconds; step > 0)
+                    {
+                        ++frames;
+                        gap = std::max(gap, step);
+                    }
+                if (frames < kMinTrackPlaces) break;
+                // A few frames, or a far star beside a meteor, fit by chance more easily.
+                allAlong = frames >= kFewTrackFrames && gap <= (sights[points.back()].seconds - sights[points.front()].seconds) / 2;
+                const double n = static_cast<double>(points.size());
+                from = {};
+                start = 0;
+                for (size_t i : points) { from += sights[i].centre / n; start += sights[i].seconds / n; }
+                QPointF moved;
+                double spread = 0;
+                for (size_t i : points)
+                {
+                    const double t = sights[i].seconds - start;
+                    moved += (sights[i].centre - from) * t;
+                    spread += t * t;
+                }
+                velocity = moved / spread;
+                speed = std::hypot(velocity.x(), velocity.y());
+                length = speed * (sights[points.back()].seconds - sights[points.front()].seconds);
+            }
+            if (!settled || frames < kMinTrackPlaces || speed <= 0) continue;
+            SkyPath path{sights[points.front()].centre, sights[points.back()].centre, speed,
+                sights[points.back()].seconds - sights[points.front()].seconds, frames, std::move(points)};
+            if (length < kMinTrackPixels) continue;
+            // Two stars are two places, however often they twinkle.
+            size_t places = 0;
+            double reached = 0, signal = 0, weakest = std::numeric_limits<double>::max();
+            for (size_t i : path.points)
+            {
+                const QPointF gone = sights[i].centre - path.from;
+                const double at = (gone.x() * velocity.x() + gone.y() * velocity.y()) / speed;
+                if (!places || at - reached >= std::min(kOnePlacePixels, length / 4)) { ++places; reached = at; }
+                signal += sights[i].signal;
+                weakest = std::min(weakest, sights[i].signal);
+            }
+            if (places < kMinTrackPlaces) continue;
+            // Among many scattered spots some always lie on a path by chance,
+            // so it has more frames than other places lit up as strongly meanwhile.
+            std::vector<QPointF> others;
+            for (size_t i : chosen)
+            {
+                const Sight& s = sights[i];
+                if (s.seconds < sights[path.points.front()].seconds || s.seconds > sights[path.points.back()].seconds
+                    || s.signal < weakest || follows(i, kOnePlacePixels)
+                    || std::any_of(others.begin(), others.end(), [&](QPointF o) { return distance(o, s.centre) < kOnePlacePixels; })) continue;
+                others.push_back(s.centre);
+                if (others.size() >= frames) break;
+            }
+            if (others.size() >= frames) continue;
+            if (best && (frames < best->frames || (frames == best->frames && signal <= bestSignal))) continue;
+            best = std::move(path);
+            bestSignal = signal;
+        }
+    return best;
+}
+
+// The steady path with the most frames first, then what else moves beside it.
+std::vector<SkyPath> pathsAmong(const std::vector<Sight>& sights, std::vector<size_t> left)
+{
+    std::stable_sort(left.begin(), left.end(), [&](size_t a, size_t b) { return sights[a].seconds < sights[b].seconds; });
+    std::vector<SkyPath> paths;
+    while (paths.size() < kMaxPaths)
+    {
+        auto path = steadyPath(sights, left);
+        if (!path) break;
+        std::erase_if(left, [&](size_t i) { return std::find(path->points.begin(), path->points.end(), i) != path->points.end(); });
+        paths.push_back(std::move(*path));
+    }
+    return paths;
 }
 
 // "53 triggers on 53 frames over 19.6 s", or "1 trigger".
@@ -456,6 +599,13 @@ QString streakText(const TriggerPoint& trigger, const Followed& followed)
     return {};
 }
 
+// Feature-145: the path, as a clip's description says it.
+QString pathText(const SkyPath& path, std::optional<double> arcsecPerPixel)
+{
+    return QString("from %1 to %2 at %3").arg(pointText(path.from), pointText(path.to),
+        speedText(path.pixelsPerSecond, arcsecPerPixel));
+}
+
 // Feature-75: the overview's run, reported beside what the detector followed.
 QString overviewText(const std::optional<ActivityRun>& run)
 {
@@ -522,17 +672,81 @@ std::vector<PatchPoint> followedTrack(const std::vector<PatchPoint>& patches, ui
     return track;
 }
 
-std::optional<SkyMotion> skyMotion(const std::vector<TriggerPoint>& points)
+std::vector<SkyPath> skyPaths(const std::vector<TriggerPoint>& triggers)
 {
-    const auto fit = straightTrack(points, TrackRules::Sky);
-    if (!fit) return std::nullopt;
-    return SkyMotion{fit->speed(), fit->duration, fit->kept};
+    std::vector<Sight> sights;
+    std::vector<size_t> spots;
+    for (const TriggerPoint& trigger : triggers)
+    {
+        if (isPatch(trigger)) spots.push_back(sights.size());
+        sights.push_back({secondsOf(trigger.time - triggers.front().time), trigger.frameIndex, centreOf(trigger),
+            std::max(1, trigger.pixels) * std::max(1.0, trigger.sigma)});
+    }
+    return pathsAmong(sights, std::move(spots));
 }
 
-std::optional<SkyMotion> skyMotion(const std::vector<PatchPoint>& patches)
+std::vector<SkyPath> skyPaths(const std::vector<PatchPoint>& patches)
 {
-    return skyMotion(pointsOf(patches));
+    std::vector<Sight> sights;
+    std::vector<size_t> all;
+    for (const PatchPoint& patch : patches)
+    {
+        all.push_back(sights.size());
+        sights.push_back({secondsOf(patch.time - patches.front().time), patch.frameIndex, patch.centre,
+            std::max(1, patch.pixels) * std::max(1.0, patch.sigma)});
+    }
+    return pathsAmong(sights, std::move(all));
 }
+
+namespace {
+
+// Feature-145: a sky clip in which something moves steadily, or none. count
+// and ending are the first and the last words of its description. With the
+// detector's record every patch counts, also when the light's track broke into
+// several.
+std::optional<ClipDescription> describePaths(const std::vector<TriggerPoint>& triggers,
+    const std::optional<std::vector<PatchPoint>>& patchRecords, std::optional<double> arcsecPerPixel,
+    const QString& count, const QString& ending)
+{
+    const std::vector<SkyPath> paths = patchRecords ? skyPaths(*patchRecords) : skyPaths(triggers);
+    if (paths.empty()) return std::nullopt;
+    const SkyPath& path = paths.front();
+    ClipDescription moving{ClipGroup::Moving, count + ", ", std::vector<bool>(triggers.size(), false)};
+    std::vector<const TriggerPoint*> onPath;
+    for (const size_t point : path.points)
+        for (size_t i = 0; i < triggers.size(); ++i)
+        {
+            if (moving.movingTriggers[i] || !isPatch(triggers[i])) continue;
+            if (patchRecords)
+            {
+                // The trigger of a clip that goes on from another is in the clip before.
+                const PatchPoint& patch = (*patchRecords)[point];
+                if (triggers[i].continuation ? patch.track != triggers[i].track
+                        : patch.frameIndex != triggers[i].frameIndex || patch.peak != triggers[i].peak) continue;
+            }
+            else if (point != i) continue;
+            moving.movingTriggers[i] = true;
+            onPath.push_back(&triggers[i]);
+        }
+    const auto of = static_cast<size_t>(std::count_if(triggers.begin(), triggers.end(), isPatch));
+    const auto lasting = [](const SkyPath& p) { return QString("on %1 frames over %2 ").arg(p.frames).arg(timeText(p.seconds)); };
+    if (path.frames > framesOf(onPath)) moving.facts += "followed " + lasting(path);
+    moving.facts += "along a straight line " + pathText(path, arcsecPerPixel);
+    if (onPath.empty()) moving.facts += " (no trigger on it)";
+    else if (onPath.size() < of) moving.facts += QString(" (%1 of the %2 triggers)").arg(onPath.size()).arg(of);
+    moving.facts += ending;
+    const auto longest = std::max_element(paths.begin(), paths.end(),
+        [](const SkyPath& l, const SkyPath& r) { return l.seconds < r.seconds; });
+    for (auto other = paths.begin(); other != paths.end(); ++other)
+    {
+        const QString text = "; another path " + lasting(*other) + pathText(*other, arcsecPerPixel);
+        if (other != paths.begin()) moving.facts += text;
+        if (other != longest) moving.otherPaths += text;
+    }
+    return moving;
+}
+
+} // namespace
 
 ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const std::optional<ActivityRun>& run,
     std::optional<double> arcsecPerPixel, TrackRules rules, const std::optional<std::vector<PatchPoint>>& patchRecords)
@@ -577,13 +791,13 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
 
     const QString count = countText(patches, darkening);
     std::optional<ClipDescription> crossing;
-    if (const auto track = straightTrack(triggers, rules))
+    if (const auto track = rules == TrackRules::Moon ? straightTrack(triggers) : std::nullopt)
     {
         QString text = QString("%1, along a straight line from %2 to %3 at %4")
             .arg(count, pointText(track->from), pointText(track->to), speedText(track->speed(), arcsecPerPixel));
         if (track->used < track->of) text += QString(" (%1 of the %2 triggers)").arg(track->used).arg(track->of);
         crossing = ClipDescription{ClipGroup::Moving, text + strongestText, track->matched};
-        if (!patchRecords || rules == TrackRules::Sky) return *crossing;
+        if (!patchRecords) return *crossing;
         // A stray can belong to a different light followed by the detector.
     }
 
@@ -598,15 +812,19 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
             followed.push_back(followedFrom(*trigger, *patchRecords));
             if ((trigger->track || trigger->continuation) && !followed.back().frames) missingTrack = true;
         }
+    const QString unavailable = missingTrack ? "; detector track unavailable" : QString();
+    if (rules == TrackRules::Sky)
+        if (auto moving = describePaths(triggers, patchRecords, arcsecPerPixel, count, unavailable + strongestText)) return *moving;
     const Followed* longest = nullptr;
     for (const Followed& f : followed)
         if (!longest || f.seconds > longest->seconds) longest = &f;
     const bool sameRun = longest && run && run->frames == longest->frames && run->movedPixels == 0;
-    const QString movingOpinion = (missingTrack ? QString("; detector track unavailable") : QString())
-        + (patchRecords ? overviewText(run) : QString());
-    const QString opinion = (missingTrack ? QString("; detector track unavailable") : QString())
-        + (patchRecords && !sameRun ? overviewText(run) : QString());
-    if (patchRecords)
+    const QString movingOpinion = unavailable + (patchRecords ? overviewText(run) : QString());
+    // In a noisy sky the overview's run is active nearly all the time and says
+    // nothing about the spot (Feature-145).
+    const QString opinion = unavailable
+        + (patchRecords && !sameRun && rules == TrackRules::Moon ? overviewText(run) : QString());
+    if (patchRecords && rules == TrackRules::Moon)
     {
         std::optional<Track> best;
         const Followed* moved = nullptr;
@@ -618,7 +836,7 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
             const auto& trigger = *patches[i];
             const size_t index = static_cast<size_t>(&trigger - triggers.data());
             if (matches[index]) continue;
-            auto track = straightTrack(pointsOf(f.track), rules);
+            auto track = straightTrack(pointsOf(f.track));
             if (!track) continue;
             // A detector chain can split. Require the exact triggering
             // patch to be an inlier, even when another branch moves.
@@ -639,7 +857,7 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
                 .arg(count, followedText(*moved), pointText(best->from), pointText(best->to),
                     speedText(best->speed(), arcsecPerPixel)) + movingOpinion + strongestText, std::move(matches)};
     }
-    else if (patches.size() < 3 && run && run->movedPixels > 0)
+    else if (!patchRecords && patches.size() < 3 && run && run->movedPixels > 0)
         return {ClipGroup::Moving, count + "; " + describeRun(run, false, arcsecPerPixel).facts + strongestText};
 
     const auto strongestTrigger = [&]() -> size_t {
@@ -737,8 +955,6 @@ std::vector<std::vector<size_t>> clipsIntoEvents(const std::vector<ClipSpan>& cl
             events.push_back({i});
             continue;
         }
-        const TrackRules rules = clip.rules;
-        const bool lunar = rules == TrackRules::Moon;
         bool join = false;
         if (!events.empty() && !clip.triggers.empty() && !current.empty())
         {
@@ -747,26 +963,23 @@ std::vector<std::vector<size_t>> clipsIntoEvents(const std::vector<ClipSpan>& cl
             const double sinceLast = secondsOf(start - latest(current));
             if (previous.cut && previous.end && std::abs(secondsOf(start - *previous.end)) <= kContinuationSeconds)
                 join = true;
-            // Feature-79, on the Moon: only an event that is a track by
-            // itself takes up a later clip; single spots elsewhere are not
-            // joined into one.
+            // Feature-79: only an event that is a track by itself takes up a
+            // later clip; single spots elsewhere are not joined into one.
             else if (sinceLast >= 0 && sinceLast <= kMaxTrackGapSeconds
-                && std::any_of(clip.triggers.begin(), clip.triggers.end(), isPatch)
-                && (!lunar || straightTrack(current, rules)))
+                && std::any_of(clip.triggers.begin(), clip.triggers.end(), isPatch) && straightTrack(current))
             {
                 // One line through both, which leaves out no trigger that
                 // the event or the clip keeps on a line of its own.
                 std::vector<TriggerPoint> both = current;
                 both.insert(both.end(), clip.triggers.begin(), clip.triggers.end());
-                if (const auto track = straightTrack(both, rules))
+                if (const auto track = straightTrack(both))
                 {
-                    const auto strays = [rules](const std::vector<TriggerPoint>& triggers) {
-                        const auto own = straightTrack(triggers, rules);
+                    const auto strays = [](const std::vector<TriggerPoint>& triggers) {
+                        const auto own = straightTrack(triggers);
                         return own ? own->of - own->used : size_t{0};
                     };
                     size_t eventLeft = 0, clipLeft = 0;
-                    // Feature-79, on the Moon: across the gap, from the
-                    // event's last trigger on the line to the clip's first,
+                    // Feature-79: across the gap, from the event's last trigger on the line to the clip's first,
                     // the light keeps the speed of the whole track.
                     std::optional<size_t> before, after;
                     for (size_t t = 0; t < both.size(); ++t)
@@ -777,8 +990,8 @@ std::vector<std::vector<size_t>> clipsIntoEvents(const std::vector<ClipSpan>& cl
                     }
                     for (size_t t = 0; t < both.size(); ++t)
                         if (isPatch(both[t]) && !track->kept[t]) ++(t < current.size() ? eventLeft : clipLeft);
-                    bool steady = !lunar || (before && after);
-                    if (lunar && steady)
+                    bool steady = before && after;
+                    if (steady)
                     {
                         const double gap = secondsOf(both[*after].time - both[*before].time);
                         const double across = gap > 0
@@ -812,7 +1025,10 @@ ClipDescription describeEvent(const std::vector<ClipSpan>& clips, const std::vec
     if (members.size() == 1) return members.front();
     std::vector<TriggerPoint> all;
     for (const ClipSpan& clip : clips) all.insert(all.end(), clip.triggers.begin(), clip.triggers.end());
-    ClipDescription event = describeClip(all, {}, arcsecPerPixel, clips.front().rules);
+    // Over several clips an aircraft changes its speed in the picture, so the
+    // line that joined them describes them, in the sky too (Feature-145).
+    ClipDescription event = describeClip(all, {}, arcsecPerPixel, TrackRules::Moon);
+    for (const ClipDescription& member : members) event.facts += member.otherPaths;
     const auto any = [&members](ClipGroup group) {
         return std::any_of(members.begin(), members.end(), [group](const ClipDescription& m) { return m.group == group; });
     };
@@ -865,7 +1081,7 @@ std::vector<TriggerLine> triggerLines(const std::vector<TriggerPoint>& triggers,
                 if (fits(order[z])) members.push_back(order[z]);
             if (members.size() < kMinTrackPlaces || !seen.insert(members).second) continue;
             size_t worst = 0;
-            auto track = fitStraightLine(triggers, members, members.size(), worst, TrackRules::Moon);
+            auto track = fitStraightLine(triggers, members, members.size(), worst);
             if (!track || !std::all_of(members.begin(), members.end(), [&](size_t m) { return track->matched[m]; })) continue;
             double offset = 0;
             for (size_t m : members) offset += track->offset(centreOf(triggers[m])) / static_cast<double>(members.size());

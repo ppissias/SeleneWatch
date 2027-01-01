@@ -12,16 +12,18 @@
 // Feature-46: what a clip shows, in one of five groups decided only by what
 // was measured, never by what it might have been.
 //
-//  - Moving: three or more triggers, on three or more frames, advance
-//    steadily along a straight line (on the Moon, also in three or more
-//    separate places, with position against time close to a steady motion;
-//    Feature-79) (fitted against time, leaving out at most
+//  - Moving, in the sky (Feature-145): what the detector passed on three or
+//    more frames, in three or more separate places, follows one steady motion
+//    within a few pixels, whatever else lit up elsewhere. Usually an aircraft,
+//    a satellite or a meteor.
+//  - Moving, on the Moon: three or more triggers, on three or more frames and
+//    in three or more separate places, advance along a straight line, close to
+//    a steady motion (Feature-79) (fitted against time, leaving out at most
 //    a fifth of them as strays, or a dominant straight track carrying at least
 //    two-thirds of the detected pixels and signal when smaller strays are
 //    present). Or the light the detector followed from a trigger, frame by
-//    frame, went along such a line (Feature-75). Usually an aircraft, a
-//    satellite or a meteor; on the Moon a bird, an aircraft or a satellite
-//    crossing.
+//    frame, went along such a line (Feature-75). Usually a bird, an aircraft
+//    or a satellite crossing.
 //  - Brief: every trigger within 0.2 s, and the detector followed none of
 //    them for longer. A meteor, a glint, a cosmic-ray hit, one blink of a
 //    strobe, a flash.
@@ -43,19 +45,17 @@
 // with this same code, so clips saved by earlier versions are grouped the same
 // way, and it never opens a SER to do so. The report then puts consecutive
 // clips of one event together (clipsIntoEvents): a long aircraft crossing is
-// saved as several clips of at most 20 s each. On the Moon, a clip that was
-// not cut joins only an event that is a track by itself, and only at the
-// track's speed.
+// saved as several clips of at most 20 s each. A clip that was not cut joins
+// only an event that is a track by itself, and only at the track's speed.
 //
 // Times are the frames' source times. Positions are frame pixels.
 
 enum class ClipGroup { Brief, Moving, Wide, Other, Faint };
 
-// Which rules make a track. Sky: Feature-46's, which link a satellite or an
-// aircraft across clips. Moon: also Feature-79's, because shimmer at the
-// limb and the horns of a crescent fires in a few places that can line up:
-// three separate places, steady motion, and a later clip joins only an event
-// that is a track by itself, at about the same speed.
+// What makes a track inside one clip. Sky: a steady motion fitted to every
+// patch the detector passed (Feature-145), because stars twinkle all over the
+// picture while a meteor is seen on a few frames. Moon: a line through nearly
+// all the triggers (Feature-79). Clips are joined by the same rule for both.
 enum class TrackRules { Sky, Moon };
 
 // One trigger, as event.txt records it.
@@ -105,16 +105,21 @@ struct PatchPoint
 [[nodiscard]] std::vector<PatchPoint> followedTrack(const std::vector<PatchPoint>& patches,
     uint64_t frameIndex, QPoint peak, uint32_t trackId = 0);
 
-// The existing sky line fit, in source pixels and seconds. Inliers have
-// the same order as the input trigger or patch measurements.
-struct SkyMotion
+// Feature-145: a light that moves steadily through a sky clip, in the
+// detector's reference pixels and seconds.
+struct SkyPath
 {
-    double pixelsPerSecond;
-    double seconds;
-    std::vector<bool> inliers;
+    QPointF from, to;
+    double pixelsPerSecond{0};
+    double seconds{0};
+    size_t frames{0};
+    // Which of the triggers or patches given lie on it, in time order.
+    std::vector<size_t> points;
 };
-[[nodiscard]] std::optional<SkyMotion> skyMotion(const std::vector<TriggerPoint>& points);
-[[nodiscard]] std::optional<SkyMotion> skyMotion(const std::vector<PatchPoint>& patches);
+// The path with the most frames first, then others beside it. Empty when
+// nothing moves steadily through three places.
+[[nodiscard]] std::vector<SkyPath> skyPaths(const std::vector<TriggerPoint>& triggers);
+[[nodiscard]] std::vector<SkyPath> skyPaths(const std::vector<PatchPoint>& patches);
 
 // The run of activity the overview followed around the clip's strongest
 // frame (Feature-12): its frames, from first to last.
@@ -136,8 +141,11 @@ struct ClipDescription
     // What was measured, as a phrase without the group's name.
     QString facts;
     // Feature-79. One flag per input trigger in original order when a
-    // lunar track was fitted. A Moving group alone is insufficient.
+    // track was fitted. A Moving group alone is insufficient.
     std::vector<bool> movingTriggers{};
+    // Feature-145: what else moved in a sky clip, beside the light seen longest.
+    // An event of several clips names it, because its line is the crossing's.
+    QString otherPaths{};
     [[nodiscard]] bool onMovingTrack(size_t i) const
     {
         return i < movingTriggers.size() && movingTriggers[i];

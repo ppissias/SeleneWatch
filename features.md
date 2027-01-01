@@ -15,7 +15,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Built, for planets only:** a smooth picture of a planet and its moons in **Process time-lapse**, a second, longer exposure for the moons in each interval, and a helper that finds the two exposures. **Open:** [an evening with a real planet](#work-plan-for-part-b). |
 | Future enhancements | [Feature-143 — Go to the Moon and the planets](#feature-143--go-to-the-moon-and-the-planets) | **Built, waiting for a real mount.** One button for the Moon, Jupiter, Saturn, Uranus and Neptune: solve, one Sync, slew, and correct until the target is near the middle. |
 | Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **[Built](#the-design-that-is-built), waiting for a real star.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Open: a night with a real mount and star, the delay of the cameras, and a video opened in PyMovie and Tangra. |
-| Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Proposed.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. [First review](#review-of-feature-145-1-january-2027) and [second review](#second-review-of-feature-145-1-january-2027) recommend Part 1 first. Waiting for the maintainer's decision. |
+| Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Proposed.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. [First review](#review-of-feature-145-1-january-2027), [second review](#second-review-of-feature-145-1-january-2027). [Part 1 is built](#what-was-built-for-part-1-of-feature-145-1-january-2027). Part 2, the tracing of faint streaks, is open. |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -2232,7 +2232,7 @@ All four findings are right. The maintainer agreed to fix them on the same day.
 
 ## Feature-145 — Velocity-consistent sky track fitting and faint streak continuation
 
-**Proposed on 1 January 2027. No code written yet.** Motivated by three real Fast sky cases from the 30–31 December 2026 observing session (`session-20261230-222544-843`, 1,112 clips recorded with **Only keep meteors** on, 19 clips kept with `event.ser`).
+**Proposed on 1 January 2027.** [Part 1 is built](#what-was-built-for-part-1-of-feature-145-1-january-2027), Part 2 is open. Motivated by three real Fast sky cases from the 30–31 December 2026 observing session (`session-20261230-222544-843`, 1,112 clips recorded with **Only keep meteors** on, 19 clips kept with `event.ser`).
 
 ### How it fits
 
@@ -2486,6 +2486,49 @@ In none of the clips that are no longer **Moving** had the detector followed a l
 - **What happens.** The proposed `streak_trace:` rows have no path identifier. A rebuilt report cannot reliably assign the points to two overlapping paths. Counting patches as frames also inflates the duration in frames.
 - **How to reproduce it.** Checked the saved rows. Event 13 has 14 patches on **13** frames. Frame 496301 has both the moving patch and a distant star. The mixed clip in point 2 has six patches on the first five frames, with two close together on frame 371667. Round-trip two paths sharing a frame through [`EventMetadata::inspect`](src/recording/event_metadata.cpp#L30) and rebuild the report from text alone.
 - **Fix.** Give each path a clip-local number on its summary and points, independent of detector track IDs. Save the chosen position and its origin for each frame. Count distinct frame indices per path, count a detected frame only once even if remeasured, and leave the other object's patch available. Check that the overview and rebuilt report give the same endpoints and counts.
+
+### What was built for Part 1 of Feature-145 (1 January 2027)
+
+*By Claude Code. The maintainer approved Part 1 with the changes of the first review, including the Moon's rule for joining sky clips, and asked to take in what the second review adds.*
+
+**What the observer sees.** A sky clip is **Moving** when something in it moves steadily through at least three separate places. What twinkles elsewhere no longer changes its path, direction or speed. A second moving light in the clip is named too.
+
+| | Before | Now |
+| --- | ---: | ---: |
+| 30–31 December, all 1,112 clips: **Moving** | 222 | 61 |
+| The same clips: joined events | 153 | 27 |
+| The report of that night, 19 events: **Moving** | 16 | 11 |
+| 30 December, evening, 129 clips: **Moving** / joined events | 24 / 6 | 24 / 4 |
+| 14–15 December, 271 clips: **Moving** / joined events | 118 / 26 | 120 / 20 |
+
+The 11 events are nine meteors and the two aircraft. The five star clips are **Other**. Events 1, 2 and 5 wait for Part 2. Every path and speed of Part 1 in the table of the proposal is reached, apart from the last digit.
+
+**How it works.** `skyPaths` in [clip_groups.cpp](src/recording/clip_groups.cpp) tries the motion between each two of the strongest places, collects what follows it, and fits it again. It uses every patch the detector recorded, also when the track broke into several. Older clips without this record use their triggers. The Moon's line fit now joins all clips and describes all joined events, and the old sky rule is gone. The Moon's rules for a clip did not change: 240 saved clips of Moon watches and time-lapses give the same groups, texts and events as before.
+
+**From the first review**
+
+- Points 1 to 5 are built as written. The smallest length is 15 pixels, places lie at least a quarter of the length apart, and up to three paths are looked for. Point 6 concerns Part 2.
+- The joining rule is exactly the Moon's. So both slow lights of 14 December that it gives up stay parted. The first review expected one of them back.
+- The line *clip-only check saw activity on …* is left out in the sky when the detector's own record exists (question 4 of the proposal).
+
+**From the second review**
+
+- **Point 1 is built.** It was a real error. With the old code the decision in its example was Reject, Likely and Reject for three orders of the same rows. Now each path is judged by its own points, and the order has no influence. The clear meteor of `20261231-015248-821` is now recognized from its record alone.
+- **Point 2 is right.** The table above therefore has a row for the real report.
+- **Points 3, 4 and 5 concern Part 2** and should be part of it: trace from the frames in memory, so that `--no-clip-video` gives the same result; keep one coordinate system when the stars drift; and give each traced path a number of its own.
+
+**What neither the proposal nor the reviews had seen**
+
+1. **Chance.** Among many scattered spots, such as those of a lit cloud, three always lie on a steady path. With 50 random spots, 74% of drawn clips had one. So a path needs more frames than there are other places lit as strongly meanwhile. That leaves 9% with 50 spots and 3% with 30. It changed no clip of the three nights.
+2. **Long exposures.** In **Slow sky** a blink can come at any moment of an exposure of up to 2 s, and a bright light breaks into pieces along its line. So half a frame is allowed along the path. Without this, a blinking aircraft was split into three paths.
+3. **An aircraft slows down in the picture.** A fixed tolerance of 3 pixels split long crossings. A path seen all along may now stray more, up to 10 pixels to the side and a tenth of its length along it. A path with a long gap may not, because otherwise a single far star joins a meteor.
+4. **Joined events hid a second light.** The event of `20261231-015248-821` has four clips and no common line. It now names the meteor.
+
+**Only keep meteors.** Old and new decisions were compared on all 1,512 clips. No likely meteor is lost. Event 18, a star, is no longer kept. One clip that was rejected as a slow crossing would now have its frames checked as well.
+
+**Checks.** New tests cover the meteor among stars, a broken track, two stars in turn, a wandering star, a meteor beside an aircraft in one clip and in an event, long exposures, random spots, and the example of the second review through `reviewMeteorClip`. The assertions of the old sky rule in `sky_extras_tests.cpp` were changed with the decision.
+
+**Limits.** The three nights have about 30 frames a second and one camera. **Slow sky** was only checked with drawn frames. The group written into `event.txt` of older clips stays as it was; a report made again uses the new rules.
 
 ## Ideas not yet proposed
 

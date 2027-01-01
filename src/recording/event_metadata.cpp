@@ -151,7 +151,7 @@ ClipSpan spanOf(const Clip& clip)
     const QString end = clip.info.value("collection_end");
     span.cut = end == "maximum post-event interval" || end == "clip memory allowance";
     span.end = timePoint(clip.lastFrameTime);
-    // Feature-79's stricter tracks are for the Moon; the sky keeps Feature-46's.
+    // What moves in one clip is found differently on the Moon and in the sky.
     span.rules = clip.info.value("mode") == "moon" ? TrackRules::Moon : TrackRules::Sky;
     return span;
 }
