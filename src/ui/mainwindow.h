@@ -103,15 +103,15 @@ class ToupTekApi;
 class QDockWidget;
 namespace Ui { class MainWindowClass; }
 
-// True lets the Tools button and Session → Polar alignment… open the assistant. It is
+// True lets the button Polar alignment in the Tools bar open the assistant. It is
 // on while the maintainer tries it on a real mount. Whether it is on in a release is
 // the maintainer's decision: ask before the packages are built.
 inline constexpr bool kPolarAlignmentEnabled = true;
 inline constexpr const char* kPolarAlignmentDisabledTip =
     "The polar alignment assistant is still under test and is switched off in this release.";
 
-// Features 129 and 143, the same for Go to…: true lets its Tools button and Session →
-// Go to… open it for a real mount. On for the same reason.
+// Features 129 and 143, the same for Go to…: true lets its button open it for a real
+// mount. On for the same reason.
 inline constexpr bool kGoToEnabled = true;
 inline constexpr const char* kGoToDisabledTip =
     "Go to… is still under test and is switched off in this release.";
@@ -327,7 +327,6 @@ private:
         bool enabled; // For a real mount.
     };
     void updateMountTools();
-    void updateMountMarks();
     [[nodiscard]] MountRun mountRun(bool simulated, bool enabled) const;
     // Why the run cannot go on, or empty. moving: a mount that slews is no reason.
     [[nodiscard]] QString mountRunProblem(const MountRun& run, bool moving) const;
@@ -461,7 +460,7 @@ private:
     void selectWorkspace(Workspace workspace);
     void syncWorkspaceButtons();
     void refreshWorkspaceVisuals();
-    void updateTopModeBadgeVisibility();
+    void fitWorkspaceBar();
     [[nodiscard]] QDockWidget* activeModeDock() const;
     void showActiveModeDock();
     void loadHistogramHeights();
@@ -524,6 +523,8 @@ private:
     void onReadyStep(FlashReadiness::Step step);
     // Feature-144 (mainwindow_occultation.cpp).
     void setupOccultation();
+    // The recording of an occultation waits, and no other one may take its place.
+    [[nodiscard]] bool recordReserved() const;
     // With a watch of the Moon, and with every watch for an occultation.
     [[nodiscard]] bool guidingOffered() const;
     void offerGuiding();
@@ -532,7 +533,6 @@ private:
     void updateOccultation();
     void giveFrameToOccultation(const FramePtr& frame, bool settling);
     void showStarMark();
-    [[nodiscard]] QString cameraSettingsLine(const Frame& frame) const;
     [[nodiscard]] OccultationFacts occultationFacts() const;
     [[nodiscard]] GotoTarget occultationTarget() const;
     // Why no picture can be solved and the telescope not be moved for it now.
@@ -698,6 +698,7 @@ private:
     StarLookupClient* starLookup_{nullptr};
     QString starAsked_, starProblem_, starRemark_;
     bool starSolving_{false};
+    bool recordReserved_{false}; // As the controls show it.
     bool guidingForStar_{false}; // The window of the occultation is open or its recording is switched on.
     QString guideStarProblem_;
     std::optional<uint64_t> occultationRoom_; // On the disk, above the reserve.
@@ -871,9 +872,8 @@ private:
     QToolButton* toolCameraButton_{nullptr};
     QToolButton* toolGuidingButton_{nullptr};
     QToolButton* toolPolarButton_{nullptr};
-    QAction* polarAction_{nullptr};
     QToolButton* toolGoToButton_{nullptr};
-    QAction* goToAction_{nullptr};
+    QToolButton* toolOccultationButton_{nullptr};
     QToolButton* toolDisplayButton_{nullptr};
     QWidget* tlViewGroup_{nullptr};
     QToolButton* tlViewLiveButton_{nullptr};

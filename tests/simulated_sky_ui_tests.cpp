@@ -459,10 +459,8 @@ void SimulatedSkyUiTest::theAssistantOpensOnlyForPractice()
     {
         const Dome dome(mount);
         QVERIFY(!dome.assistant()->isEnabled());
-        QVERIFY(!dome.window->findChild<QAction*>("polarAlignmentAction")->isEnabled());
         const auto* moon = dome.window->findChild<QToolButton*>("toolGoToButton");
         QCOMPARE(moon->isEnabled(), kGoToEnabled);
-        QCOMPARE(dome.window->findChild<QAction*>("goToAction")->isEnabled(), kGoToEnabled);
         QCOMPARE(moon->toolTip().contains("still under test"), !kGoToEnabled);
         QVERIFY2(moon->toolTip().contains("To practise it"), qPrintable(moon->toolTip()));
         QCOMPARE(dome.assistant()->whatsThis(), dome.assistant()->toolTip());
@@ -847,7 +845,7 @@ void SimulatedSkyUiTest::recordsAnOccultation()
     auto* guidingTool = dome.window->findChild<QToolButton*>("toolGuidingButton");
     QTRY_VERIFY(!guidingTool->isEnabled());
 
-    dome.window->findChild<QAction*>("occultationAction")->trigger();
+    dome.window->findChild<QToolButton*>("toolOccultationButton")->click();
     auto* dialog = dome.window->findChild<QDialog*>("occultationDialog");
     QVERIFY(dialog && dialog->isVisible());
     QTRY_VERIFY(guidingTool->isEnabled()); // For the guide star.
@@ -932,6 +930,10 @@ void SimulatedSkyUiTest::recordsAnOccultation()
     QTRY_VERIFY(button("Record")->isEnabled());
     button("Record")->click();
     QTRY_VERIFY2(text("Record").startsWith("Switched on"), qPrintable(text("Record")));
+    // Nothing may take its place now, and no window that could hold it up opens.
+    auto* record = dome.window->findChild<QPushButton*>("recordButton");
+    QTRY_VERIFY(!record->isEnabled() && !goTo->isEnabled() && !button("Find")->isEnabled());
+    QVERIFY2(record->toolTip().contains("Occultation") && button("Find")->toolTip().contains("cancel it first"), qPrintable(record->toolTip() + button("Find")->toolTip()));
     const QString pictures = qEnvironmentVariable("SELENEWATCH_SIMULATED_PICTURES");
     if (!pictures.isEmpty())
     {
@@ -943,6 +945,8 @@ void SimulatedSkyUiTest::recordsAnOccultation()
     QVERIFY(guidingTool->isEnabled());
     QTRY_VERIFY_WITH_TIMEOUT(dialog->isVisible(), 80000); // It opens again with the result.
     qInfo().noquote() << text("Record") << "\n" << text("Guiding");
+    QTRY_VERIFY(record->isEnabled());
+    QCOMPARE(goTo->toolTip(), QString("Stop guiding first.")); // No longer because of the recording.
     QVERIFY2(text("Record").contains("The whole time"), qPrintable(text("Record")));
     QString notes;
     for (QDirIterator it(dome.output.path(), {"occultation.txt"}, QDir::Files, QDirIterator::Subdirectories); it.hasNext();) notes = it.next();

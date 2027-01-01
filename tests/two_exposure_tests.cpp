@@ -26,6 +26,7 @@
 #include <cmath>
 #include <optional>
 #include <random>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -114,6 +115,61 @@ private:
     double exposure_{kShort}, before_{kShort};
     std::optional<double> next_;
     int old_{0};
+};
+
+// A camera in real time that has just left the long exposure: it has reported the short one,
+// and for a while it still delivers frames that it took before.
+class JustChangedCamera final : public FrameSource
+{
+public:
+    static constexpr std::chrono::milliseconds kOld{400}, kSettling{700};
+    ~JustChangedCamera() override { stop(); }
+    bool open(std::string&) override { return true; }
+    [[nodiscard]] StreamInfo streamInfo() const override
+    {
+        StreamInfo info;
+        info.camera = "TEST camera";
+        info.exposure = "10000 us";
+        info.gain = "32";
+        info.liveExposureSeconds = kShort;
+        return info;
+    }
+    [[nodiscard]] bool acceptsExposure(double) const override { return true; }
+    void requestExposure(double) override {}
+    void start(FrameSourceListener& listener) override
+    {
+        thread_ = std::jthread([this, &listener](std::stop_token stop) {
+            std::optional<std::chrono::steady_clock::time_point> changedAt;
+            for (uint64_t index = 1; !stop.stop_requested(); ++index)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds{10});
+                const auto now = std::chrono::steady_clock::now();
+                if (change.exchange(false))
+                {
+                    changedAt = now;
+                    listener.onSettingsChanged(streamInfo(), kSettling);
+                    changed = true;
+                }
+                auto frame = std::make_shared<Frame>();
+                frame->width = frame->height = kSide;
+                frame->frameIndex = index;
+                frame->steadyTimestamp = now;
+                frame->timestamp = std::chrono::system_clock::now();
+                const auto& picture = scene(changedAt && now < *changedAt + kOld ? kLong : kShort, index);
+                frame->data.assign(picture.begin(), picture.end());
+                listener.onFrame(std::move(frame));
+            }
+        });
+    }
+    void stop() override
+    {
+        thread_.request_stop();
+        if (thread_.joinable()) thread_.join();
+    }
+    std::atomic_bool change{false}, changed{false};
+
+private:
+    std::jthread thread_;
 };
 
 TimelapseSettings pairSettings()
@@ -820,6 +876,41 @@ private slots:
         }
         QVERIFY2(clearOnes > 5 && clearOnes < 40, qPrintable(QString::number(clearOnes)));
         QVERIFY2(wrong == 0, qPrintable(QString::number(wrong)));
+    }
+
+    void theFirstStackWaitsForTheCamera_data()
+    {
+        QTest::addColumn<bool>("two");
+        QTest::newRow("one exposure") << false;
+        QTest::newRow("two exposures") << true;
+    }
+    // Started at once after a change in Preview, as after trying a long exposure.
+    void theFirstStackWaitsForTheCamera()
+    {
+        QFETCH(bool, two);
+        QTemporaryDir dir;
+        QObject context;
+        Session session(&context, dir.path(), {});
+        auto source = std::make_unique<JustChangedCamera>();
+        JustChangedCamera& camera = *source;
+        session.setSource(std::move(source));
+        QString error;
+        QVERIFY2(session.start(error, Session::Mode::Preview), qPrintable(error));
+        QTRY_VERIFY_WITH_TIMEOUT(session.acquiredFrames() >= 4, 3000);
+        TimelapseSettings settings = pairSettings();
+        settings.keepPercent = 100;
+        settings.captureWindowSeconds = settings.longWindowSeconds = 0.3;
+        settings.intervalSeconds = 10;
+        if (!two) settings.longExposureSeconds = 0;
+        camera.change = true;
+        QTRY_VERIFY_WITH_TIMEOUT(camera.changed.load(), 3000);
+        QVERIFY2(session.startTimeLapse(settings, error), qPrintable(error));
+        QTRY_VERIFY_WITH_TIMEOUT(session.timeLapseStatus().stacksCompleted >= 1, 8000);
+        const QString folder = session.timeLapseStatus().sessionDir;
+        session.stopTimeLapse("test done");
+        session.waitTimeLapseFinished();
+        session.stop();
+        checkStacks(folder, "stacks", 1, kShort);
     }
 
     // The same through the program: a camera, its worker, Session and the time-lapse.

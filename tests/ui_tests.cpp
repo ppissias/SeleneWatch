@@ -3255,8 +3255,13 @@ void UiTest::theReleaseIsShown()
     auto* settingsMenu = window.findChild<QMenu*>("settingsMenu");
     QVERIFY(sessionMenu && resultsMenu && settingsMenu);
     QCOMPARE(actionTexts(sessionMenu),
-        QStringList({"Polar alignment…", "Go to…", "Asteroid occultation…", "Schedule a recording…", "Status on your phone…",
-            "Watch lunar flashes together (experimental)…", "Exit"}));
+        QStringList({"Schedule a recording…", "Status on your phone…", "Watch lunar flashes together (experimental)…", "Exit"}));
+    // What moves the telescope, and the occultation, stand side by side in the Tools bar.
+    for (const char* name : {"toolPolarButton", "toolGoToButton", "toolOccultationButton"})
+    {
+        const auto* tool = window.findChild<QToolButton*>(name);
+        QVERIFY2(tool && !tool->icon().isNull() && !tool->toolTip().isEmpty() && !tool->isCheckable(), name);
+    }
     QCOMPARE(actionTexts(resultsMenu),
         QStringList({"Open last nightly report", "Open output folder",
             "Process time-lapse…", "Batch scan recordings…"}));
@@ -7012,9 +7017,17 @@ void UiTest::workspaceModesHaveDistinctVisualsAndHeaders()
 
     QTemporaryDir dir;
     MainWindow window(nullptr, dir.path());
-    window.resize(1500, 760); // Narrower, the badge gives its place to the buttons.
+    window.resize(1160, 760);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
+    // A narrow window shows the marks of these tools without their names, a wide one both.
+    const auto toolStyles = [&](Qt::ToolButtonStyle style) {
+        return std::ranges::all_of(std::array{"toolPolarButton", "toolGoToButton", "toolOccultationButton"},
+            [&](const char* name) { return window.findChild<QToolButton*>(name)->toolButtonStyle() == style; });
+    };
+    QTRY_VERIFY(toolStyles(Qt::ToolButtonIconOnly));
+    window.resize(1850, 760); // Narrower, the badge gives its place to the buttons.
+    QTRY_VERIFY(toolStyles(Qt::ToolButtonTextBesideIcon));
 
     auto* topBadge = window.findChild<ModeHeaderBadge*>("workspaceActiveBadge");
     auto* detHeader = window.findChild<ModeHeaderBadge*>("detectionModeHeader");

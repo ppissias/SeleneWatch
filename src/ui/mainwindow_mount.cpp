@@ -1,4 +1,4 @@
-// What moves the telescope from the main window, apart from guiding: the entries of the
+// What moves the telescope from the main window, apart from guiding: the buttons of the
 // polar alignment and of Go to… (Features 129 and 143), and the conditions they share.
 
 #include "ui/mainwindow.h"
@@ -12,71 +12,32 @@
 #include "ui/plate_solve_settings_dialog.h"
 
 #include <QtCore/QTimer>
-#include <QtGui/QAction>
-#include <QtGui/QPainter>
-#include <QtGui/QPainterPath>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QToolButton>
 
 #include <utility>
 
-namespace {
-
-// A crescent inside the corners of a camera's field.
-QIcon goToMark()
-{
-    QPixmap mark(64, 64);
-    mark.fill(Qt::transparent);
-    QPainter pen(&mark);
-    pen.setRenderHint(QPainter::Antialiasing);
-    const bool red = currentUiTheme() == UiTheme::NightRed;
-    QPainterPath disk, shade;
-    disk.addEllipse(15, 15, 34, 34);
-    shade.addEllipse(25, 11, 34, 34);
-    pen.fillPath(disk.subtracted(shade), QColor(red ? "#ff8176" : "#ffbc57"));
-    pen.setPen(QPen(QColor(red ? "#e45a50" : "#55bfcf"), 5));
-    for (int i = 0; i < 4; ++i)
-    {
-        pen.drawPolyline(QPolygonF{{4, 18}, {4, 4}, {18, 4}});
-        pen.translate(32, 32);
-        pen.rotate(90);
-        pen.translate(-32, -32);
-    }
-    return QIcon(mark);
-}
-
-} // namespace
-
 void MainWindow::updateMountTools()
 {
-    if (!toolPolarButton_ || !polarAction_ || !toolGoToButton_ || !goToAction_) return; // The window is still being built.
+    if (!toolPolarButton_) return; // The window is still being built.
     const bool practice = polarPractice();
-    const auto offer = [](QToolButton* button, QAction* action, bool enabled, const QString& tip) {
+    const auto offer = [](QToolButton* button, bool enabled, const QString& tip) {
         button->setToolTip(tip);
         button->setWhatsThis(tip);
         button->setEnabled(enabled);
-        action->setToolTip(tip);
-        action->setWhatsThis(tip);
-        action->setEnabled(enabled);
     };
     const QString how = kPolarSimulationEnabled && testingTools_ && !practice
         ? " To practise it, choose the simulated camera with Picture: Stars, and under Guiding a simulator of ASCOM or EQMOD." : "";
-    offer(toolPolarButton_, polarAction_, kPolarAlignmentEnabled || practice,
+    offer(toolPolarButton_, kPolarAlignmentEnabled || practice,
         (practice ? "Practise the polar alignment with the simulated stars and the mount simulator. No real mount moves."
             : kPolarAlignmentEnabled ? "Polar alignment assistant: check the camera, plate solver and mount, mark obstructions, "
               "plan three views and turn the knobs until the mount's axis points at the pole."
             : kPolarAlignmentDisabledTip) + how);
-    offer(toolGoToButton_, goToAction_, kGoToEnabled || practice,
+    offer(toolGoToButton_, kGoToEnabled || practice,
         (practice ? "Practise a slew to the Moon, a planet or a star with the simulated stars and the mount simulator. No real mount moves."
             : kGoToEnabled ? "Go to the Moon, Jupiter, Saturn, Uranus or Neptune, or to the star of an occultation: solves the stars where the telescope looks now, tells the mount, "
               "and after your approval slews and corrects. Needs Preview, a plate solver and an equatorial ASCOM mount."
             : kGoToDisabledTip) + how);
-}
-
-void MainWindow::updateMountMarks()
-{
-    if (toolGoToButton_) toolGoToButton_->setIcon(goToMark());
-    if (goToAction_) goToAction_->setIcon(goToMark());
 }
 
 MainWindow::MountRun MainWindow::mountRun(bool simulated, bool enabled) const

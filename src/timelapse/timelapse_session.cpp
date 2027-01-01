@@ -369,7 +369,7 @@ QString TimelapseSession::burstFields(int period, bool longExposure) const
         + (config_.settings.twoExposures() ? QString(" exposure=") + (longExposure ? "long" : "short") : QString());
 }
 
-TimelapseWork TimelapseSession::onFrame(const FramePtr& frame, bool transitClipBusy)
+TimelapseWork TimelapseSession::onFrame(const FramePtr& frame, bool transitClipBusy, bool settling)
 {
     if (!accepting_.load(std::memory_order_acquire) || !frame) return TimelapseWork::Idle;
 
@@ -379,6 +379,7 @@ TimelapseWork TimelapseSession::onFrame(const FramePtr& frame, bool transitClipB
 
         if (!clockStarted_)
         {
+            if (settling) return TimelapseWork::Idle;
             clockStarted_ = true;
             startSteady_ = frame->steadyTimestamp != std::chrono::steady_clock::time_point{}
                 ? frame->steadyTimestamp : std::chrono::steady_clock::now();

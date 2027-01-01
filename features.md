@@ -1467,6 +1467,13 @@ I would fix H1 first because it affects the captured stacks. H2 can be corrected
 
 **Checks** — The two-exposure and general time-lapse suites passed apart from two optional inputs that were absent. Both findings used temporary tests against the local build. No real camera or planet was used.
 
+### What was done about the implementation review of Feature-141 (1 January 2027)
+
+Both findings are right. The maintainer decided on the same day to fix H1 and to leave H2 for later.
+
+- **H1 is fixed.** The first interval of a time-lapse begins when the camera has settled after its last change, with one exposure as well as with two. `Session` knows when that is and tells `TimelapseSession` with each frame. The observer can press **Start time-lapse** at any time. `theFirstStackWaitsForTheCamera` starts right after a change while the camera still delivers old bright frames. Without the fix it fails.
+- **H2 waits** under [Not now](implemented%20features.md#not-now). Calculated for the worst case, a round moon that is only just burnt out in the long stack: it loses nothing from a width at half maximum of 8 pixels, at most 1.6% of its light at 5 pixels, 5.5% at 4, about 33% at 3 and 55% at 2. The captured stacks stay as they are, so a session can be combined again after a fix. The [manual](MANUAL.md#two-exposures-for-a-planet-and-its-moons) names this limit.
+
 ## Feature-142 — Flash persistence, motion and the lunar limb
 
 **Status: set aside by the maintainer on 31 December 2026. Not built.** The three parts add too little to what the observer already has:
@@ -2122,7 +2129,7 @@ The maintainer agreed to the three small corrections. They help every watch, not
 
 *31 December 2026. Written before the code, so that anybody can continue. The table at the end shows how far it is.*
 
-**What the observer does:** **Session → Asteroid occultation…** opens one window beside the main window. It has the steps from top to bottom: the star and the time, find it, exposure, guiding, time, record. The main window stays usable.
+**What the observer does:** **Occultation** in the **Tools** bar opens one window beside the main window. It has the steps from top to bottom: the star and the time, find it, exposure, guiding, time, record. The main window stays usable.
 
 | Part | What it does | Where |
 | --- | --- | --- |
@@ -2206,6 +2213,21 @@ I would address O1 and O2 together before relying on an unattended recording, th
 - **Fix** — Compare the readout speed and full sensor region along with the existing settings. Distinguish devices locally where a stable identifier is available. Keep older measurements visible with the existing qualification when a match cannot be established.
 
 **Checks** — Reviewed the implementation through `6c4518b`. The star finder suite passed. The Gaia account check passed on rerun with Windows account encryption available. The optional online catalogue test was off. The original [video timing test](tests/occultation_tests.cpp) twice failed to find 20 peaks before solving. Its field depends on the current sidereal time. With the test field fixed at right ascension 10° and declination 55°, ASTAP identified the star and the saved video passed the disappearance and return checks. No real camera, mount or GPS timing reference was used.
+
+### What was done about the implementation review of Feature-144 (1 January 2027)
+
+All four findings are right. The maintainer agreed to fix them on the same day.
+
+| Finding | What is done |
+| --- | --- |
+| O1 | **Go to…** and **Find it in the picture** work only before **Record it**. While the recording waits they are switched off and say how to go on: cancel it, move or solve, switch it on again. The pause of the schedule is gone. |
+| O2 | While the recording waits, the ordinary **Record** is switched off, in the window and in `Session`. **Stop** works as before. |
+| O3 | A solved picture is forgotten when the frames come from another camera, or from drawn stars instead of real ones. The star and its time stay. A recording without a solved picture is possible, as before. `star_marked.png` says SIMULATED when the solved picture itself was drawn. |
+| O4 | The settings to which a measured delay belongs now also hold the transfer speed of QHY cameras and the place of the region on the sensor. **Left out:** telling two cameras of the same model apart. Delays measured before this change are shown as measured with other settings. |
+
+**The test of the video's times** depended on the time of day, because its drawn stars did. It now always uses the same field.
+
+**Moved on the same day, wish of the maintainer:** the three tools for the telescope are opened from the **Tools** bar only and no longer from the **Session** menu. The occultation has a button and an icon of its own there: an asteroid in front of a star. The button says **Occultation**, because the longer name did not fit beside the others on a laptop with 1536 pixels. When the names do not fit, these three tools show only their icons.
 
 ## Ideas not yet proposed
 

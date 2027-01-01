@@ -23,7 +23,6 @@
 #include "ui/star_lookup_client.h"
 
 #include <QtCore/QFileInfo>
-#include <QtCore/QScopeGuard>
 #include <QtCore/QSettings>
 #include <QtCore/QStorageInfo>
 #include <QtCore/QTimer>
@@ -39,9 +38,6 @@ using namespace std::chrono_literals;
 
 namespace {
 
-// The recording may not wait while stars are solved or the telescope moves. Closer to its
-// start than this nothing of the kind begins.
-constexpr auto kNoMoreMoves = 2min;
 // In practice the star is gone for this long.
 constexpr auto kPracticeOccultation = 5s;
 
@@ -88,6 +84,8 @@ void MainWindow::setupOccultation()
     connect(timer, &QTimer::timeout, this, &MainWindow::updateOccultation);
     timer->start();
 }
+
+bool MainWindow::recordReserved() const { return occultation_ && occultation_->state() == OccultationWatch::State::Waiting; }
 
 bool MainWindow::guidingOffered() const { return target() != Target::Sky || guidingForStar_; }
 
@@ -169,19 +167,6 @@ void MainWindow::openOccultation()
     updateOccultation();
 }
 
-// In one line, also to see later whether a measured delay belongs to other settings.
-QString MainWindow::cameraSettingsLine(const Frame& frame) const
-{
-    const StreamInfo info = session_->streamInfo();
-    QStringList parts{QString("%1 x %2 pixels").arg(frame.width).arg(frame.height), QString::fromLatin1(pixelFormatName(frame.format))};
-    if (!info.binning.empty()) parts << "binning " + QString::fromStdString(info.binning);
-    if (info.liveExposureSeconds > 0) parts << QString("exposure %1 ms").arg(1000 * info.liveExposureSeconds, 0, 'f', 3);
-    if (const auto tuning = cameraTuning()) parts << QString("gain %1").arg(tuning->gain);
-    if (!info.usbBandwidth.empty()) parts << "USB " + QString::fromStdString(info.usbBandwidth);
-    if (!info.highSpeed.empty()) parts << "high speed " + QString::fromStdString(info.highSpeed);
-    return parts.join(", ");
-}
-
 void MainWindow::showStarMark()
 {
     const auto view = occultation_->stars();
@@ -197,7 +182,9 @@ void MainWindow::giveFrameToOccultation(const FramePtr& frame, bool settling)
     const bool live = activeCamera() && frame->timestampKnown && !frame->replayed && !frame->fallbackTiming;
     const QString camera = live ? QString::fromStdString(session_->streamInfo().camera) : QString();
     if (camera != occultation_->camera().name) occultation_->setDelay(fromSaved(savedCameraDelay(camera)));
-    occultation_->addFrame(frame, settling || plateSolve_, {camera, cameraSettingsLine(*frame), live});
+    const auto tuning = cameraTuning();
+    const QString settings = cameraSettingsText(*frame, session_->streamInfo(), tuning ? std::optional(tuning->gain) : std::nullopt);
+    occultation_->addFrame(frame, settling || plateSolve_, {camera, settings, live});
     showStarMark();
 }
 
@@ -207,12 +194,12 @@ QString MainWindow::occultationMoveProblem() const
     if (starSolving_ || plateSolve_ || mountDialog_) return "Another window uses the camera.";
     const auto state = occultation_->state();
     if (state == OccultationWatch::State::Recording || state == OccultationWatch::State::Finishing) return "The recording runs.";
-    if (state == OccultationWatch::State::Waiting && occultation_->from() - std::chrono::system_clock::now() < kNoMoreMoves)
-        return "The recording starts soon.";
+    // A window that stays open could hold up the recording until the event is over.
+    if (state == OccultationWatch::State::Waiting) return "The recording waits for its time. To move or solve again, cancel it first, and switch it on again afterwards.";
     if (!session_->isRunning() || !latestFrame_ || !occultation_->camera().live) return "Start Preview with your camera first.";
     if (session_->mode() != Session::Mode::Preview || session_->modeChangePending()) return "Stop the watch or the time-lapse first, and start Preview.";
     if (session_->guider().status().guide.mode != GuideMode::Idle) return "Stop guiding first.";
-    if (session_->schedule() && state != OccultationWatch::State::Waiting) return "Another recording is scheduled. Clear it first.";
+    if (session_->schedule()) return "Another recording is scheduled. Clear it first.";
     return {};
 }
 
@@ -287,6 +274,11 @@ void MainWindow::updateOccultation()
     const QString server = savedClockCheckSettings().ntpServer;
     occultation_->setClockServer(server.isEmpty() ? ClockCheckSettings{}.ntpServer : server);
     occultation_->tick();
+    if (recordReserved() != recordReserved_)
+    {
+        recordReserved_ = recordReserved();
+        updateControls();
+    }
     // For practice the drawn star is gone for a while.
     std::optional<SimulatedSky::Occultation> drawn;
     if (const auto predicted = occultation_->predicted(); predicted && occultation_->star())
@@ -329,15 +321,13 @@ void MainWindow::markOccultationStar(const FramePtr& frame, const PolarSample& s
 void MainWindow::openGoToStar()
 {
     if (!occultationMoveProblem().isEmpty()) return;
-    const bool waited = occultation_->pause();
-    const auto again = qScopeGuard([&] { if (waited) occultation_->resume(); updateOccultation(); });
     openGoTo(true);
+    updateOccultation();
 }
 
 void MainWindow::findOccultationStar()
 {
     if (!occultationMoveProblem().isEmpty()) return;
-    const bool waited = occultation_->pause();
     starSolving_ = true;
     updateOccultation();
     PolarCapture capture;
@@ -346,7 +336,6 @@ void MainWindow::findOccultationStar()
     capture.progress = [this](const QString&) { return session_->isRunning(); };
     solvePreview(plateSolveSettings_, occultationDialog_ ? static_cast<QWidget*>(occultationDialog_) : this, &capture);
     starSolving_ = false;
-    if (waited) occultation_->resume();
     if (capture.sample && capture.frame) markOccultationStar(capture.frame, *capture.sample);
     else
     {

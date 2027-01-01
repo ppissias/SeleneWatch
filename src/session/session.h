@@ -291,7 +291,8 @@ public:
         std::chrono::system_clock::time_point start{};
         std::chrono::system_clock::time_point end{};
         // Feature-144: runs in Preview instead, waits for a settled camera, and is
-        // cleared when that Preview stops. Monitoring and a time-lapse are refused meanwhile.
+        // cleared when that Preview stops. Monitoring, a time-lapse and another recording
+        // are refused meanwhile.
         bool inPreview{false};
     };
     void scheduleRecording(Schedule schedule);

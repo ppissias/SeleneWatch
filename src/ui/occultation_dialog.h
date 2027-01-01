@@ -10,7 +10,7 @@ class QLineEdit;
 class QPushButton;
 class QSpinBox;
 
-// Session → Asteroid occultation… (Feature-144): the steps from the name of the star to its
+// Occultation in the Tools bar (Feature-144): the steps from the name of the star to its
 // recording, beside the main window, which stays usable. It shows a judged state and says
 // what was pressed or typed. Closing it ends nothing.
 class OccultationDialog final : public QDialog

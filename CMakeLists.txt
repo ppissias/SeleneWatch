@@ -311,7 +311,7 @@ add_library(selenewatch_ui STATIC
     src/ui/polar_sequence_dialog.cpp src/ui/polar_sequence_dialog.h
     src/ui/goto_dialog.cpp src/ui/goto_dialog.h
     src/ui/flash_ready.cpp src/ui/flash_ready.h src/ui/flash_ready_dialog.cpp src/ui/flash_ready_dialog.h
-    src/ui/ready_mark.cpp src/ui/ready_mark.h
+    src/ui/ready_mark.cpp src/ui/ready_mark.h src/ui/tool_marks.cpp src/ui/tool_marks.h
     src/ui/occultation_watch.cpp src/ui/occultation_watch.h src/ui/occultation_steps.cpp src/ui/occultation_steps.h
     src/ui/occultation_dialog.cpp src/ui/occultation_dialog.h src/ui/mainwindow_occultation.cpp
     src/ui/planet_exposure_dialog.cpp src/ui/planet_exposure_dialog.h src/ui/mainwindow_planet.cpp

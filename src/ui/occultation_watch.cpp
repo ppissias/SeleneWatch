@@ -35,6 +35,7 @@ void OccultationWatch::setStar(const std::optional<KnownStar>& star)
     if (locked() || star == star_) return;
     star_ = star;
     stars_.forget();
+    solvedWith_.reset();
     if (state_ == State::Done) state_ = State::Off;
 }
 
@@ -56,7 +57,9 @@ void OccultationWatch::setDelay(const std::optional<CameraDelay>& delay)
 
 void OccultationWatch::mark(StarWatch::Solved solved, const std::filesystem::path& database)
 {
-    if (star_ && solved.frame) stars_.mark(*star_, std::move(solved), database);
+    if (!star_ || !solved.frame) return;
+    solvedWith_ = Origin{camera_.name, solved.frame->testSource};
+    stars_.mark(*star_, std::move(solved), database);
 }
 
 void OccultationWatch::addFrame(const FramePtr& frame, bool settling, const Camera& camera)
@@ -65,6 +68,12 @@ void OccultationWatch::addFrame(const FramePtr& frame, bool settling, const Came
     if (camera != camera_) mile_.reset(), rate_ = 0;
     camera_ = camera;
     test_ = isTestFrame(*frame);
+    // A picture of another camera, or of the practice before, is not the field of this one.
+    if (camera.live && solvedWith_ && *solvedWith_ != Origin{camera.name, frame->testSource})
+    {
+        stars_.forget();
+        solvedWith_.reset();
+    }
     frameBytes_ = frame->data.size();
     const Mile now{frame->frameIndex, frame->intervalTime()};
     if (!mile_ || now.index <= mile_->index || now.time <= mile_->time) mile_ = now;
@@ -109,7 +118,6 @@ QString OccultationWatch::record()
     name_.clear();
     ended_ = {};
     afterDone_ = false;
-    paused_ = false;
     state_ = State::Waiting;
     send();
     session_.scheduleRecording({from(), until(), true});
@@ -126,33 +134,12 @@ void OccultationWatch::cancel()
 
 void OccultationWatch::stopWaiting(const QString& why)
 {
-    if (!paused_) session_.cancelSchedule();
+    session_.cancelSchedule();
     session_.setOccultation({});
-    paused_ = false;
     sent_.reset();
     state_ = State::Off;
     result_ = why;
     if (!why.isEmpty()) emit message(why);
-}
-
-bool OccultationWatch::pause()
-{
-    if (state_ != State::Waiting || paused_) return false;
-    session_.cancelSchedule();
-    paused_ = true;
-    return true;
-}
-
-void OccultationWatch::resume()
-{
-    if (!std::exchange(paused_, false) || state_ != State::Waiting) return;
-    if (!session_.isRunning() || session_.mode() != Session::Mode::Preview)
-    {
-        paused_ = true; // Nothing to take back.
-        stopWaiting("The recording of the occultation is off, because Preview ended. Start Preview and switch it on again.");
-        return;
-    }
-    session_.scheduleRecording({from(), until(), true});
 }
 
 void OccultationWatch::ask(Asked which)
@@ -236,7 +223,7 @@ void OccultationWatch::tick(Time now)
 {
     takeClock();
     const auto status = session_.recordingStatus();
-    if (state_ == State::Waiting && !paused_)
+    if (state_ == State::Waiting)
     {
         if (status.active)
         {

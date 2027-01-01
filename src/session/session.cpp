@@ -646,6 +646,8 @@ bool Session::requestRecording(bool record, uint64_t maxFrames,
     if (record && !finishingWork().isEmpty()) return false;
     std::lock_guard lock(requestMutex_);
     if (!running_ || sourceFinished_.load() || mode_.load() == Mode::TimeLapse || previewWatchRequest_) return false;
+    // A test recording would take the place and the notes of the one that waits.
+    if (record && schedule_ && schedule_->inPreview) return false;
     if (record && (recordStarting_ || recordRequest_.value_or(false) || recorder_.status().active)) return false;
     recordRequest_ = record;
     recordMaxFrames_ = record ? maxFrames : 0;
@@ -1859,7 +1861,7 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
         {
             if (transitFolder_.isEmpty()) openTransitWatch();
             const auto before = ProcessingMonitor::Clock::now();
-            const TimelapseWork work = activeTl->onFrame(published, capture_.collectingClip() || transitWrites_.load());
+            const TimelapseWork work = activeTl->onFrame(published, capture_.collectingClip() || transitWrites_.load(), before < settlingUntil_);
             costs.timelapse = std::chrono::duration<double, std::milli>(ProcessingMonitor::Clock::now() - before).count();
             if (activeTl->active())
             {

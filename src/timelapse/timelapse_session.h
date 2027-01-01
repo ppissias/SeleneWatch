@@ -129,8 +129,10 @@ public:
     TimelapseSession(const TimelapseSession&) = delete;
     TimelapseSession& operator=(const TimelapseSession&) = delete;
 
-    // Source thread. Offers a published frame to the active period collector.
-    TimelapseWork onFrame(const FramePtr& frame, bool transitClipBusy = false);
+    // Source thread. Offers a published frame to the active period collector. While the camera
+    // still settles from a change made in Preview, the first interval does not begin: such a
+    // frame can have the exposure from before.
+    TimelapseWork onFrame(const FramePtr& frame, bool transitClipBusy = false, bool settling = false);
     // Source thread. The camera reported its exposure. Frames count again after settling.
     void exposureChanged(double seconds, std::chrono::duration<double> settling,
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());

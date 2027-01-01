@@ -62,10 +62,6 @@ public:
     [[nodiscard]] QString recordProblem() const;
     // Takes it back. A recording that runs is ended.
     void cancel();
-    // While a picture is solved or the telescope moves, no recording may wait. True when one
-    // waited; resume() switches it on again.
-    bool pause();
-    void resume();
 
     void compareClock();
     [[nodiscard]] bool comparingClock() const { return asked_ != Asked::Nothing; }
@@ -106,6 +102,9 @@ private:
     OccultationNote note_;
     Camera camera_;
     bool test_{false};
+    // Where the solved picture came from. Empty while there is none.
+    struct Origin { QString camera; bool drawn; bool operator==(const Origin&) const = default; };
+    std::optional<Origin> solvedWith_;
     // For the rate: a frame some seconds ago.
     struct Mile { uint64_t index; std::chrono::nanoseconds time; };
     std::optional<Mile> mile_;
@@ -113,7 +112,6 @@ private:
     size_t frameBytes_{0};
 
     State state_{State::Off};
-    bool paused_{false};
     Asked asked_{Asked::Nothing};
     bool afterDone_{false};
     std::optional<Steady::time_point> clockAt_, endedAt_;

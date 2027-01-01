@@ -21,6 +21,7 @@
 #include "ui/resharpen_dialog.h"
 #include "ui/manual_dialog.h"
 #include "ui/tips_dialog.h"
+#include "ui/tool_marks.h"
 #include "ui/acknowledgements_dialog.h"
 #include "ui/collab_dialog.h"
 #include "ui/release_checker.h"
@@ -149,29 +150,6 @@ QIcon recordMark(bool stop)
     if (stop) painter.drawRect(12, 12, 40, 40);
     else painter.drawEllipse(8, 8, 48, 48);
     return QIcon(pixmap);
-}
-
-// A polar scope reticle with the pole star offset from the centre.
-QIcon polarMark()
-{
-    QPixmap mark(64,64);
-    mark.fill(Qt::transparent);
-    QPainter pen(&mark);
-    pen.setRenderHint(QPainter::Antialiasing);
-    const bool red = currentUiTheme() == UiTheme::NightRed;
-    pen.setPen(QPen(QColor(red ? "#e45a50" : "#55bfcf"),5));
-    pen.drawEllipse(9,9,46,46);
-    for (int i = 0; i < 4; ++i)
-    {
-        pen.drawLine(32,0,32,21);
-        pen.translate(32,32);
-        pen.rotate(90);
-        pen.translate(-32,-32);
-    }
-    pen.setBrush(QColor(red ? "#ff8176" : "#ffbc57"));
-    pen.setPen(Qt::NoPen);
-    pen.drawEllipse(34,17,14,14);
-    return QIcon(mark);
 }
 
 // A recording's length on the Stop button: m:ss, or h:mm:ss from an hour on.
@@ -357,6 +335,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     setupViewMenuExtras();
     setupSourceChoice();
     arrangeTopControls();
+    updateMountTools();
     workspace_ = watch_ == Watch::MoonShadows ? Workspace::Shadows
         : (watch_ == Watch::Sky || watch_ == Watch::SkySlow) ? Workspace::Sky
         : Workspace::Flashes;
@@ -613,12 +592,14 @@ void MainWindow::arrangeTopControls()
         "Open or hide the floating Feature lock & Guiding instrument window (Moon & planets; can also be docked by dragging).");
     toolPolarButton_ = makeToolBtn("Polar alignment", "toolPolarButton", {}); // See updateMountTools.
     toolPolarButton_->setCheckable(false);
-    toolPolarButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     connect(toolPolarButton_,&QToolButton::clicked,this,&MainWindow::openPolarAlignment);
     toolGoToButton_ = makeToolBtn("Go to…", "toolGoToButton", {});
     toolGoToButton_->setCheckable(false);
-    toolGoToButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     connect(toolGoToButton_, &QToolButton::clicked, this, [this] { openGoTo(); });
+    toolOccultationButton_ = makeToolBtn("Occultation", "toolOccultationButton",
+        "Asteroid occultation: choose the star that an asteroid will hide, go there, and record it at the predicted time.");
+    toolOccultationButton_->setCheckable(false);
+    connect(toolOccultationButton_, &QToolButton::clicked, this, &MainWindow::openOccultation);
     toolDisplayButton_ = makeToolBtn("Display", "toolDisplayButton",
         "Open or hide the floating live Display stretch window (screen only; raw recordings and detection are unchanged).");
     toolCameraButton_->hide();
@@ -1616,8 +1597,8 @@ void MainWindow::refreshWorkspaceVisuals()
     if (workspaceToolBar_)
         workspaceToolBar_->setStyleSheet(workspaceToolBarStyle(workspace_, theme));
     if (toolPolarButton_) toolPolarButton_->setIcon(polarMark());
-    if (polarAction_) polarAction_->setIcon(polarMark());
-    updateMountMarks();
+    if (toolGoToButton_) toolGoToButton_->setIcon(goToMark());
+    if (toolOccultationButton_) toolOccultationButton_->setIcon(occultationMark());
     if (topModeBadge_)
     {
         topModeBadge_->setMode(workspace_);
@@ -1629,10 +1610,12 @@ void MainWindow::refreshWorkspaceVisuals()
             : (target() == Target::Sky ? Workspace::Sky : Workspace::Flashes);
         detectionDock_->setWindowTitle(workspaceVisuals(detMode, theme).dockTitle);
     }
-    updateTopModeBadgeVisibility();
+    fitWorkspaceBar();
 }
 
-void MainWindow::updateTopModeBadgeVisibility()
+// The tools that have a mark of their own show their names when there is room for them. Without
+// the names their tips still say what they are. The badge of the mode takes what is left.
+void MainWindow::fitWorkspaceBar()
 {
     if (!workspaceBarWidget_ || !topModeBadge_) return;
     const auto* layout = qobject_cast<QHBoxLayout*>(workspaceBarWidget_->layout());
@@ -1641,31 +1624,41 @@ void MainWindow::updateTopModeBadgeVisibility()
     const int barW = workspaceBarWidget_->width();
     if (barW <= 0) return;
 
-    const QMargins m = layout->contentsMargins();
-    int used = m.left() + m.right();
-    int visibleItems = 0;
-    for (int i = 0; i < layout->count(); ++i)
-    {
-        QLayoutItem* item = layout->itemAt(i);
-        if (!item) continue;
-        if (QWidget* w = item->widget())
+    // What is left beside everything but the badge.
+    const auto room = [&] {
+        const QMargins m = layout->contentsMargins();
+        int used = m.left() + m.right();
+        int visibleItems = 0;
+        for (int i = 0; i < layout->count(); ++i)
         {
-            if (w == topModeBadge_ || w->isHidden()) continue;
-            used += w->sizeHint().width();
-            ++visibleItems;
-        }
-        else if (QSpacerItem* sp = item->spacerItem())
-        {
-            if (sp->expandingDirections() == Qt::Orientations())
+            QLayoutItem* item = layout->itemAt(i);
+            if (!item) continue;
+            if (QWidget* w = item->widget())
             {
-                used += sp->sizeHint().width();
+                if (w == topModeBadge_ || w->isHidden()) continue;
+                used += w->sizeHint().width();
                 ++visibleItems;
             }
+            else if (QSpacerItem* sp = item->spacerItem())
+            {
+                if (sp->expandingDirections() == Qt::Orientations())
+                {
+                    used += sp->sizeHint().width();
+                    ++visibleItems;
+                }
+            }
         }
+        if (visibleItems > 0) used += layout->spacing() * visibleItems;
+        return barW - used - 8;
+    };
+    int remaining = 0;
+    for (const auto style : {Qt::ToolButtonTextBesideIcon, Qt::ToolButtonIconOnly})
+    {
+        for (QToolButton* tool : {toolPolarButton_, toolGoToButton_, toolOccultationButton_}) tool->setToolButtonStyle(style);
+        remaining = room();
+        if (remaining >= 0) break;
     }
-    if (visibleItems > 0) used += layout->spacing() * visibleItems;
 
-    const int remaining = barW - used - 8;
     const bool showBadge = remaining >= 150;
     if (topModeBadge_->isVisible() != showBadge)
         topModeBadge_->setVisible(showBadge);
@@ -1782,7 +1775,7 @@ void MainWindow::showEvent(QShowEvent* event)
     if (!initialHistogramApplied_)
     {
         initialHistogramApplied_ = true;
-        updateTopModeBadgeVisibility();
+        fitWorkspaceBar();
         applyHistogramHeight(workspace_, true);
     }
 }
@@ -1808,7 +1801,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
     }
     if (watched == workspaceBarWidget_ && event->type() == QEvent::Resize)
     {
-        updateTopModeBadgeVisibility();
+        fitWorkspaceBar();
     }
     else if (watched == histogramDock_ && event->type() == QEvent::Resize)
     {
@@ -1931,7 +1924,7 @@ void MainWindow::syncToolButtons()
         const QSignalBlocker blocked(toolDisplayButton_);
         toolDisplayButton_->setChecked(displayDock_ && !displayDock_->isHidden());
     }
-    updateTopModeBadgeVisibility();
+    fitWorkspaceBar();
 }
 
 void MainWindow::applyTarget()
@@ -2653,18 +2646,6 @@ void MainWindow::setupSessionMenu()
 
     // During a session
     sessionMenu->setToolTipsVisible(true);
-    polarAction_ = sessionMenu->addAction(polarMark(),"Polar alignment…");
-    polarAction_->setObjectName("polarAlignmentAction");
-    connect(polarAction_,&QAction::triggered,this,&MainWindow::openPolarAlignment);
-    goToAction_ = sessionMenu->addAction("Go to…");
-    goToAction_->setObjectName("goToAction");
-    connect(goToAction_, &QAction::triggered, this, [this] { openGoTo(); });
-    updateMountMarks();
-    updateMountTools();
-    auto* occultation = sessionMenu->addAction("Asteroid occultation…");
-    occultation->setObjectName("occultationAction");
-    occultation->setToolTip("Choose the star that an asteroid will hide, go there, and record it at the predicted time");
-    connect(occultation, &QAction::triggered, this, &MainWindow::openOccultation);
     auto* schedule = sessionMenu->addAction("Schedule a recording…");
     schedule->setObjectName("scheduleAction");
     connect(schedule, &QAction::triggered, this, &MainWindow::onScheduleRecording);
@@ -3377,7 +3358,7 @@ void MainWindow::onScheduleRecording()
 {
     if (occultation_->locked())
     {
-        showMessage("The recording of an occultation is switched on. Cancel it in Session → Asteroid occultation… first.", 6000);
+        showMessage("The recording of an occultation is switched on. Cancel it there first.", 6000);
         openOccultation();
         return;
     }
@@ -3708,10 +3689,11 @@ void MainWindow::updateRecordButton()
     const auto status = session_->recordingStatus();
     recordButton_->setText(status.active ? "Stop " + recordingLength(status.streamSeconds)
         : session_->recordingStartPending() ? QString("Starting recording…") : QString("Record"));
+    recordButton_->setToolTip(status.active ? "Stops the recording. The time is the recording's length."
+        : recordReserved() ? "The recording of an occultation waits for its time. To record something else, cancel it under Occultation in the Tools bar." : kRecordTip);
     if (status.active == recordButtonStops_) return;
     recordButtonStops_ = status.active;
     recordButton_->setIcon(recordMark(status.active));
-    recordButton_->setToolTip(status.active ? "Stops the recording. The time is the recording's length." : kRecordTip);
     recordButton_->setStyleSheet(status.active
         ? "QPushButton { background:#b3261e; color:white; font-weight:bold; border:1px solid #7a1912;"
           " border-radius:4px; padding:3px 10px; }"
@@ -4540,10 +4522,10 @@ void MainWindow::updateControls()
     {
         updateRecordButton();
         recordButton_->setEnabled(session_->recordingStatus().active
-            || (running && !timeLapsing && !finishingSession && !recordPending && !pending && !session_->sourceFinished()));
+            || (running && !timeLapsing && !finishingSession && !recordPending && !pending && !session_->sourceFinished() && !recordReserved()));
     }
     if (recordFramesSpinBox_)
-        recordFramesSpinBox_->setEnabled(!session_->recordingStatus().active && !recordPending && !timeLapsing && !finishingSession);
+        recordFramesSpinBox_->setEnabled(!session_->recordingStatus().active && !recordPending && !timeLapsing && !finishingSession && !recordReserved());
     ui_->injectFlashButton->setEnabled(running && !timeLapsing && !timeLapseFinalizing && synthetic_ != nullptr);
     ui_->injectFlashButton->setVisible(testingTools_ && syntheticSelected);
 

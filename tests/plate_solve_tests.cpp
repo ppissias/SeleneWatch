@@ -469,8 +469,6 @@ private slots:
         QVERIFY(button && button->isVisible() && !button->icon().isNull());
         if (!kPolarAlignmentEnabled)
         {
-            auto* action = window.findChild<QAction*>("polarAlignmentAction");
-            QVERIFY(action && !action->isEnabled() && action->toolTip().contains("still under test"));
             QVERIFY(!button->isEnabled() && button->toolTip().contains("still under test"));
             // It must also look switched off, unlike the tool beside it.
             const auto fill = [](QToolButton* b) { return b->grab().toImage().pixelColor(5, b->height() / 2); };
@@ -487,7 +485,6 @@ private slots:
             QVERIFY2(QToolTip::text().contains("still under test"), qPrintable(QToolTip::text()));
             QToolTip::hideText();
             button->click();
-            action->trigger();
             QTest::qWait(100);
             QVERIFY(!opened);
             poll.stop();

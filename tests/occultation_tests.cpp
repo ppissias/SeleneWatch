@@ -144,7 +144,12 @@ KnownStar chosen()
     star.neighbours.emplace();
     return star;
 }
-StarWatch::Solved solvedField(uint64_t index = 1) { return {frameOf(kField, index), {kRa, kDec, 2.0, 0, false}, Utc::now(), 1}; }
+StarWatch::Solved solvedField(bool drawn = true)
+{
+    const auto frame = frameOf(kField, 1);
+    frame->testSource = drawn;
+    return {frame, {kRa, kDec, 2.0, 0, false}, Utc::now(), 1};
+}
 
 QString contents(const QString& path)
 {
@@ -201,6 +206,8 @@ private slots:
     void aRunRecordsTheWholeTime();
     void aWaitingRecordingIsNotLostInSilence();
     void nothingIsRecordedWithoutItsNeeds();
+    void aDelayBelongsToItsSettings();
+    void aPictureOfAnotherCameraIsForgotten();
     void theDropIsInTheVideoAtItsTime();
 };
 
@@ -400,15 +407,11 @@ void OccultationTest::aRunRecordsTheWholeTime()
     watch.setStar({});
     watch.setTime({}, 1s, 1s);
     QVERIFY(watch.star() && watch.predicted() == predicted);
-    // The telescope may move meanwhile, and the recording waits again after it.
-    QVERIFY(watch.pause());
-    pass();
-    QVERIFY(!session.schedule() && watch.state() == OccultationWatch::State::Waiting);
-    watch.resume();
     QVERIFY(session.schedule() && session.schedule()->inPreview);
+    // Nobody else takes the recorder now: a short test would get the notes of the event.
+    QVERIFY(!session.requestRecording(true, 20));
 
     QTRY_VERIFY_WITH_TIMEOUT((pass(), watch.state() == OccultationWatch::State::Recording), 4000);
-    QVERIFY(!watch.pause());
     QTRY_COMPARE_WITH_TIMEOUT((pass(), finished.size()), 1, 40000);
     QCOMPARE(watch.state(), OccultationWatch::State::Done);
     QVERIFY2(watch.result().startsWith("The whole time was recorded"), qPrintable(watch.result()));
@@ -463,18 +466,81 @@ void OccultationTest::aWaitingRecordingIsNotLostInSilence()
     QCOMPARE(message.size(), 1);
     QVERIFY(message[0][0].toString().contains("Preview ended"));
     QCOMPARE(watch.state(), OccultationWatch::State::Off);
-    // Preview ended while the telescope moved.
-    session.setSource(source());
-    QTRY_VERIFY_WITH_TIMEOUT(session.finishingWork().isEmpty(), 5000);
-    QVERIFY2(session.start(error, Session::Mode::Preview), qPrintable(error));
-    QCOMPARE(watch.record(), QString());
-    QVERIFY(watch.pause());
-    session.stop();
-    watch.tick();
-    QCOMPARE(message.size(), 1); // Not before the end of the movement.
-    watch.resume();
-    QCOMPARE(message.size(), 2);
-    QCOMPARE(watch.state(), OccultationWatch::State::Off);
+}
+
+// Everything that can change the delay makes another line of the settings.
+void OccultationTest::aDelayBelongsToItsSettings()
+{
+    const auto frame = frameOf(kField, 1);
+    StreamInfo info;
+    info.roi = "x=320 y=240 width=200 height=160 at bin 1, SDK readback";
+    info.liveExposureSeconds = 0.05;
+    info.usbBandwidth = "30 (QHY USB traffic units)";
+    info.transferSpeed = "1 (QHY transfer-speed units)";
+    const QString line = cameraSettingsText(*frame, info, 300);
+    QCOMPARE(line, QString("200 x 160 pixels from x 320, y 240, Mono8, exposure 50.000 ms, gain 300, USB 30 (QHY USB traffic units), transfer speed 1 (QHY transfer-speed units)"));
+    const auto other = [&](const std::function<void(StreamInfo&)>& change) {
+        StreamInfo changed = info;
+        change(changed);
+        return cameraSettingsText(*frame, changed, 300) != line;
+    };
+    QVERIFY(other([](StreamInfo& i) { i.transferSpeed = "2 (QHY transfer-speed units)"; }));
+    QVERIFY(other([](StreamInfo& i) { i.roi = "x=320 y=480 width=200 height=160 at bin 1, SDK readback"; }));
+    QVERIFY(other([](StreamInfo& i) { i.usbBandwidth = "31 (QHY USB traffic units)"; }));
+    QVERIFY(other([](StreamInfo& i) { i.highSpeed = "1"; }));
+    QVERIFY(other([](StreamInfo& i) { i.liveExposureSeconds = 0.1; }));
+    QVERIFY(cameraSettingsText(*frame, info, 301) != line);
+    QCOMPARE(cameraSettingsText(*frame, {}, {}), QString("200 x 160 pixels, Mono8")); // A camera that tells nothing else.
+}
+
+// Practice with drawn stars, and then the sky: the drawn field is not that of the video.
+void OccultationTest::aPictureOfAnotherCameraIsForgotten()
+{
+    QTemporaryDir temp, noDatabase;
+    QObject context;
+    Session session(&context, temp.path(), {});
+    OccultationWatch watch(session);
+    watch.setStar(chosen());
+    uint64_t index = 1;
+    const auto show = [&](const QString& camera, bool drawn, bool live = true) {
+        const auto frame = frameOf(kField, ++index);
+        frame->testSource = drawn;
+        watch.addFrame(frame, false, {live ? camera : QString(), "gain 300", live});
+    };
+    const auto solve = [&](bool drawn) {
+        watch.mark(solvedField(drawn), noDatabase.path().toStdWString());
+        return QTest::qWaitFor([&] { return watch.stars().mark && !watch.stars().marking; }, 5000);
+    };
+    show("A camera", true);
+    QVERIFY(solve(true));
+    show("A camera", true);
+    show({}, false, false); // A recording that is played in between says nothing about the camera.
+    show("A camera", true);
+    QVERIFY(watch.stars().mark);
+    show("A camera", false); // The same name, but the sky.
+    QVERIFY(!watch.stars().mark && !watch.stars().solved);
+    QVERIFY(watch.star()); // The choice stays.
+    QVERIFY(solve(false));
+    show("A camera", false);
+    QVERIFY(watch.stars().mark);
+    show("Another camera", false);
+    QVERIFY(!watch.stars().mark);
+
+    // And the saved picture says by itself that it was drawn.
+    for (const bool drawn : {false, true})
+    {
+        OccultationNote note;
+        note.star = chosen();
+        auto field = frameOf(kField, 1);
+        field->testSource = drawn;
+        note.field = field;
+        note.solvedAt = Utc::from_time_t(1'798'000'000);
+        QDir(temp.path()).mkdir(drawn ? "drawn" : "sky");
+        QString problem;
+        QVERIFY2(saveOccultation(QDir(temp.path()).filePath(drawn ? "drawn" : "sky"), note, {}, true, problem), qPrintable(problem));
+    }
+    QVERIFY(QImage(temp.filePath("drawn/star_marked.png")) != QImage(temp.filePath("sky/star_marked.png")));
+    QCOMPARE(QImage(temp.filePath("drawn/star.png")), QImage(temp.filePath("sky/star.png")));
 }
 
 void OccultationTest::nothingIsRecordedWithoutItsNeeds()
@@ -514,9 +580,10 @@ void OccultationTest::theDropIsInTheVideoAtItsTime()
     settings.picture = SimulatedPicture::Stars;
     settings.focalLengthMm = 1000;
     settings.apertureMm = 200;
-    // An invented place in the Atlantic Ocean, and a mount that looks at 55 degrees north, high up.
-    constexpr double kLatitude = 50, kLongitude = -30;
-    const MountStance stance{greenwichSiderealDeg(Utc::now()) + kLongitude - 10, 55, kLongitude, false, Clock::now() - 1h};
+    // Always the same field, which has enough stars, 10 degrees past the meridian of an invented place.
+    constexpr double kLatitude = 50, kFieldRa = 10, kFieldDec = 55;
+    const double kLongitude = std::remainder(kFieldRa + 10 - greenwichSiderealDeg(Utc::now()), 360.0);
+    const MountStance stance{kFieldRa, kFieldDec, kLongitude, false, Clock::now() - 1h};
     SimulatedSky sky(nullptr);
     sky.setSettings(settings);
     sky.setCatalogue(database);

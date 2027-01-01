@@ -2,6 +2,7 @@
 
 #include "core/frame.h"
 #include "core/known_star.h"
+#include "core/stream_info.h"
 #include "recording/frame_timing.h"
 #include "sky/plate_solve.h"
 
@@ -24,6 +25,10 @@ struct CameraDelay
     QString measured; // The date.
     bool operator==(const CameraDelay&) const = default;
 };
+
+// Everything about the camera on which its delay can depend, in one line: to show it, and to see
+// later whether a measured delay belongs to other settings. What a camera does not tell is left out.
+[[nodiscard]] QString cameraSettingsText(const Frame& frame, const StreamInfo& info, std::optional<double> gain);
 
 // Feature-144: what is known about the recording of an occultation, for occultation.txt and
 // the two pictures beside recording.ser. It only tells. The video, its times and frames.txt

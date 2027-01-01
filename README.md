@@ -254,13 +254,13 @@ It was tested in software and with simulated stations, not yet with separate tel
 
 ## Asteroid occultations
 
-When an asteroid hides a star for some seconds, **Session → Asteroid occultation…** helps you to record it. Type the star of the prediction. SeleneWatch finds it in the picture, shows its name, measures whether the exposure suits it, and records the minutes around the predicted time. Beside the video it notes how far the clock was off, so that other programs can measure the event. It was tried with drawn stars, not yet with a real one. [Asteroid occultations](MANUAL.md#asteroid-occultations)
+When an asteroid hides a star for some seconds, **Occultation** in the **Tools** bar helps you to record it. Type the star of the prediction. SeleneWatch finds it in the picture, shows its name, measures whether the exposure suits it, and records the minutes around the predicted time. Beside the video it notes how far the clock was off, so that other programs can measure the event. It was tried with drawn stars, not yet with a real one. [Asteroid occultations](MANUAL.md#asteroid-occultations)
 
 ---
 
 ## Surface-feature and planetary guiding
 
-**Polar alignment assistant: still under test.** The **Polar alignment** button in the top **Tools** bar and **Session → Polar alignment…** are switched off in this release, because the assistant has not been tried on a real mount yet. It will solve star fields at three positions of the mount, find where the mount's axis points, and guide you while you turn the knobs. A mount that stands up to 15° off is no problem: then you turn the tripod first. The manual [describes it](MANUAL.md#polar-alignment-assistant), and how to [practise it indoors](MANUAL.md#practise-a-polar-alignment) with drawn stars and a mount simulator.
+**Polar alignment assistant: still under test.** The **Polar alignment** button in the top **Tools** bar is switched off in this release, because the assistant has not been tried on a real mount yet. It will solve star fields at three positions of the mount, find where the mount's axis points, and guide you while you turn the knobs. A mount that stands up to 15° off is no problem: then you turn the tripod first. The manual [describes it](MANUAL.md#polar-alignment-assistant), and how to [practise it indoors](MANUAL.md#practise-a-polar-alignment) with drawn stars and a mount simulator.
 
 **Go to the Moon or a planet: still under test.** The button **Go to…** solves the stars where the telescope looks, warns you, tells the mount where it is, and slews to the Moon, Jupiter, Saturn, Uranus or Neptune, or to the star of an asteroid occultation. Then it solves again and corrects until the target is near the middle. A large **STOP** is in reach the whole time. It too is switched off for real mounts until it has been tried on one, and it can be [practised indoors](MANUAL.md#go-to-the-moon-or-a-planet).
 

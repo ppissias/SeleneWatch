@@ -6,6 +6,7 @@
 #include "sky/star_lookup.h"
 
 #include <QtCore/QDir>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QSaveFile>
 #include <QtCore/QTextStream>
 #include <QtGui/QImage>
@@ -35,6 +36,22 @@ std::optional<double> clockOffset(const OccultationNote& note)
 }
 
 } // namespace
+
+QString cameraSettingsText(const Frame& frame, const StreamInfo& info, std::optional<double> gain)
+{
+    QStringList parts{QString("%1 x %2 pixels").arg(frame.width).arg(frame.height)};
+    // The rows are read one after the other, so the place of the region counts as well as its size.
+    if (const auto at = QRegularExpression("^x=(\\d+) y=(\\d+) ").match(QString::fromStdString(info.roi)); at.hasMatch())
+        parts.back() += QString(" from x %1, y %2").arg(at.captured(1), at.captured(2));
+    parts << QString::fromLatin1(pixelFormatName(frame.format));
+    if (!info.binning.empty()) parts << "binning " + QString::fromStdString(info.binning);
+    if (info.liveExposureSeconds > 0) parts << QString("exposure %1 ms").arg(1000 * info.liveExposureSeconds, 0, 'f', 3);
+    if (gain) parts << QString("gain %1").arg(*gain);
+    if (!info.usbBandwidth.empty()) parts << "USB " + QString::fromStdString(info.usbBandwidth);
+    if (!info.highSpeed.empty()) parts << "high speed " + QString::fromStdString(info.highSpeed);
+    if (!info.transferSpeed.empty()) parts << "transfer speed " + QString::fromStdString(info.transferSpeed);
+    return parts.join(", ");
+}
 
 std::optional<double> TimeTerms::sumMs() const
 {
@@ -175,7 +192,7 @@ bool saveOccultation(const QString& folder, const OccultationNote& note, const R
         painter.setFont(font);
         painter.setPen(QColor(230, 236, 245));
         const QString caption = QString("%1%2 UTC, exposure %3 ms. %4 Stretched for display.")
-            .arg(note.test ? "SIMULATED. " : "", utcText(note.solvedAt).left(19).replace('T', ' ')).arg(1000 * note.solvedExposure, 0, 'f', 0)
+            .arg(note.test || note.field->testSource ? "SIMULATED. " : "", utcText(note.solvedAt).left(19).replace('T', ' ')).arg(1000 * note.solvedExposure, 0, 'f', 0)
             .arg(note.identified ? "" : "Calculated place.").simplified();
         painter.drawText(inside.adjusted(8 * unit, 0, -8 * unit, -6 * unit), Qt::AlignLeft | Qt::AlignBottom, caption);
     }

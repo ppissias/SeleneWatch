@@ -93,7 +93,7 @@ bool MainWindow::beginMonitoring()
     // It would reopen the camera, and with that Preview its recording would be gone.
     if (occultation_->locked())
     {
-        showMessage("The recording of an occultation is switched on. Cancel it in Session → Asteroid occultation… before you start monitoring.", 10000);
+        showMessage("The recording of an occultation is switched on. Cancel it under Occultation in the Tools bar before you start monitoring.", 10000);
         openOccultation();
         return false;
     }
