@@ -9,7 +9,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Active development | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Validate the polar alignment assistant on hardware. Until then it is switched off in releases ([Feature-116](implemented%20features.md#feature-116--stabilization-on-from-the-start-polar-alignment-switched-off-and-missing-credits)). Moon pointing remains open. |
 | Known issues | [Feature-95 — Two measurements left](#feature-95--two-measurements-left) | The code review of 22 December 2026 is done and [in the history](implemented%20features.md#feature-95--code-review-22-december-2026). `M1`, positions that may drift during a long watch, and `M3`, the mask over bright ground, are to be measured before anything is changed. |
 | Known issues | [Feature-123 — Code review (27 December 2026)](#feature-123--code-review-27-december-2026) | Twenty findings from reviewing Features 96–122 and the code around them. Built: 1, 3, 6, 8, 9, 10, 12, 17, 18, 19, 20 and the privacy sentence of 16. Fixes 2, 5a, 7, 11, 13 to 15 and the rest of 16 come after 2026.12-04. [What was decided](#third-review-and-decisions-27-december-2026) |
-| Known issues | [Feature-146 — Design review (1 January 2027)](#feature-146--design-review-1-january-2027) | **Open for decision.** Six findings on SER timing, recording completeness, test marks, the last faint find, sky tracing memory and solver settings. Five reproduced, one found by inspection. |
+| Known issues | [Feature-146 — Design review (1 January 2027)](#feature-146--design-review-1-january-2027) | **Built:** five of six findings (recording completeness, test marks in time-lapses, clips of faint finds on a slow disk, memory of the sky tracer, Flashes solver setting). Wrong times of an interrupted recording are set aside as an edge case. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Keep the Moon in the picture on alt-azimuth mounts with small, checked GoTos of at most 2 arc-minutes. Waiting for a tester; the first step measures how precisely such a mount moves. |
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Built with [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch): the prompt for a question. Proposal: commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
 | Future enhancements | [Feature-136 — Export a flash candidate for the LIF website](#feature-136--export-a-flash-candidate-for-the-lif-website) | **Proposed.** Review one candidate in SeleneWatch and save its original frames, pictures, analysis and LIF form data in a ZIP for manual upload. Confirm the import rules with LIF. |
@@ -2631,6 +2631,8 @@ Ending, group watch, settings and privacy are not affected.
 
 ## Feature-146 — Design review (1 January 2027)
 
+**Decided and built on 1 January 2027,** except finding 1: see [the decisions](#second-review-and-decisions-of-the-maintainer-1-january-2027) and [what was built](#what-was-built-for-feature-146-1-january-2027). The review itself follows unchanged.
+
 **Open for the maintainer's decision.** OpenAI Codex reviewed the C++ application at [`f114f15`](https://github.com/ppissias/SeleneWatch/tree/f114f150b34dcd343aee3d1be7d6ac529a228944). Five findings were reproduced in temporary tests. The sixth was found by inspection. No fixes have been made as part of this review.
 
 ### How it fits
@@ -2773,6 +2775,56 @@ The existing Debug executables gave the following results, including setup and c
 | `ser` | 19 | 0 | 0 |
 
 The five probes used temporary output and the existing Debug core library. The ledger failure and the storage delay were injected in local source copies. No production files or observer output were changed by the probes. The review covered selected C++ paths. It did not cover every module, the Go server, the Python client, a fresh full build, the desktop regression suite, physical equipment, a real drive failure or a power interruption.
+
+### Second review and decisions of the maintainer (1 January 2027)
+
+Claude checked the six findings against the code, in tests and with finished recordings. All six are right. None needs a new class or a new way of doing things: each place had left a pattern that the project already uses. The maintainer decided:
+
+| Finding | Seen in the second review | Decision |
+| --- | --- | --- |
+| 1. Interrupted recording | Reproduced with a picture of 1280 × 960: the times came from pixels. It needs an interruption or a replay during the recording, and `frames.txt` still has the exact times. | **Not now**, an edge case. It is in the list [Not now](implemented%20features.md#not-now), with a simpler fix. |
+| 2. Empty frame log | Right. It also happened in the middle of a recording: the video then ended without its table of times. | Build it |
+| 3. Lost test mark | Right. The files of a simulated camera show it only by the camera's name. | Build the simpler fix: mark the stacks, the log and the exported SER, and nothing more |
+| 4. Last faint find | Right, and it can also happen during a watch. When a sleeping disk needs longer than the frames stay in memory, the clip is lost as `left_memory`. In the maintainer's watches so far, all 32 faint finds have their clip. | Build it: ask for the clip before writing, and wait for the search when a recording ends |
+| 5. Memory of the sky tracer | Right: 1.2 MB for the mask at 1280 × 960 and 9.0 MB at 3008 × 3008. | Build it |
+| 6. Flashes solver | Right. Nothing was sent that should not be. | Build it |
+
+**One more place, left as it is.** The maps of the faint search are not counted towards the **RAM ceiling** either. By calculation they take 18 MB at 1280 × 960, 35 MB at 1936 × 1216, 97 MB at 3096 × 2080 and 136 MB at 3008 × 3008. If they were counted, the search could switch itself off with a small ceiling, and finds would be lost to keep a number exact. Count them only together with an answer to that.
+
+### What was built for Feature-146 (1 January 2027)
+
+**A recording says complete only when all its files are (finding 2).**
+
+- `RecordingWriter` checks each line of `frames.txt`. At the first one that cannot be written, the recording ends by itself with "write error", as it does for the video. The frames already taken are still saved, and the video gets its table of times.
+- `recording.txt` then has `frame_log: failed, lines are missing in frames.txt` and no `complete: yes`. The window and `session.txt` name the file that is incomplete, also when `recording.txt` itself cannot be written.
+
+**Time-lapses made from test frames say so (finding 3).**
+
+- `isTestFrame` travels with the frames that are kept for a stack. One such frame marks the stack: `TESTDATA = 'yes'` in the FITS file and `contains_test_signal=yes` in its line of `timelapse.txt`. This does not depend on the raw bursts being saved.
+- The mark stays when stacks are rebuilt from raw SER, processed again or joined from two exposures. The exported `timelapse.ser` is marked as test data when one of its pictures is.
+- Videos in MP4 and GIF, pictures and the report got nothing. Stacks saved before this have no mark, and none is guessed from a name.
+
+**A faint find asks for its clip before anything is written (finding 4).**
+
+- `FaintFlashWatch` counts its finds and asks for their clips first, and then writes the strip and `faint.txt`. A disk that sleeps or is busy no longer costs a find its clip during a watch.
+- When a recording ends or starts again from the beginning, the session waits until the search is done. Nothing is lost by waiting there.
+- **What remains.** With a live camera, **Stop** still waits at most one second, so that no frame and no click is held up. A flash in the last second or two can miss its clip if the disk hangs on an earlier find at that very moment. The list still has it, with `watch_ended`.
+
+**The sky tracer counts towards the RAM ceiling (finding 5).** The mask and the working buffers of `traceStreaks` use the budget of the clip's frames. Without room, the clip is saved as always and `event.txt` says `streak_traces: not looked for; the RAM ceiling left no room for it`. The sky is never traced without the mask.
+
+**The Flashes solver is saved through `settings/watch_settings` (finding 6),** under the same key and with the same values. Anything else reads as **Local only**. The type `LunarAtlasSolverMode` moved to `core/`, because `settings` may not use `display`. The Lunar Atlas keeps its own choice.
+
+**How it was tested.** Each fix has its own test. The tests for findings 2 and 4 were also run with the old code, and failed there.
+
+| Finding | Tests |
+| --- | --- |
+| 2 | `aRecordingWithoutItsLogsIsNotComplete`: a healthy disk, a locked `frames.txt`, a locked `recording.txt` |
+| 3 | `aTestFrameMarksItsStackTheLogAndTheVideo`: real frames, a test source with and without raw bursts, and a flash drawn into one frame of the second stack, each also processed, and rebuilt where there are raw bursts; and the two exposures of the simulated camera, joined |
+| 4 | `aFindAsksForItsClipBeforeItIsWritten`, and three new rows of `aFlashJustBeforeTheEndHasItsClip` with a slow disk |
+| 5 | `tracingStaysWithinTheRamCeiling`: with room, without room, and nothing left behind |
+| 6 | `theFlashesSolverStaysLocalUnlessChosen`, in the registry and in an `.ini` |
+
+**Result.** All 60 suites ran in Release. 58 passed at once. Two stopped at the tests, not at the program: the new settings test lacked its rows, and an older time-lapse test expected a log line without the new mark, although its frames are test frames. Both were corrected, and both suites then passed in full. In Debug, the six suites that cover the changed code passed: `faint_flashes`, `session_record`, `sky_extras`, `timelapse`, `watch_settings` and `dependency_rules`. The slow and the failing disk were simulated. A real sleeping disk, and a night with a camera, have not been tried.
 
 ## Ideas not yet proposed
 

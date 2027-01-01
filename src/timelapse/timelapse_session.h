@@ -201,6 +201,7 @@ private:
         bool longExposure{false};
         double exposureSeconds{0};
         uint64_t wrongExposure{0};
+        bool testData{false};
     };
 
     void workerLoop(std::stop_token stopToken);

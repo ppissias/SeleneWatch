@@ -102,6 +102,8 @@ struct RecordingWriter::Open
     QFile noteFile;
     QFile guidingFile; // Made with its first line.
     bool guidingFailed{false};
+    // Lines are missing there. The recording ends, and its video is still finished.
+    bool framesFailed{false}, noteFailed{false};
     FrameTimingMeter timing;
     uint64_t position{0};
     std::optional<uint64_t> lastIndex;
@@ -301,8 +303,8 @@ void RecordingWriter::run(std::stop_token stopToken)
             QString error;
             const bool serDone = !open->failed && open->ser && open->ser->frames() > 0 && open->ser->finish(error)
                 && open->serFile.flush();
-            failed = failed || !serDone;
             open->serFile.close();
+            if (!open->framesFile.flush()) open->framesFailed = true;
             open->framesFile.close();
             bool atlasSaved = false;
             QString atlasError;
@@ -336,11 +338,14 @@ void RecordingWriter::run(std::stop_token stopToken)
                 else if (open->start.lunarAtlas && !atlasError.isEmpty())
                     out << "lunar_atlas_export: failed: " << atlasError << "\n";
                 if (!serDone) out << "ser_finish: failed" << (error.isEmpty() ? QString() : QString(": %1").arg(error)) << "\n";
+                if (open->framesFailed) out << "frame_log: failed, lines are missing in frames.txt\n";
                 // The completion marker: a recording without it is partial.
-                if (serDone) out << "complete: yes\n";
+                if (serDone && !open->framesFailed && !open->noteFailed) out << "complete: yes\n";
                 out.flush();
+                if (out.status() != QTextStream::Ok || !open->noteFile.flush()) open->noteFailed = true;
                 open->noteFile.close();
             }
+            failed = failed || !serDone || open->framesFailed || open->noteFailed;
             ended.lunarAtlasSaved = atlasSaved;
             if (!atlasSaved && !skipReason.empty())
                 ended.lunarAtlasSkipReason = skipReason;
@@ -349,6 +354,8 @@ void RecordingWriter::run(std::stop_token stopToken)
         ended.failed = failed;
         if (open)
         {
+            if (open->framesFailed) ended.endReason += "; frames.txt is incomplete";
+            if (open->noteFailed) ended.endReason += "; recording.txt is incomplete";
             ended.sessionMode = open->start.sessionMode;
             ended.parentFolder = open->start.folder;
             ended.name = open->folder.isEmpty() ? QString() : QDir(open->folder).dirName();
@@ -487,7 +494,7 @@ void RecordingWriter::run(std::stop_token stopToken)
             if (!first.timestampKnown)
                 out << "ser_timestamps: relative intervals anchored at recorded_at_utc (capture UTC unknown)\n";
             out.flush();
-            open->noteFile.flush();
+            open->noteFailed = out.status() != QTextStream::Ok || !open->noteFile.flush();
             open->firstInterval = first.intervalTime();
             if (first.timestampKnown) open->firstTime = first.timestamp;
             open->lastTimestampKnown = first.timestampKnown;
@@ -548,6 +555,8 @@ void RecordingWriter::run(std::stop_token stopToken)
         if (frame.sourceDroppedFrames) lines << " sdk_dropped_frames=" << *frame.sourceDroppedFrames;
         lines << "\n";
         lines.flush();
+        if (lines.status() != QTextStream::Ok && !std::exchange(open->framesFailed, true))
+            endItself(open->generation, "write error");
         open->timing.add(frame);
         ++open->position;
         open->lastIndex = frame.frameIndex;
@@ -572,7 +581,7 @@ void RecordingWriter::run(std::stop_token stopToken)
         if (now >= open->nextUpdate)
         {
             open->nextUpdate = now + kUpdateInterval;
-            if (!open->ser->updateCount(error) || !open->serFile.flush() || !open->framesFile.flush())
+            if (!open->ser->updateCount(error) || !open->serFile.flush())
             {
                 open->failed = true;
                 endItself(open->generation, QString("write error: %1").arg(error.isEmpty() ? "flush failed" : error).toStdString());

@@ -6,6 +6,7 @@
 // Widgets or Qt Network dependencies.
 
 #include "core/frame.h"
+#include "core/lunar_solver_mode.h"
 
 #include <QtCore/QByteArray>
 #include <QtCore/QPointF>
@@ -29,14 +30,6 @@ enum class LunarFeatureKind
     Mare,
     MountainOrValley,
     LandingSite
-};
-
-// Solver backend choice shared by Lunar Atlas and Flashes coordinate solving.
-enum class LunarAtlasSolverMode
-{
-    LocalOffline,
-    LocalWithSkySolverFallback,
-    SkySolverOnline
 };
 
 // One public-domain IAU/USGS lunar feature or historic landing site.

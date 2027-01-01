@@ -248,6 +248,7 @@ RawBurstFrame scoreRawBurstFrame(const Frame& raw,
     out.alignment = raw.alignment;
     out.bayer = raw.bayer;
     out.rawMaxAdu = maxCode;
+    out.test = isTestFrame(raw);
 
     // Fast sharpness scoring on the quality ROI without debayering or full-frame float copy.
     QRect qRoi(0, 0, crop.width(), crop.height());
@@ -365,6 +366,7 @@ BurstStackResult stackBurst(const std::vector<RawBurstFrame>& kept,
     const int w = first.width, h = first.height;
     const int ch = (first.format == PixelFormat::RGB888 || first.bayer != BayerPattern::None) ? 3 : 1;
     const double rawMaxAdu = first.rawMaxAdu;
+    const bool test = std::any_of(kept.begin(), kept.end(), [](const RawBurstFrame& frame) { return frame.test; });
     const auto matOf = [&](size_t i) { return rawBurstFrameToMat(kept[i]); };
     if (w <= 0 || h <= 0)
     {
@@ -382,6 +384,7 @@ BurstStackResult stackBurst(const std::vector<RawBurstFrame>& kept,
         cv::min(frame, 1.0f, frame);
         result.stack = matToFits(frame);
         result.stack.meta.rawMaxAdu = rawMaxAdu;
+        result.stack.meta.testData = test;
         result.validOverlap = QRect(0, 0, w, h);
         result.ok = true;
         return result;
@@ -590,6 +593,7 @@ BurstStackResult stackBurst(const std::vector<RawBurstFrame>& kept,
 
     result.stack = matToFits(mean);
     result.stack.meta.rawMaxAdu = rawMaxAdu;
+    result.stack.meta.testData = test;
     result.validOverlap = validShiftOverlap(w, h, minDx, maxDx, minDy, maxDy);
     result.ok = true;
     return result;
@@ -3201,6 +3205,7 @@ Frame fitsToSerFrame(const FitsImage& image,
     const auto epoch = std::chrono::system_clock::time_point{};
     out.timestampKnown = image.meta.dateObs != epoch;
     if (out.timestampKnown) out.timestamp = image.meta.dateObs;
+    out.testSource = image.meta.testData;
 
     if (image.channels == 3)
     {

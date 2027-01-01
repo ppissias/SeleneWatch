@@ -575,6 +575,11 @@ std::optional<StreakTraces> tracesIn(const EventClip& clip, const OverviewReques
     request.ignoreMarginPixels = settings.ignoreMarginPixels;
     request.minNoiseAdu = settings.minNoiseAdu;
     try { return traceStreaks(clip.frames, request); }
+    catch (const MemoryLimitError&)
+    {
+        nothing.notLookedFor = "the RAM ceiling left no room for it";
+        return nothing;
+    }
     catch (const std::exception& ex)
     {
         nothing.notLookedFor = QString("it failed: %1").arg(QString::fromUtf8(ex.what()));

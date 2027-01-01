@@ -312,6 +312,8 @@ public:
     void logAutoTune(const QString& lines);
     // Tests: the recording writer's drive query and pace.
     [[nodiscard]] RecordingWriter& recordingWriter() { return recorder_; }
+    // Tests: the faint search's pace.
+    [[nodiscard]] FaintFlashWatch& faintWatch() { return faintWatch_; }
 
     // Feature-18 time-lapse mode. Starts from Preview (or starts Preview if
     // Stopped). The optional detector settings belong to the Moon shadows watch.
@@ -371,8 +373,9 @@ private:
     // The observer's Save now, and the clips that the faint search asks for (Feature-104).
     void applySaveRequests();
     // The end of a watch, or a break in its frames. The faint search decides
-    // about its last spots first, so that they get their clips too.
-    void finishClips(const std::string& reason);
+    // about its last spots first, so that they get their clips too. Without a
+    // limit only where no camera's frame and no window waits for it.
+    void finishClips(const std::string& reason, std::optional<std::chrono::milliseconds> limit = std::chrono::seconds{1});
     void warnAboutFaintSearchMemory();
     // True when a clip of the faint search has this flash, and now serves the event.
     bool useFaintClip(const EventClip& recovered);

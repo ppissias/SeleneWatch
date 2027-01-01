@@ -1823,11 +1823,11 @@ Light from the Moon passes through moving air and the telescope, so a point of l
     agent/                           made for your own AI agent (when used); you can delete it at any time
         pictures/                    pictures of the live image that it looked at
         trials/                      its trials: one folder for each, like a watch or a time-lapse
-    recordings/<UTC>/                recordings made in Preview (`recording.ser`, `frames.txt`, `recording.txt`; plus, when a mount is connected, `guiding.txt` with the state of the guiding at the start and every guide pulse sent during the recording; plus `occultation.txt`, `star.png` and `star_marked.png` for an [asteroid occultation](#asteroid-occultations); plus `lunar_atlas_overlay.png`, `lunar_atlas.txt`, `lunar_atlas.json` when recorded in Lunar Atlas with an active solve). Replaying an undated file names the folder with the current UTC time (`recorded_at_utc`), keeps the source frame intervals in `recording.ser` anchored at save time, and records capture UTC as `unknown` in `recording.txt`.
+    recordings/<UTC>/                recordings made in Preview (`recording.ser`, `frames.txt`, `recording.txt`; plus, when a mount is connected, `guiding.txt` with the state of the guiding at the start and every guide pulse sent during the recording; plus `occultation.txt`, `star.png` and `star_marked.png` for an [asteroid occultation](#asteroid-occultations); plus `lunar_atlas_overlay.png`, `lunar_atlas.txt`, `lunar_atlas.json` when recorded in Lunar Atlas with an active solve). Replaying an undated file names the folder with the current UTC time (`recorded_at_utc`), keeps the source frame intervals in `recording.ser` anchored at save time, and records capture UTC as `unknown` in `recording.txt`. The last line of `recording.txt` is `complete: yes` only when the video, `frames.txt` and `recording.txt` were all written. If the frame list fails, the recording ends, and the video is kept.
     timelapses/<UTC start>/
-        stacks/                      each stack, as 32-bit FITS
+        stacks/                      each stack, as 32-bit FITS (`TESTDATA` in the header when test frames are in it)
         stacks_long/                 the stacks with the long exposure, when there are two exposures
-        timelapse.txt                capture settings, stacks, skipped bursts, and why capture ended
+        timelapse.txt                capture settings, stacks, skipped bursts, and why capture ended; a stack made from test frames has `contains_test_signal=yes`
         sharpening_profile.json     valid overlap and initial processing settings
         raw/                         optional lossless SER bursts
         sharpened_<profile>_<UTC>/   new folder for each processing run
@@ -1939,7 +1939,7 @@ With the simulated stars and a mount simulator you can go through the whole [pol
 - **The button stays grey** without the testing tools, with **Picture: Moon**, with a real camera, or when a real mount or SeleneWatch's own **Simulated mount** is chosen. Its tooltip says what is missing.
 - **It cannot show** how a real mount, its driver, its cables and its knobs behave. The assistant for real mounts therefore stays switched off.
 
-Every file made with this camera says that it is test data.
+Every file made with this camera says that it is test data, also the stacks of a time-lapse and the `timelapse.ser` made from them.
 
 ---
 

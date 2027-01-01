@@ -757,6 +757,7 @@ void SimulatedCameraTest::twoExposuresOfASmallDiskWhileGuiding()
         QCOMPARE(from.size(), 1);
         QVERIFY2(readFitsFloat(finished->sessionDir + "/stacks/" + from.front(), own, error), qPrintable(error));
         QCOMPARE(QSize(joined.width, joined.height), QSize(own.width, own.height));
+        QVERIFY(own.meta.testData && joined.meta.testData); // Feature-146
         const auto measure = [](const FitsImage& image, QRect area) {
             double sum = 0, squares = 0;
             for (int y = area.top(); y <= area.bottom(); ++y)

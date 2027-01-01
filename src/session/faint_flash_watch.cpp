@@ -244,7 +244,7 @@ void FaintFlashWatch::run(std::stop_token stop)
             {
                 if (search_)
                 {
-                    write(search_->finish());
+                    take(search_->finish());
                     search_->restart();
                 }
             }
@@ -276,7 +276,7 @@ void FaintFlashWatch::begin(const Begin& job)
     diskReserveBytes_ = job.diskReserveBytes;
     settings_ = job.settings;
     leftOutChanged_ = false;
-    written_ = 0;
+    found_ = 0;
     unanswered_.clear();
     search_.emplace(job.settings);
     if (!ensureOutputFolder(folder_)) { stopSearching("Could not create " + folder_); return; }
@@ -309,15 +309,37 @@ void FaintFlashWatch::search(const Offered& offered)
         std::lock_guard lock(mutex_);
         status_.searched = search_->counts().searched;
     }
-    if (!decided.empty()) write(decided);
+    take(decided);
 }
 
-void FaintFlashWatch::write(const std::vector<FaintFlash>& decided)
+// The clips are asked for before anything is written. Their frames are in
+// memory for a few seconds only, and a disk that sleeps needs longer to wake up.
+void FaintFlashWatch::take(const std::vector<FaintFlash>& decided)
 {
-    for (const FaintFlash& flash : decided)
+    std::vector<std::pair<int, const FaintFlash*>> finds;
     {
-        if (flash.verdict != FaintVerdict::Possible) continue;
-        const int id = ++written_;
+        std::lock_guard lock(mutex_);
+        for (const FaintFlash& flash : decided)
+        {
+            if (flash.verdict != FaintVerdict::Possible) continue;
+            const int id = ++found_;
+            finds.emplace_back(id, &flash);
+            unanswered_.push_back(id);
+            ++status_.possible;
+            clipRequests_.push_back({id, flash.frameIndex, flash.timestamp, flash.x, flash.y, flash.score, flash.framesSummed,
+                flash.heightAdu, flash.backgroundAdu, flash.widthPixels, flash.framesLit, flash.litBefore, flash.endedAfter,
+                readingsAround(flash), flash.searchWidthPixels, flash.firstLitFrame, flash.lastLitFrame});
+        }
+    }
+    if (!finds.empty()) write(finds);
+}
+
+void FaintFlashWatch::write(const std::vector<std::pair<int, const FaintFlash*>>& finds)
+{
+    for (const auto& [id, find] : finds)
+    {
+        if (const auto delay = writeDelay_.load(); delay.count() > 0) std::this_thread::sleep_for(delay);
+        const FaintFlash& flash = *find;
         const QString name = idText(id);
         QString picture;
         QStorageInfo storage(folder_);
@@ -341,12 +363,6 @@ void FaintFlashWatch::write(const std::vector<FaintFlash>& decided)
             stopSearching("Could not write faint.txt.");
             return;
         }
-        unanswered_.push_back(id);
-        std::lock_guard lock(mutex_);
-        ++status_.possible;
-        clipRequests_.push_back({id, flash.frameIndex, flash.timestamp, flash.x, flash.y, flash.score, flash.framesSummed,
-            flash.heightAdu, flash.backgroundAdu, flash.widthPixels, flash.framesLit, flash.litBefore, flash.endedAfter,
-            readingsAround(flash), flash.searchWidthPixels, flash.firstLitFrame, flash.lastLitFrame});
     }
 }
 
@@ -381,7 +397,7 @@ void FaintFlashWatch::end(const QString& reason)
 {
     if (search_)
     {
-        write(search_->finish());
+        take(search_->finish());
         // Nobody takes these requests any more.
         for (const int id : std::exchange(unanswered_, {})) withoutClip(id, "watch_ended");
         const FaintFlashSearch::Counts& c = search_->counts();

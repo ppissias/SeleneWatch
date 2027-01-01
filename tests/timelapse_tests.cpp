@@ -446,6 +446,8 @@ private slots:
     void captureLogNamesTheAreasAndTheRawFiles();
     void burstTilesFallBackAndSaySo();
     void rawRecordingsGiveTheSameStacksAgain();
+    void aTestFrameMarksItsStackTheLogAndTheVideo_data();
+    void aTestFrameMarksItsStackTheLogAndTheVideo();
     void rejectedBurstReplacementPreservesOldFrame();
     void memoryRefusedBurstsAreLogged_data();
     void memoryRefusedBurstsAreLogged();
@@ -3299,7 +3301,8 @@ void TimelapseTests::captureLogNamesTheAreasAndTheRawFiles()
     const QString log = readTextFile(output.filePath("timelapse.txt"));
     QVERIFY2(log.contains("crop_roi: x=20 y=10 width=44 height=40 in frame pixels\n"), qPrintable(log));
     QVERIFY2(log.contains("lock_region: none\n"), qPrintable(log));
-    QVERIFY2(log.contains("period=0 raw_ser=" + raw.first() + "\n"), qPrintable(log));
+    // The drawn frames are test frames.
+    QVERIFY2(log.contains("period=0 raw_ser=" + raw.first() + " contains_test_signal=yes\n"), qPrintable(log));
 }
 
 // Feature-96: too little time or memory costs the tiles, never a frame or a stack.
@@ -3343,6 +3346,82 @@ void TimelapseTests::burstTilesFallBackAndSaySo()
         QCOMPARE(meta.burstAlignment, std::string(c == Fits ? "tiles" : "single shift"));
         QCOMPARE(meta.burstPoints > 0, c == Fits);
     }
+}
+
+// Feature-146: what was made from test frames still says so when it is opened alone.
+void TimelapseTests::aTestFrameMarksItsStackTheLogAndTheVideo_data()
+{
+    QTest::addColumn<bool>("source");
+    QTest::addColumn<bool>("flash");
+    QTest::addColumn<bool>("saveRaw");
+    QTest::newRow("real") << false << false << true;
+    QTest::newRow("a test source") << true << false << true;
+    QTest::newRow("a test source, raw frames not saved") << true << false << false;
+    QTest::newRow("a flash drawn into one frame of the second stack") << false << true << true;
+}
+
+void TimelapseTests::aTestFrameMarksItsStackTheLogAndTheVideo()
+{
+    QFETCH(bool, source);
+    QFETCH(bool, flash);
+    QFETCH(bool, saveRaw);
+    QTemporaryDir tmp;
+    const int w = 240, h = 200;
+    const auto field = makeLunarCraterField(w, h);
+    QObject ctx;
+    TimelapseSession::Config cfg;
+    cfg.timelapsesRoot = tmp.path();
+    cfg.settings = quickSettings();
+    cfg.settings.saveRawSer = saveRaw;
+    cfg.stream.playback = "marked.ser";
+    TimelapseSession session(&ctx, cfg);
+    uint64_t index = 0;
+    for (const int period : {0, 1})
+    {
+        for (int i = 0; i < 9; ++i, ++index)
+        {
+            auto frame = std::make_shared<Frame>(*makeMono8Frame(w, h, field, index, utcPoint(2 * period + (i == 8), i == 8 ? 500 : i * 50)));
+            frame->testSource = source;
+            frame->syntheticFlash = flash && period == 1 && i == 3;
+            session.onFrame(frame);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(session.status().stacksCompleted, period + 1, 10000);
+    }
+    session.stop("done");
+    session.waitFinished();
+
+    const auto check = [&](const QString& folder) {
+        const QDir made(folder);
+        const QStringList stacks = QDir(made.filePath("stacks")).entryList({"*.fits"}, QDir::Files, QDir::Name);
+        QCOMPARE(stacks.size(), 2);
+        const QStringList lines = readTextFile(made.filePath("timelapse.txt")).split('\n').filter(QRegularExpression("^stack: "));
+        QCOMPARE(lines.size(), 2);
+        for (int i = 0; i < 2; ++i)
+        {
+            const bool test = source || (flash && i == 1);
+            FitsImage stack;
+            QString error;
+            QVERIFY2(readFitsFloat(made.filePath("stacks/" + stacks[i]), stack, error), qPrintable(error));
+            QCOMPARE(stack.meta.testData, test);
+            QCOMPARE(lines[i].contains(" contains_test_signal=yes"), test);
+        }
+        VideoToneSettings tone = defaultTimelapseTone(cfg.settings.preset);
+        tone.writeMp4 = false;
+        tone.writeSer = true;
+        QString processed;
+        const auto rendered = resharpenTimelapseSession(made.path(), {}, sharpeningForPreset(SharpeningPreset::Off), tone, false, processed);
+        QVERIFY2(rendered.ok, qPrintable(rendered.error));
+        SerReader video;
+        std::string error;
+        QVERIFY2(video.open(std::filesystem::path(rendered.serPath.toStdWString()), 12.0, error), error.c_str());
+        QCOMPARE(video.frameCount(), 2);
+        QCOMPARE(video.isTestData(), source || flash);
+    };
+    check(session.sessionDir());
+    if (QTest::currentTestFailed() || !saveRaw) return;
+    const RawRebuildResult again = rebuildStacksFromRaw(session.sessionDir(), false);
+    QVERIFY2(again.ok, qPrintable(again.error));
+    check(again.folder);
 }
 
 // Feature-96: the same frames, crop and areas give the same stacks. Stack and

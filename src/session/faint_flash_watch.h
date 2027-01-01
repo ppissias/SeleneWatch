@@ -6,6 +6,7 @@
 
 #include <QtCore/QString>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -13,6 +14,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -27,8 +29,9 @@
 // Feature-104, Feature-126: a find is saved like every other flash, and once.
 // Each asks for a clip of the whole picture, unless a clip has the flash
 // already. The capture has the frames, so the session takes the requests on the
-// source thread, brings the answers back and tells the group. faint.txt says
-// what became of each request.
+// source thread, brings the answers back and tells the group. It asks before it
+// writes, so that a slow disk does not cost the clip. faint.txt says what
+// became of each request.
 //
 // A camera's thread offers frames and never waits: at most kWaiting shared
 // frames wait. A frame that finds them all taken is skipped and counted. The
@@ -82,6 +85,9 @@ public:
     // Something the observer should change, although the search goes on.
     void advise(const QString& advice);
 
+    // Tests: a pause before each find is written, for a slow disk.
+    void setWriteDelay(std::chrono::milliseconds delay) { writeDelay_ = delay; }
+
     static constexpr size_t kWaiting = 4;
     // So many frames after a flash its request has certainly come, unless
     // frames were skipped: the search decides after kDecisionFrames, some
@@ -111,7 +117,8 @@ private:
     // Worker thread.
     void begin(const Begin& job);
     void search(const Offered& offered);
-    void write(const std::vector<FaintFlash>& decided);
+    void take(const std::vector<FaintFlash>& decided);
+    void write(const std::vector<std::pair<int, const FaintFlash*>>& finds);
     void answer(const Answered& answered);
     void withoutClip(int id, const QString& reason);
     void end(const QString& reason);
@@ -133,6 +140,7 @@ private:
     double referenceX_{0}, referenceY_{0}; // Where the stabilization's reference was then.
     std::vector<FaintFind> clipRequests_;
     Status status_;
+    std::atomic<std::chrono::milliseconds> writeDelay_{};
 
     // Worker thread only.
     std::optional<FaintFlashSearch> search_;
@@ -140,7 +148,7 @@ private:
     bool leftOutChanged_{false}; // The next frame searched is the first with it.
     QString folder_;
     uint64_t diskReserveBytes_{0};
-    int written_{0};
+    int found_{0};
     std::vector<int> unanswered_; // The finds whose request has no answer yet.
 
     std::jthread thread_;

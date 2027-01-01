@@ -134,6 +134,7 @@ void readMetadataKeys(fitsfile* fptr, FitsMetadata& m)
     m.sharpeningProfile = readStrKey(fptr, "SHARPPRO");
     if (m.sharpeningProfile.empty()) m.sharpeningProfile = "none";
     (void)readDoubleKey(fptr, "RAWSCALE", m.rawMaxAdu);
+    m.testData = readStrKey(fptr, "TESTDATA") == "yes";
     if (FitsMetadata::JoinedExposures joined; readDoubleKey(fptr, "LONGEXP", joined.longExptimeSeconds))
     {
         joined.shortFile = readStrKey(fptr, "SRCSHORT");
@@ -298,6 +299,8 @@ bool writeFitsFloat(const QString& path, const FitsImage& image, QString& error)
         writeLongKey(fptr, "BURSTPTS", m.burstPoints, "Alignment points inside the burst", status);
     writeStrKey(fptr, "SHARPPRO", m.sharpeningProfile, "Sharpening profile applied", status);
     writeDoubleKey(fptr, "RAWSCALE", m.rawMaxAdu, "Native full-scale ADU corresponding to 1.0", status);
+    if (m.testData)
+        writeStrKey(fptr, "TESTDATA", "yes", "Contains a test signal: not an observation", status);
     if (m.joined)
     {
         writeStrKey(fptr, "SRCSHORT", m.joined->shortFile, "Joined: stack with the short exposure", status);

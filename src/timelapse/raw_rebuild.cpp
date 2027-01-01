@@ -173,6 +173,7 @@ RawRebuildResult rebuildStacksFromRaw(const QString& sessionDir, bool tiles,
             meta.validArea = aligned.validOverlap;
             meta.softwareVersion = SELENEWATCH_VERSION;
             meta.rawMaxAdu = aligned.aligned.meta.rawMaxAdu;
+            meta.testData = meta.testData || aligned.aligned.meta.testData;
             out = std::move(aligned.aligned);
             out.meta = meta;
         }
@@ -189,7 +190,7 @@ RawRebuildResult rebuildStacksFromRaw(const QString& sessionDir, bool tiles,
         stackLines.push_back(stack.line.left(stack.line.indexOf(" quality=")) + QString(" quality=%1 dx=%2 dy=%3 rot_deg=%4 proc_s=%5%6 period=%7")
             .arg(quality, 0, 'g', 6).arg(aligned.shiftX, 0, 'f', 2).arg(aligned.shiftY, 0, 'f', 2).arg(aligned.rotationDeg, 0, 'f', 3)
             .arg(std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(), 0, 'f', 3)
-            .arg(burstFields, stack.period));
+            .arg(burstFields, stack.period) + (out.meta.testData ? " contains_test_signal=yes" : ""));
     }
     if (progress) progress(total, total);
     if (result.stacks == 0) return giveUp("no stack could be rebuilt. " + result.leftOut.value(0));

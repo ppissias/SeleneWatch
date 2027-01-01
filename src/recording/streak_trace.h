@@ -48,5 +48,6 @@ struct StreakTraces
     QString notLookedFor;
 };
 
-// frames: the clip's, oldest first, all of one layout.
+// frames: the clip's, oldest first, all of one layout. The work counts towards
+// their memory budget, and MemoryLimitError says that it had no room.
 [[nodiscard]] StreakTraces traceStreaks(const std::vector<FramePtr>& frames, const StreakTraceRequest& request);

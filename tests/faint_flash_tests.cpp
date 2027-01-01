@@ -69,6 +69,7 @@ private slots:
     void theWatchWritesWhatItFindsAndTheReportShowsIt();
     void theReportNamesTheWeakerFindsToo();
     void eachFindAsksForAClipOnceAndTheListSaysWhatBecameOfIt();
+    void aFindAsksForItsClipBeforeItIsWritten();
     void everyFindAsksForAClipHoweverManyThereAre();
     void aWatchSavesAClipOfTheWholePictureForEachFind();
     void aFlashJustBeforeTheEndHasItsClip_data();
@@ -1106,6 +1107,41 @@ void FaintFlashTests::eachFindAsksForAClipOnceAndTheListSaysWhatBecameOfIt()
     QVERIFY(log.contains(" clips=2 reason=stopped"));
 }
 
+// Feature-146: the frames are in memory for a few seconds, and a disk that
+// sleeps needs longer to wake up.
+void FaintFlashTests::aFindAsksForItsClipBeforeItIsWritten()
+{
+    QTemporaryDir temp;
+    FaintFlashWatch watch;
+    watch.start(temp.path(), {}, 0);
+    const Light two = [](int i, int x, int y) {
+        return i == 80 ? spot(x, y, 201, 143, 18, 5.5) + spot(x, y, 350, 250, 18, 5.5) : 0.0;
+    };
+    for (int i = 0; i < 100; ++i)
+    {
+        watch.offer(picture(i, two), {});
+        watch.waitIdle();
+    }
+    watch.setWriteDelay(std::chrono::milliseconds{700});
+    watch.interrupted();
+    QVERIFY(!watch.waitIdle(std::chrono::milliseconds{350}));
+    const std::vector<FaintFind> asked = watch.takeClipRequests();
+    QCOMPARE(asked.size(), size_t{2});
+    const QString list = temp.filePath("faint/faint.txt");
+    QVERIFY(!text(list).contains(" possible id="));
+    for (const FaintFind& find : asked) watch.clipAnswered(find.id, {FaintClipAnswer::Result::Own, 1080, find.timestamp, true, 1, {}});
+    watch.finish("stopped");
+    watch.waitIdle();
+    // The list still has each find before what became of it.
+    const QString log = text(list);
+    for (const QString id : {"001", "002"})
+    {
+        const auto found = log.indexOf(" possible id=" + id), clip = log.indexOf(" clip id=" + id + " result=own ");
+        QVERIFY2(found >= 0 && clip > found, qPrintable(log));
+    }
+    QVERIFY(!log.contains("watch_ended"));
+}
+
 void FaintFlashTests::everyFindAsksForAClipHoweverManyThereAre()
 {
     QTemporaryDir temp;
@@ -1206,18 +1242,28 @@ void FaintFlashTests::aWatchSavesAClipOfTheWholePictureForEachFind()
 void FaintFlashTests::aFlashJustBeforeTheEndHasItsClip_data()
 {
     QTest::addColumn<bool>("stopped");
-    QTest::newRow("the recording ends") << false;
-    QTest::newRow("Monitoring is stopped") << true;
+    QTest::addColumn<int>("writeMs");
+    QTest::addColumn<bool>("another");
+    QTest::newRow("the recording ends") << false << 0 << false;
+    QTest::newRow("Monitoring is stopped") << true << 0 << false;
+    // Feature-146: longer than Monitoring waits for the search.
+    QTest::newRow("the recording ends, slow disk") << false << 1500 << false;
+    QTest::newRow("Monitoring is stopped, slow disk") << true << 1500 << false;
+    QTest::newRow("the recording ends, the disk still writes another find") << false << 1500 << true;
 }
 
 void FaintFlashTests::aFlashJustBeforeTheEndHasItsClip()
 {
     QFETCH(bool, stopped);
+    QFETCH(int, writeMs);
+    QFETCH(bool, another);
+    // The search decides about the other find just before the end.
+    const int at = another ? 142 : 80, frames = stopped ? 200 : at + 20;
     std::atomic<int> reached{0};
     std::atomic<bool> goOn{!stopped};
     const Light light = [&](int i, int x, int y) {
-        if (i == 90 && x == 0 && y == 0) { reached = i; goOn.wait(false); }
-        return i == 80 ? spot(x, y, 201, 143, 15, 5.5) : 0.0;
+        if (i == 90 && stopped && x == 0 && y == 0) { reached = i; goOn.wait(false); }
+        return i == at ? spot(x, y, 201, 143, 15, 5.5) : another && i == 118 ? spot(x, y, 350, 250, 15, 5.5) : 0.0;
     };
     QTemporaryDir temp;
     QObject context;
@@ -1232,11 +1278,12 @@ void FaintFlashTests::aFlashJustBeforeTheEndHasItsClip()
     QString page;
     notices.reportReady = [&](const QString& path, const QString&) { reported = true; page = path; };
     Session session(&context, temp.path(), std::move(notices));
-    session.setSource(std::make_unique<DrawnRecording>(stopped ? 200 : 100, light));
+    session.setSource(std::make_unique<DrawnRecording>(frames, light));
     CaptureSettings settings;
     settings.diskReserveBytes = 0;
     session.setCaptureSettings(settings);
     session.setFaintSearch(true);
+    session.faintWatch().setWriteDelay(std::chrono::milliseconds{writeMs});
     QString error;
     const auto release = qScopeGuard([&] { goOn = true; goOn.notify_all(); });
     QVERIFY2(session.start(error, Session::Mode::Monitoring), qPrintable(error));
@@ -1250,14 +1297,15 @@ void FaintFlashTests::aFlashJustBeforeTheEndHasItsClip()
     QTRY_VERIFY_WITH_TIMEOUT(ended, 30000);
     session.stop();
     QTRY_VERIFY_WITH_TIMEOUT(reported, 30000);
-    QCOMPARE(told, 1);
     QCOMPARE(clips.size(), size_t{1});
     QVERIFY(clips[0].group == "faint" && !clips[0].folder.isEmpty());
     const QString list = text(QDir(clips[0].folder).filePath("../../faint/faint.txt"));
     QVERIFY2(list.contains(" clip id=001 result=own ") && !list.contains(" result=none "), qPrintable(list));
+    QCOMPARE(list.contains(" clip id=002 result=joined "), another);
+    QCOMPARE(told, another ? 2 : 1);
     std::string problem;
     const auto reader = openRecordingReader(QDir(clips[0].folder).filePath("event.ser").toStdWString(), 30, problem);
-    QVERIFY2(reader && reader->frameCount() == (stopped ? 90 : 100), problem.c_str());
+    QVERIFY2(reader && reader->frameCount() == (stopped ? 90 : frames), problem.c_str());
     // Too few frames are left to judge the light, and everything says so.
     const int after = stopped ? 9 : 19;
     QCOMPARE(endedAfter, std::optional(after));

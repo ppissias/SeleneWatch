@@ -24,6 +24,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QScopeGuard>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimeZone>
 #include <QtGui/QGuiApplication>
@@ -262,6 +263,8 @@ private slots:
     void finalizingSessionBlocksTheNextStart();
     void aSlowDiskStopsTheRecordingWithoutLosingFrames();
     void theDiskReserveStopsTheRecording();
+    void aRecordingWithoutItsLogsIsNotComplete_data();
+    void aRecordingWithoutItsLogsIsNotComplete();
     void aRecordingCanBeReadBeforeItIsFinished();
     void frameIntervalsAreMeasured();
     void theClockIsComparedWithAnNtpServer();
@@ -901,6 +904,72 @@ void SessionRecordTest::theDiskReserveStopsTheRecording()
     writer.waitIdle();
     QVERIFY2(writer.status().endReason.starts_with("disk reserve: 1.0 GiB free"), writer.status().endReason.c_str());
     QVERIFY(writer.status().failed);
+}
+
+// Feature-146: the video alone does not make a recording complete.
+void SessionRecordTest::aRecordingWithoutItsLogsIsNotComplete_data()
+{
+    QTest::addColumn<QString>("blocked");
+    QTest::newRow("healthy") << "";
+    QTest::newRow("the frame log") << "frames.txt";
+    QTest::newRow("the summary") << "recording.txt";
+}
+
+void SessionRecordTest::aRecordingWithoutItsLogsIsNotComplete()
+{
+#ifndef _WIN32
+    QSKIP("It locks a part of a file as Windows does.");
+#else
+    QFETCH(QString, blocked);
+    QTemporaryDir directory;
+    RecordingWriter writer;
+    std::mt19937 random(45);
+    RecordingWriter::Start start;
+    start.folder = QDir(directory.path()).filePath("recordings");
+    start.queueBytes = 64 * 1024 * 1024;
+    QVERIFY(writer.start(start, makeFrame(4, random)));
+    writer.waitIdle();
+    const QDir folder = recordingFolder(directory.path());
+    // Nothing can be written behind what the file holds now.
+    HANDLE file = INVALID_HANDLE_VALUE;
+    const auto release = qScopeGuard([&] { if (file != INVALID_HANDLE_VALUE) CloseHandle(file); });
+    if (!blocked.isEmpty())
+    {
+        const QString path = QDir::toNativeSeparators(folder.filePath(blocked));
+        file = CreateFileW(reinterpret_cast<const wchar_t*>(path.utf16()), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        QVERIFY(file != INVALID_HANDLE_VALUE);
+        OVERLAPPED at{};
+        at.Offset = static_cast<DWORD>(QFileInfo(path).size());
+        QVERIFY(LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1 << 20, 0, &at));
+    }
+    auto marked = std::make_shared<Frame>(*makeFrame(6, random));
+    marked->syntheticFlash = true;
+    QVERIFY(writer.push(marked));
+    if (blocked == "frames.txt")
+    {
+        // The recording ends by itself, and not a second later.
+        writer.waitIdle();
+        QVERIFY(!writer.push(makeFrame(7, random)));
+    }
+    else QVERIFY(writer.stop("the observer stopped it"));
+    writer.waitIdle();
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(std::exchange(file, INVALID_HANDLE_VALUE));
+
+    const RecordingWriter::Status status = writer.status();
+    const QString note = contents(folder.filePath("recording.txt")), frames = contents(folder.filePath("frames.txt"));
+    QCOMPARE(status.failed, !blocked.isEmpty());
+    QCOMPARE(note.contains("complete: yes"), blocked.isEmpty());
+    QCOMPARE(QString::fromStdString(status.endReason), blocked == "frames.txt" ? QString("write error; frames.txt is incomplete")
+        : blocked.isEmpty() ? QString("the observer stopped it") : QString("the observer stopped it; recording.txt is incomplete"));
+    QCOMPARE(note.contains("frame_log: failed, lines are missing in frames.txt\n"), blocked == "frames.txt");
+    QCOMPARE(frames.contains("gap: after=4 before=6 missing=1\n1 6 ") && frames.contains(" synthetic_flash"), blocked != "frames.txt");
+    // The video is finished in each case, with the times of its frames.
+    SerReader reader;
+    std::string error;
+    QVERIFY2(reader.open(std::filesystem::path(folder.filePath("recording.ser").toStdWString()), 30, error), error.c_str());
+    QCOMPARE(reader.frameCount(), 2);
+    QVERIFY(reader.hasFrameTimes() && reader.frameTime(1) == timeOf(6));
+#endif
 }
 
 // Done-when item 5: after a second the header holds the frames so far.

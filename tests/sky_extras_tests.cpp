@@ -156,6 +156,7 @@ private slots:
     void tracedLightsKeepTheirNumbers();
     void aTracedStreakReachesTheReport();
     void aClipKnowsWhereThePictureStood();
+    void tracingStaysWithinTheRamCeiling();
     void theLimbAndStarsGiveTheWidthOfAPoint();
     void theEarthlitLimbGivesTheWidthToo();
     void theSunsAltitudeMatchesPublishedValues();
@@ -1523,14 +1524,14 @@ struct DrawnSky
 
 constexpr int kSkyWidth = 200, kSkyHeight = 120;
 
-std::vector<FramePtr> framesOf(const DrawnSky& sky)
+std::vector<FramePtr> framesOf(const DrawnSky& sky, const MemoryBudget& budget = {})
 {
     std::mt19937 random(145);
     std::normal_distribution<double> noise(0, 2);
     std::vector<FramePtr> frames;
     for (int i = 0; i < sky.frames; ++i)
     {
-        auto f = std::make_shared<Frame>();
+        auto f = std::make_shared<Frame>(budget);
         f->width = kSkyWidth;
         f->height = kSkyHeight;
         f->format = sky.format;
@@ -1884,6 +1885,59 @@ void SkyExtrasTest::aClipKnowsWhereThePictureStood()
         QVERIFY(std::abs(p.centre.y() - 60.5) < 1);
         QCOMPARE(p.place, p.centre.toPoint() + sky.offset(static_cast<int>(p.frameIndex)));
     }
+}
+
+// Feature-146: the frames come first. Without room the light is not traced, and event.txt says so.
+void SkyExtrasTest::tracingStaysWithinTheRamCeiling()
+{
+    DrawnSky sky;
+    sky.light = [](int i, int x, int y) { return i >= 52 && i < 60 && inStreak(i, x, y) ? i == 54 ? 40.0 : 7.0 : 0.0; };
+    MemoryBudget memory(64 * 1024 * 1024);
+    const auto frames = framesOf(sky, memory);
+    const size_t held = memory.usage().used;
+    StreakTraceRequest request;
+    request.patches = {seenAt(frames[54], 76, 60.5, 1)};
+    request.mask = DetectionMask({DetectionMask::rectangle(0, 100, kSkyWidth, 20)});
+    QCOMPARE(traceStreaks(frames, request).paths.size(), size_t{1});
+    // The mask and the pieces were charged, and nothing is left of them.
+    QVERIFY(memory.usage().peak >= held + size_t{kSkyWidth} * kSkyHeight);
+    QCOMPARE(memory.usage().used, held);
+
+    QVERIFY(memory.setLimit(held));
+    QVERIFY_THROWS_EXCEPTION(MemoryLimitError, (void)traceStreaks(frames, request));
+    QVERIFY(memory.usage().refused > 0);
+    QCOMPARE(memory.usage().used, held);
+
+    EventClip clip;
+    clip.frames = frames;
+    clip.captureSettings.target = Target::Sky;
+    ClipTrigger trigger;
+    trigger.onsetFrameIndex = trigger.triggerFrameIndex = 54;
+    trigger.triggerTime = frames[54]->timestamp;
+    trigger.peakX = 76;
+    trigger.peakY = 60;
+    trigger.settings.mask = request.mask;
+    clip.triggers.push_back(trigger);
+    PatchRecord patch;
+    patch.track = 1;
+    patch.peakX = 76;
+    patch.peakY = 60;
+    patch.centreX = 76;
+    patch.centreY = 60.5f;
+    patch.pixels = 8;
+    patch.peakSigma = 7;
+    clip.patches.push_back({54, {patch}});
+    clip.patchesRecorded = true;
+    QTemporaryDir root;
+    QObject context;
+    std::vector<ClipWriteResult> results;
+    EventWriter writer(&context, root.path(), 256 * 1024 * 1024, [&](const auto& result) { results.push_back(result); });
+    writer.submit(std::move(clip));
+    QTRY_COMPARE_WITH_TIMEOUT(results.size(), size_t{1}, 10000);
+    const QDir folder(results.front().folder);
+    const QString note = textOf(folder.filePath("event.txt"));
+    QVERIFY2(note.contains("streak_traces: not looked for; the RAM ceiling left no room for it\n") && note.contains("complete: yes"), qPrintable(note));
+    QVERIFY(QFileInfo::exists(folder.filePath("event.ser")));
 }
 
 int main(int argc, char** argv)

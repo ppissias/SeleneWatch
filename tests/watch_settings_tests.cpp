@@ -25,6 +25,8 @@ private slots:
     void eachWatchKeepsItsOwnSettings_data() { formats(); }
     void eachWatchKeepsItsOwnSettings();
     void theKeysEarlierVersionsWroteAreRead_data() { formats(); }
+    void theFlashesSolverStaysLocalUnlessChosen_data() { formats(); }
+    void theFlashesSolverStaysLocalUnlessChosen();
     void theKeysEarlierVersionsWroteAreRead();
     void namedProfilesSaveTheSameFields_data() { formats(); }
     void namedProfilesSaveTheSameFields();
@@ -153,6 +155,27 @@ void WatchSettingsTest::eachWatchKeepsItsOwnSettings()
     QCOMPARE(savedWatch(), Watch::SkySlow);
     saveWatch(Watch::MoonShadows);
     QCOMPARE(savedWatch(), Watch::MoonShadows);
+}
+
+// Feature-146: nothing but a saved choice sends a picture to SkySolver, and the Lunar Atlas keeps its own.
+void WatchSettingsTest::theFlashesSolverStaysLocalUnlessChosen()
+{
+    using enum LunarAtlasSolverMode;
+    const QString key = "flashes/lunarSolverMode", atlas = "lunarAtlas/solverMode";
+    QSettings().setValue(atlas, static_cast<int>(SkySolverOnline));
+    QCOMPARE(savedFlashesSolver(), LocalOffline);
+    for (const auto mode : {LocalWithSkySolverFallback, SkySolverOnline, LocalOffline})
+    {
+        saveFlashesSolver(mode);
+        QCOMPARE(QSettings().value(key).toInt(), static_cast<int>(mode)); // The key and the numbers of earlier versions.
+        QCOMPARE(savedFlashesSolver(), mode);
+    }
+    QCOMPARE(QSettings().value(atlas).toInt(), static_cast<int>(SkySolverOnline));
+    for (const QVariant& wrong : {QVariant(3), QVariant(-1), QVariant("online")})
+    {
+        QSettings().setValue(key, wrong);
+        QCOMPARE(savedFlashesSolver(), LocalOffline);
+    }
 }
 
 // The keys an observer's settings already hold, written by earlier versions,

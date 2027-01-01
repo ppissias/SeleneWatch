@@ -35,6 +35,7 @@ struct RawBurstFrame
     BitAlignment alignment{BitAlignment::Low};
     BayerPattern bayer{BayerPattern::None};
     double rawMaxAdu{255.0};
+    bool test{false}; // isTestFrame: a simulated source, or a flash drawn in.
     std::vector<uint8_t> data;
     double sharpness{0};
     double targetBrightness{0};

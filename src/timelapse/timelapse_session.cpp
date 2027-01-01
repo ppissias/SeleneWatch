@@ -1005,6 +1005,7 @@ void TimelapseSession::processBurst(BurstJob& job)
     meta.sharpeningProfile = "none";
     meta.softwareVersion = config_.softwareVersion;
     meta.rawMaxAdu = aligned.aligned.meta.rawMaxAdu;
+    meta.testData = aligned.aligned.meta.testData;
     aligned.aligned.meta = meta;
 
     const int stackIdx = 1 + static_cast<int>(std::count_if(stackLogs_.begin(), stackLogs_.end(),
@@ -1053,7 +1054,7 @@ void TimelapseSession::processBurst(BurstJob& job)
     stackLogs_.push_back({stackIdx, fitsName, meta.dateObs, meta.dateEnd, job.windowTimestampKnown,
         meta.framesCaptured, meta.framesKept, avgSharp, aligned.shiftX, aligned.shiftY, aligned.rotationDeg,
         procSec, job.ramRefused, job.periodIndex, rawSer, alignmentFields,
-        job.longExposure, job.exposureSeconds, job.wrongExposure});
+        job.longExposure, job.exposureSeconds, job.wrongExposure, meta.testData});
 
     TimelapseStatus snap;
     {
@@ -1312,6 +1313,7 @@ bool TimelapseSession::writeMetadataLog(const QString& reason, const std::vector
         if (e.wrongExposure > 0) out << " wrong_exposure=" << e.wrongExposure;
         if (!e.rawSer.isEmpty()) out << " raw_ser=" << e.rawSer;
         if (e.ramRefused > 0) out << " ram_refused=" << e.ramRefused;
+        if (e.testData) out << " contains_test_signal=yes";
         out << "\n";
     }
     out.flush();

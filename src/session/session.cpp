@@ -1343,13 +1343,13 @@ void Session::applySaveRequests()
     }
 }
 
-void Session::finishClips(const std::string& reason)
+void Session::finishClips(const std::string& reason, std::optional<std::chrono::milliseconds> limit)
 {
     if (faintWatch_.searching())
     {
         faintWatch_.interrupted();
         // Only a few frames wait. When Monitoring ends, the camera still delivers.
-        (void)faintWatch_.waitIdle(std::chrono::seconds{1});
+        (void)faintWatch_.waitIdle(limit);
     }
     applySaveRequests();
     capture_.finishPartial(reason);
@@ -2095,7 +2095,7 @@ void Session::clearProcessingWindow()
 void Session::onDiscontinuity()
 {
     clearProcessingWindow();
-    finishClips("playback loop boundary");
+    finishClips("playback loop boundary", std::nullopt);
     resetCapture();
     guider_.discontinuity();
     setLockedLunarSolve(std::nullopt);
@@ -2200,7 +2200,7 @@ void Session::onEnded()
     }
     if (tl) tl->stop("source ended");
     endRecording("the source ended");
-    finishClips("source ended");
+    finishClips("source ended", std::nullopt);
     closeTransitWatch("source ended");
     closeWatch("source ended");
     if (tuneWatch_.busy())

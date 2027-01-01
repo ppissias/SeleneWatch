@@ -149,6 +149,8 @@ QString logText(const SessionLog& log, const QString& from, const CombineResult&
     {
         QString line = pair.shortStack.line;
         line.replace(" exposure=short", " exposure=combined");
+        const QString test = " contains_test_signal=yes";
+        if (pair.longStack.line.contains(test) && !line.contains(test)) line += test;
         out += line + QString(" long_file=%1 long_start=%2 long_end=%3 long_kept=%4 long_exptime_s=%5\n")
             .arg(pair.longStack.path(), logField(pair.longStack.line, "start"), logField(pair.longStack.line, "end"))
             .arg(pair.longStack.kept).arg(logField(pair.longStack.line, "exptime_s"));
@@ -232,6 +234,7 @@ CombineResult combineExposures(const QString& sessionDir, const std::function<vo
         join(shortStack, longStack, share, covered);
         shortStack.meta.joined = FitsMetadata::JoinedExposures{pair.shortStack.path().toStdString(), pair.longStack.path().toStdString(),
             longStack.meta.dateObs, longStack.meta.dateEnd, longStack.meta.exptimeSeconds, longStack.meta.framesKept};
+        shortStack.meta.testData = shortStack.meta.testData || longStack.meta.testData;
         QString writeError;
         if (!writeFitsFloat(QDir(result.folder).filePath("stacks/" + pair.shortStack.fits), shortStack, writeError))
             return giveUp("could not write " + pair.shortStack.fits + ": " + writeError);

@@ -43,6 +43,9 @@ struct FitsMetadata
     std::string sharpeningProfile{"none"};
     std::string softwareVersion;
     double rawMaxAdu{255.0};
+    // Feature-146: made from at least one test frame (isTestFrame). Not known
+    // for stacks saved before.
+    bool testData{false};
     // Feature-141: a stack joined from two exposures. Everything above is about the short one.
     struct JoinedExposures
     {

@@ -10,7 +10,6 @@
 #include "sky/sky_exposure.h"
 #include "detection/target_defaults.h"
 
-#include <QtCore/QSettings>
 #include <QtCore/QSignalBlocker>
 #include <QtCore/QStringList>
 #include <QtGui/QPainter>
@@ -546,13 +545,8 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
         "Raw video frames are never uploaded.";
     lunarCoordsSolverCombo_->setToolTip(solverTip);
     lunarCoordsSolverCombo_->setWhatsThis(solverTip);
-    const int savedFlashesSolver = QSettings().value(
-        "flashes/lunarSolverMode", static_cast<int>(LunarAtlasSolverMode::LocalOffline)).toInt();
-    const int savedFlashesIdx = lunarCoordsSolverCombo_->findData(savedFlashesSolver);
-    lunarCoordsSolverCombo_->setCurrentIndex(savedFlashesIdx >= 0 ? savedFlashesIdx : 0);
-    connect(lunarCoordsSolverCombo_, &QComboBox::currentIndexChanged, this, [this](int) {
-        QSettings().setValue("flashes/lunarSolverMode", static_cast<int>(lunarCoordsSolverMode()));
-    });
+    setLunarCoordsSolverMode(savedFlashesSolver());
+    connect(lunarCoordsSolverCombo_, &QComboBox::currentIndexChanged, this, [this](int) { saveFlashesSolver(lunarCoordsSolverMode()); });
     lcSolverRow->addWidget(solverLbl);
     lcSolverRow->addWidget(lunarCoordsSolverCombo_, 1);
     lcSolverRow->addWidget(makeHelpIcon(lunarCoordsSolverCombo_, lunarCoordsRow_));

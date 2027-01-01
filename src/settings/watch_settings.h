@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/capture_settings.h"
+#include "core/lunar_solver_mode.h"
 #include "detection/detection_settings.h"
 
 #include <QtCore/QRect>
@@ -64,6 +65,11 @@ void saveWatchTimelapse(const WatchTimelapse& timelapse);
 // Feature-100: the search for faint flashes, on until the observer turns it off.
 [[nodiscard]] bool savedFaintSearch();
 void saveFaintSearch(bool on);
+
+// The solver of Determine Lunar Coordinates in Flashes. Anything but a saved,
+// valid choice stays on this computer. The Lunar Atlas keeps its own.
+[[nodiscard]] LunarAtlasSolverMode savedFlashesSolver();
+void saveFlashesSolver(LunarAtlasSolverMode mode);
 
 // Auto-tune's longest exposure for a sky watch; a Moon watch always has its default.
 [[nodiscard]] double savedLongestExposureMs(Watch watch);

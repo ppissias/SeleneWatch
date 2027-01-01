@@ -39,7 +39,7 @@ double length(QPointF v) { return std::hypot(v.x(), v.y()); }
 double dot(QPointF a, QPointF b) { return a.x() * b.x() + a.y() * b.y(); }
 double cross(QPointF a, QPointF b) { return a.x() * b.y() - a.y() * b.x(); }
 
-double median(std::vector<float> values)
+double median(BudgetVector<float> values)
 {
     if (values.empty()) return 0;
     const auto middle = values.begin() + static_cast<std::ptrdiff_t>(values.size() / 2);
@@ -52,7 +52,7 @@ double median(std::vector<float> values)
 struct Tile
 {
     QRect area;
-    std::vector<float> sigma;
+    BudgetVector<float> sigma;
     float at(QPoint p) const
     {
         return area.contains(p) ? sigma[static_cast<size_t>(p.y() - area.top()) * area.width() + p.x() - area.left()] : 0;
@@ -77,6 +77,7 @@ public:
     Tracer(const std::vector<FramePtr>& frames, const StreakTraceRequest& request, double frameSeconds)
         : frames_(frames), request_(request), frameSeconds_(frameSeconds)
         , picture_(0, 0, frames.front()->width, frames.front()->height)
+        , budget_(frames.front()->data.get_allocator().budget), masked_(BudgetAllocator<uint8_t>(budget_))
     {
         if (!request.mask.empty())
         {
@@ -178,7 +179,7 @@ private:
         if (area.width() < 5 || area.height() < 5) return std::nullopt;
 
         const size_t pixels = static_cast<size_t>(area.width()) * area.height();
-        std::vector<double> sum(pixels), squares(pixels);
+        BudgetVector<double> sum(pixels, 0.0, BudgetAllocator<double>(budget_)), squares(sum);
         const auto each = [&](size_t k, const auto& use) {
             const Frame& frame = *frames_[k];
             size_t i = 0;
@@ -191,8 +192,11 @@ private:
                 sum[i] += value;
                 squares[i] += value * value;
             });
-        Tile tile{area, std::vector<float>(pixels)};
-        std::vector<float> noise(pixels), rise, usual;
+        const BudgetAllocator<float> charged(budget_);
+        Tile tile{area, BudgetVector<float>(pixels, 0.0f, charged)};
+        BudgetVector<float> noise(pixels, 0.0f, charged), rise(charged), usual(charged);
+        rise.reserve(pixels);
+        usual.reserve(pixels);
         std::vector<bool> seen(pixels, true);
         each(f, [&](size_t i, int x, int y, const Frame& frame) {
             const double n = static_cast<double>(sky.size()), mean = sum[i] / n;
@@ -502,7 +506,8 @@ private:
     const StreakTraceRequest& request_;
     double frameSeconds_;
     QRect picture_;
-    std::vector<uint8_t> masked_;
+    MemoryBudget budget_; // The frames', for everything of the size of a picture.
+    BudgetVector<uint8_t> masked_;
     std::vector<QPoint> offsets_;
 };
 
@@ -511,7 +516,7 @@ private:
 StreakTraces traceStreaks(const std::vector<FramePtr>& frames, const StreakTraceRequest& request)
 {
     StreakTraces nothing;
-    std::vector<float> steps;
+    BudgetVector<float> steps;
     for (size_t f = 1; f < frames.size(); ++f)
         if (frames[f]->frameIndex == frames[f - 1]->frameIndex + 1)
             steps.push_back(std::chrono::duration<float>(frames[f]->timestamp - frames[f - 1]->timestamp).count());
