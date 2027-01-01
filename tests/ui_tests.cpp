@@ -8700,7 +8700,9 @@ void UiTest::clipViewerPlaybackKeepsRecordedFpsAndShowsSlowWarning()
     }
 
     // 1000 fps large recording: triggers sustained slow-playback warning, cleared on Pause.
-    const QString path1000 = writeSer("clip_1000fps.ser", 640, 480, 25, 1000);
+    // The frames must be large enough for every PC to stay far below the limit of 750 fps:
+    // with 640 x 480 a release build reached 720 to 800, with this size about 165.
+    const QString path1000 = writeSer("clip_1000fps.ser", 1920, 1080, 25, 1000);
     QVERIFY(!path1000.isEmpty());
     {
         ClipViewerDialog dlg(path1000);
