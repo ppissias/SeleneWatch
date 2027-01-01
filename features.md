@@ -17,7 +17,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-143 — Go to the Moon and the planets](#feature-143--go-to-the-moon-and-the-planets) | **Built, waiting for a real mount.** One button for the Moon, Jupiter, Saturn, Uranus and Neptune: solve, one Sync, slew, and correct until the target is near the middle. |
 | Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **[Built](#the-design-that-is-built), waiting for a real star.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Open: a night with a real mount and star, the delay of the cameras, and a video opened in PyMovie and Tangra. |
 | Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Built, both parts.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. [First review](#review-of-feature-145-1-january-2027), [second review](#second-review-of-feature-145-1-january-2027). What was built: [Part 1](#what-was-built-for-part-1-of-feature-145-1-january-2027), [Part 2](#what-was-built-for-part-2-of-feature-145-1-january-2027). A night under the sky with the new program is open. |
-| Future enhancements | [Feature-147 — Focus a wide lens with a star](#feature-147--focus-a-wide-lens-with-a-star) | **Designed, not built.** A **Focus** tab in **Measure**: click a star, turn the lens by hand, and see how close to the best focus it is. Readings count only while the camera on its tripod stands still. [Design review](#review-of-feature-147-1-january-2027). |
+| Future enhancements | [Feature-147 — Focus a wide lens with a star](#feature-147--focus-a-wide-lens-with-a-star) | **Designed, not built.** A **Focus** tab in **Measure**: SeleneWatch finds a star and a fitting exposure, you turn the lens by hand and see how close to the best focus it is. [The design to build](#the-design-to-build-1-january-2027), [design review](#review-of-feature-147-1-january-2027). |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -2829,7 +2829,7 @@ Claude checked the six findings against the code, in tests and with finished rec
 
 ## Feature-147 — Focus a wide lens with a star
 
-**Proposed on 1 January 2027. The maintainer agreed with the design; nothing is built yet.** The idea is the maintainer's: a small wide lens, as for a meteor watch, is focused by turning it a little back and forth by hand. SeleneWatch should show live how close to the best focus it is.
+**Proposed on 1 January 2027; nothing is built yet. [The design to build](#the-design-to-build-1-january-2027) at the end is what counts.** The sections before it are the proposal, and the review of it. The idea is the maintainer's: a small wide lens, as for a meteor watch, is focused by turning it a little back and forth by hand. SeleneWatch should show live how close to the best focus it is.
 
 ### How it fits
 
@@ -3016,6 +3016,106 @@ In the first 60 frames of clip `20261231-024739-467`, search within 5 pixels of 
 **Fix.** Mark the chosen spot in Preview. Use the local search for small steps. On a wider search check for competing matches before accepting one. The simpler first version could ask for a new click whenever the local search loses the star. That costs the best mark after a large nudge and avoids guessing. For a tiny spot that never responds to a turn, say **Too small to judge — try another star**. Keep the native sample clipping check in `Light::highest` even when measuring Bayer blocks. Test one clipped sample in a block and one clipped RGB channel. [Frame](src/core/frame.h) supports RGB888 and 8- or 16-bit mono and Bayer storage.
 
 **Order of work.** Try the width and decision tests first, then the tab and the settings round trip. Finally stand at the tripod with the 8 mm lens. Turn a little either side of focus, return, tighten and check again without walking up to the screen. Finish with a star visible at 200 ms that fades at 30 ms. It should be possible to go straight on to checking the sky and measuring the noise at 30 ms without touching the lens again.
+
+### The design to build (1 January 2027)
+
+**This section is what counts.** It puts together the proposal, [the review](#review-of-feature-147-1-january-2027) and what the maintainer decided afterwards. Where the text above or the review differs from it, this section is newer.
+
+**What the maintainer decided**
+
+- SeleneWatch looks for a star and a fitting exposure **by itself**, with exposures up to about 200 ms. This replaces "no automatic search for an exposure" and "the observer clicks instead" above.
+- The observer can always choose another star.
+- Then the lens is turned, with a live indication of how good the focus is.
+- After that the observer chooses the exposure and gain for the watch. The tool does not work them out.
+
+**What is taken from the review.** All four points: the tool says **Close to best seen** and never claims the best focus; it knows the settings from before; it waits until several readings agree instead of trusting the movement between two; and it never goes on with another star silently.
+
+#### The three steps
+
+| Step | What the observer does | What SeleneWatch does |
+| --- | --- | --- |
+| **1. Find a star** | Opens **Measure → Focus** in a sky watch during Preview, and presses **Find a star** | Tries a few exposures from short to 200 ms, picks the star and the exposure that give the steadiest reading, marks the star and shows it enlarged |
+| **2. Turn the lens** | Turns a little, lets go, looks at the bar, and tries both sides | Shows **Now** and **Best seen** on a large bar, with one or two words of advice. Shortens the exposure by itself when the star gets too bright |
+| **3. Done** | Tightens the lens, checks once more, and leaves the tab | Puts the exposure from before back |
+
+Then the observer frames the picture, draws the mask, chooses the exposure and gain for the watch, and measures the background and the noise, as in steps 7 to 9 of [One evening](#one-evening).
+
+#### Finding the star and the exposure
+
+- **Nothing happens before the button is pressed.** Opening the tab does not change the camera.
+- **The exposures** are about 30, 100 and 200 ms, within the camera's range. The gain stays as it is. Longer than 200 ms is not tried: one piece of advice needs about five frames, which is one second at 200 ms and already 2.5 seconds at 500 ms.
+- **A usable star** is at least 1.5 pixels wide, not overexposed, alone within 40 pixels, on clear sky, and outside the mask when there is one. Among stars that are about equally steady, the one nearer to the middle is taken.
+- **No star found.** Far out of focus there may be none. Then the tab says **No star found: turn the lens until points of light appear, then try again**.
+- **Another star:** a click on it, at any time. The best width starts anew, because stars in one picture differ.
+- **On a recording** the exposure cannot change. The star is looked for in the frames as they are.
+
+#### While the lens is turned
+
+- **Advice comes from about five fresh readings that agree**, in width and in place. Until then the words are grey. How far readings have to differ to count as **Sharper** or **Wider** follows from the scatter of this star, not from a fixed number.
+- **A shake cannot spoil the best width.** It only makes a star look larger, never smaller. It only delays the advice.
+- **The exposure follows the star.** Its light gathers in fewer pixels as it gets sharper. Before the brightest pixel is full, SeleneWatch takes the next shorter exposure and starts the best width anew. Nothing is lost by that, because the star is at its sharpest so far at this moment.
+- **The star is followed** within 40 pixels, about 1° with the 8 mm lens. When it is not there, or two could be it, the tab asks: **Star lost: click the same star again**. This click keeps the best width, because a nudge is most likely while the lens is being tightened.
+
+| Words | When |
+| --- | --- |
+| **Wait** | The readings do not agree yet, or no new frames arrive. |
+| **Try a small turn** | The first steady reading. |
+| **Sharper: go on** / **Wider: turn back** | Against the steady reading before. |
+| **Close to best seen: tighten and check again** | The star got sharper, then wider, and is now as small as the best one. |
+| **Too bright: click a fainter star** | Overexposed also with the shortest exposure. |
+| **Too faint: click a brighter star** | No steady reading, also with the longest exposure. |
+| **Very small: if it does not change when you turn, click another** | Below 1.5 pixels. It is a very sharp star or a hot pixel. |
+| **Star lost: click the same star again** | See above. |
+
+#### The camera's settings
+
+- SeleneWatch changes **only the exposure**, with the request that [plate solving](MANUAL.md#plate-solve-a-star-field) uses for its trials (`CameraFamilyPanel::requestExposure`). The exposure in the camera's form and the saved settings stay those of the observer.
+- **When the tab closes, the exposure from before is put back**, and the tab says when the camera has not confirmed it. So no **Put back** button is needed.
+- **When the observer changes the exposure or gain by hand** while the tab is open, this value stays, and nothing is put back.
+- **Follow the sky's brightness** pauses while the tab is open.
+- **When the tab closes in Fast sky events with more than 40 ms**, one line says so, whoever set it.
+- It works only where the camera's settings may be changed: in Preview, without a recording or a planned start.
+
+#### What was tried
+
+Six clips of the night of 30–31 December 2026, one lens, one camera. Nobody turned the lens, so the blur was added. The longer exposures were made from the mean of 60 frames, with the noise of one frame. Clips hours apart tell stars from hot pixels, and later frames of the same clip tell them from noise.
+
+- **Simple rules fail.** The brightest small spot that is not overexposed was mostly a **hot pixel** at 200 ms. This camera shows dozens of them there.
+- **With the rules above, the first choice was a real star in all 24 cases**: six clips, each with 0, 3, 6 and 12 pixels of blur. At 100 and 200 ms a star was found every time, at 30 ms in 20 of 24. Exposures of 500 ms could not be judged fairly this way.
+- **The exposure has to change on the way.** Of 12 stars chosen while they were blurred, 11 became overexposed at the chosen exposure when they were sharp. With 30 ms none of them was.
+- **The width hardly depends on the exposure** as long as the star is not overexposed. For the star chosen in clip `20261231-024739-467`:
+
+| Blur | 200 ms | 100 ms | 30 ms |
+| --- | --- | --- | --- |
+| 12 px | 10.9 | 10.5 | 10.2 |
+| 6 px | 5.9 | 5.7 | 6.8 |
+| 3 px | 4.0 | 4.0 | 4.1 |
+| 0 | overexposed | 2.4 | 2.3 |
+
+- **A fixed limit for movement fails.** With the camera untouched, the centre of a fainter star jumped by more than half a pixel in half of the 30 ms readings. The middle of five readings varied between 2.0 and 3.6 pixels at 30 ms, and between 2.7 and 3.2 at 180 ms.
+- **40 pixels are safe.** None of the 20 clearest spots of this clip had another one that close.
+
+#### How it is built
+
+1. **The width of a star** in `src/sky/point_spread`: overexposed and single bright pixels give no width. Mono, RGB and raw Bayer.
+2. **Finding a star** in `src/sky/star_finder`, beside `findStars`: the rules above, as a function of one frame and the mask.
+3. **The decisions**, a class without a window in `src/sky/`: readings in; words, best width and the next exposure out. It holds the trials, the steps to a shorter exposure and the advice, so that tests run them without a camera.
+4. **The tab** in `MeasurePanel`, and a file of its own for the window's part, `src/ui/mainwindow_focus.cpp`. One worker takes the newest frame, as **Area** does.
+5. **A practice recording**, written by a test: the focus runs through its best point and the camera is nudged.
+6. **MANUAL** 1.7 and the steps of chapter 2, README, and the line in AGENTS.md.
+
+#### Acceptance
+
+These replace the points of the same kind in the list above; the others stay.
+
+- On drawn skies with hot pixels, a lit roof and stars of several brightnesses, **Find a star** picks a star or says that there is none. It never picks a hot pixel or the roof.
+- On saved clips, read only and when they are present, the choice is a star that moves with the sky.
+- On a run from 12 pixels of blur through the focus and back, the exposure gets shorter in time, no overexposed reading counts, and the run ends within 2 pixels of blur, from both sides.
+- Turning back early never makes the tab claim more than **Close to best seen**.
+- After closing the tab, after an error, and after Preview ends, the camera's form and the saved settings are those of the observer. A value set by hand during the work stays.
+- A star 10 pixels away that is 10% brighter never takes over silently. After a nudge beyond 40 pixels the tab asks, and the click keeps the best width.
+
+**Left out of the first version:** the gain, sounds, the phone page, a graph, a check of the corners, and any advice on settings for the watch.
 
 ## Ideas not yet proposed
 
