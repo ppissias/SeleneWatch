@@ -9,6 +9,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Active development | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Validate the polar alignment assistant on hardware. Until then it is switched off in releases ([Feature-116](implemented%20features.md#feature-116--stabilization-on-from-the-start-polar-alignment-switched-off-and-missing-credits)). Moon pointing remains open. |
 | Known issues | [Feature-95 — Two measurements left](#feature-95--two-measurements-left) | The code review of 22 December 2026 is done and [in the history](implemented%20features.md#feature-95--code-review-22-december-2026). `M1`, positions that may drift during a long watch, and `M3`, the mask over bright ground, are to be measured before anything is changed. |
 | Known issues | [Feature-123 — Code review (27 December 2026)](#feature-123--code-review-27-december-2026) | Twenty findings from reviewing Features 96–122 and the code around them. Built: 1, 3, 6, 8, 9, 10, 12, 17, 18, 19, 20 and the privacy sentence of 16. Fixes 2, 5a, 7, 11, 13 to 15 and the rest of 16 come after 2026.12-04. [What was decided](#third-review-and-decisions-27-december-2026) |
+| Known issues | [Feature-146 — Design review (1 January 2027)](#feature-146--design-review-1-january-2027) | **Open for decision.** Six findings on SER timing, recording completeness, test marks, the last faint find, sky tracing memory and solver settings. Five reproduced, one found by inspection. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Keep the Moon in the picture on alt-azimuth mounts with small, checked GoTos of at most 2 arc-minutes. Waiting for a tester; the first step measures how precisely such a mount moves. |
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Built with [Feature-119](implemented%20features.md#feature-119--your-agent-sets-up-the-watch): the prompt for a question. Proposal: commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
 | Future enhancements | [Feature-136 — Export a flash candidate for the LIF website](#feature-136--export-a-flash-candidate-for-the-lif-website) | **Proposed.** Review one candidate in SeleneWatch and save its original frames, pictures, analysis and LIF form data in a ZIP for manual upload. Confirm the import rules with LIF. |
@@ -2627,6 +2628,151 @@ Ending, group watch, settings and privacy are not affected.
 **Checks.** Five new tests draw faint streaks in 8 and 16 bits and in colour, with holes and with drifting stars; lights that must not be traced, such as a particle hit beside a twinkling star, noise, light under the mask or beside glare, and a path across a gap; two meteors in one clip; the way from the frames to the report, with and without the video; and a damaged file. The groups, texts and joined events of 1,512 saved sky clips and 240 saved Moon clips are the same as after Part 1, because they have no trace lines.
 
 **Not checked.** A live night with a camera, and star drift with a real telescope.
+
+## Feature-146 — Design review (1 January 2027)
+
+**Open for the maintainer's decision.** OpenAI Codex reviewed the C++ application at [`f114f15`](https://github.com/ppissias/SeleneWatch/tree/f114f150b34dcd343aee3d1be7d6ac529a228944). Five findings were reproduced in temporary tests. The sixth was found by inspection. No fixes have been made as part of this review.
+
+### How it fits
+
+**1. What the observer gets.** An interrupted recording should still tell the truth about its timing and completeness. Test material should stay recognisable after processing, and a slow disk should not cost the last faint candidate its clip.
+
+**2. Where it joins.** Keep the shared `Session` for the window and CLI, read-only published frames, and separate capture and writer threads. Use the existing SER reader and writer, FITS metadata, faint search and clip handling, shared memory budget and watch settings. Each finding below identifies the point where a fact or a limit stops travelling with the work.
+
+**3. Checks against the project rules**
+
+| Row | Proposed behaviour |
+| --- | --- |
+| Evidence | Preserve original samples, indices, gaps and measured frame times. A missing frame log makes a recording incomplete. Keep every recoverable video frame. Never repair old evidence in place. |
+| Test flashes | Use `isTestFrame` for saved test material, including marked replays. Preserve the narrower meaning of `hasTestFlash` for a drawn flash. Carry the mark through stacking and export. |
+| Time | Keep live elapsed time separate from UTC. A missing or ambiguous SER trailer calls for estimated cadence. Preserve known start times and keep unknown UTC unknown, including across replay loops. |
+| Modes and watches | Cover continuous recording in Preview and Monitoring, file playback and CLI scans, planetary and lunar time-lapses, the Flashes watch and both sky watches. |
+| Three flash checks | Keep thresholds, exclusions and clip length unchanged. A late faint request can still belong to a standard or enhanced detection. Save the flash once. |
+| Place | The sky mask stays on the sensor. Reuse the tracer's existing frame offsets during drift compensation. |
+| All clips | Preserve the shared writer and all five ways of opening a clip. Optional tracing must be safe with the video in the clip or left in the original recording. |
+| Colour | Repeat relevant checks on Mono8, Mono16, Bayer and supported RGB layouts. Keep the existing mono-only restriction for the faint lunar search. |
+| Frame path and window | Keep disk I/O off the source and window threads. Drain pending decisions at end of file. A live camera must keep delivering frames while a watch closes. |
+| Memory and disk | Charge trace buffers to the one RAM ceiling. Preserve Disk reserve and report write failures. Optional work gives way before capture. |
+| Ending | Finish requests against their original ring and run before another watch can receive results. Exercise Stop, disconnect, end of file, loop and program close. |
+| More than one | Check multiple last finds, a find already covered by a clip and a test signal in only one of several stacks. |
+| Group watch | Keep the current notice rules. A test flash or a faint find with too few following frames must never be sent. A delay must not send a notice twice or to a later group. |
+| Settings | Preserve the Flashes solver key and the local-only default. The separate Lunar Atlas preference stays independent. |
+| Output | Check the recording summary and frame log, FITS, time-lapse log, exported SER, faint journal, clip metadata and nightly and batch reports. Update the manual with any approved output changes. |
+| Privacy | Use temporary synthetic fixtures without observer details. Restoring a saved solver choice must not introduce a new online request. |
+
+All checklist rows apply across the six findings. No mount commands, camera drivers or group protocol changes are proposed.
+
+**4. What could be left out.** No new service, settings framework, recovery wizard or extra detector is needed. The simplest response to uncertain timing is to show it as estimated. If the sky tracer cannot get memory, skip it with a reason and keep the detector's measurements. Both choices lose an optional measurement while protecting the original evidence.
+
+### Assessment and proposed order
+
+The [design principles](DEVELOPER.md#1-principles-and-design-rules) are broadly reflected in the code. Sharing the frame path between desktop and batch work is a strength. A broad refactoring would add little here.
+
+| Principle or rule | Assessment in the paths reviewed |
+| --- | --- |
+| Readable code | Good. Class responsibilities and thread ownership are generally clear from the headers. |
+| Clear boundaries and ownership | Good overall. The core builds without Widgets. The last faint request and the Flashes solver preference need clearer ownership. |
+| Avoid unnecessary abstractions | Good. The existing readers, writers and settings module are suitable places for the proposed changes. |
+| Consistent design patterns | Good. Read-only published frames, worker queues and status snapshots are used throughout the capture path. |
+| One implementation of each behaviour | Generally good. Desktop and CLI use the same session. Reuse the existing test-frame check and budgeted buffers in the paths that bypass them. |
+| Evidence integrity | Needs attention. Findings 1–4 affect time, completeness, test provenance or the availability of original frames. |
+| Bounded memory and non-blocking capture | Needs attention. Findings 4 and 5 concern the wait for the faint worker and the tracer's uncharged allocations. |
+
+| Order | Priority | Finding | Check performed |
+| --- | --- | --- | --- |
+| 1 | High | Interrupted SER replay can read pixels as timestamps | Writer and reader round trip at three stages |
+| 2 | High | A recording can say complete with an empty frame log | Injected ledger write failure |
+| 3 | High | A processed time-lapse SER loses the test mark | Two marked bursts through stacking and export |
+| 4 | High | The final faint find can lose its clip on a slow disk | Worker with and without a storage delay |
+| 5 | Medium | Sky tracing bypasses the shared RAM ceiling | Masked clip with no budget left |
+| 6 | Low | A Flashes setting is owned by a widget | Source and test inspection |
+
+Address 1–4 first for unattended observing. Items 1 and 2 can be tested independently. Item 6 is a refactoring that should preserve behaviour. The changes below are proposals under the existing [evidence rules](PROJECT_DESCRIPTION.md#4-evidence-rules) and [time model](PROJECT_DESCRIPTION.md#5-time-model).
+
+### Recording and replay
+
+#### 1. High — Replay can treat pixels as measured time
+
+- **When it happens.** The observer opens a continuous recording while it is growing, or a power cut or drive disconnect leaves it between two frame-count updates. [RecordingWriter](src/recording/recording_writer.cpp#L575) updates the count about once a second. The writer appends the trailer of frame times only [at the end](src/recording/ser_writer.cpp#L231).
+- **What happens.** [SerReader::open](src/recording/ser_reader.cpp#L223) accepts any tail long enough to contain eight bytes for each declared frame. Another image can already occupy that space. [The reader](src/recording/ser_reader.cpp#L375) then treats the pixel bytes as measured times. [Replay](src/sources/recording_source.cpp#L300) and a batch scan can assign false times and cadence to candidates.
+- **How to reproduce it.** Reproduced with `SerWriter` and a fresh `SerReader` for each row below. Use 640 × 480 Mono8 frames filled with value 32, starting at Unix second 1,790,000,000, 40 ms apart. Set the reader fallback to 25 fps. Flush before each reopen. The extra frame occupies 307,200 bytes. Only 200 bytes are needed to pass the length check for 25 timestamps.
+- **Fix.** For SeleneWatch files, check the exact trailer length and compare the first timestamp with the writer's header anchor. A length check alone misses a tail that happens to match the trailer size. If the trailer cannot be distinguished from image data, read the complete declared frames using the existing fallback and label the intervals estimated. Preserve a valid header start and keep `;undated` sources undated. Avoid imposing SeleneWatch-specific assumptions on other writers.
+
+| Point of reopening | Frames read | Trailer reported | First time in Unix seconds | First interval |
+| --- | ---: | --- | ---: | ---: |
+| 25 frames, immediately after `updateCount()` | 25 | No, nominal cadence | 1,790,000,000 | 40 ms |
+| One more frame appended, before the next count update | 25 | Yes, actually image bytes | 169,352,956,281 | 0 ms |
+| After `finish()` | 26 | Yes | 1,790,000,000 | 40 ms |
+
+**Acceptance.** Extend [the SER checkpoint test](tests/ser_writer_tests.cpp#L251) and [the open recording test](tests/session_record_tests.cpp#L907) to check timing as well as readable frames. Cover a partial tail, an exact-size false trailer, a normally completed file, a dated source and an undated source. Verify the fallback flag and original pixels on replay.
+
+#### 2. High — An empty frame log can accompany a successful recording
+
+- **When it happens.** `frames.txt` fails while the video still writes, for example during the last second before Stop. [The periodic flush](src/recording/recording_writer.cpp#L575) may never run again.
+- **What happens.** [The per-frame write](src/recording/recording_writer.cpp#L523) flushes the text stream without checking its status. [Finalization](src/recording/recording_writer.cpp#L301) closes the ledger and [publishes completion](src/recording/recording_writer.cpp#L340) based on the SER alone. The observer can lose the exact frame indices, gaps and per-frame test marks without a failure indication.
+- **How to reproduce it.** Reproduced in a scratch copy of `RecordingWriter`. Replace only the ledger's `QFile` with a subclass whose `writeData` counts calls and returns −1. Start with frame 4, then submit frame 6 at +80 ms with `syntheticFlash = true`. Use 128 × 96 Mono8 and a 1,000,000-byte queue. Stop before the one-second update and wait for the writer. Two failed writes left **zero bytes** in `frames.txt`. The writer reported two frames, `Status.failed == false` and `complete: yes` in `recording.txt`.
+- **Fix.** Check the stream status after each ledger write, the file's final flush, and the opening and closing summary writes. Name the failed file in the outcome. Withhold the completion marker if the ledger failed. Keep video and ledger success separate so the SER can still be finalized and read.
+
+**Acceptance.** Exercise failed and short writes, a last-flush failure and a failed summary. The session must surface the failure even if the summary cannot be written. Reopen the video and verify the recoverable frames. With healthy storage, the same input must give both frame rows, the gap for frame 5, the test mark on frame 6 and a complete recording. Keep [the existing slow disk behaviour](tests/session_record_tests.cpp#L847) for frames already queued.
+
+### Time-lapse provenance
+
+#### 3. High — A derived SER loses the test-data flag
+
+- **When it happens.** The observer stacks a marked replay or a simulated source and exports the processed time-lapse. The exported video may later be opened on its own.
+- **What happens.** The [raw burst copy](src/timelapse/timelapse_session.cpp#L191) retains the flag. [Stack metadata](src/timelapse/timelapse_session.cpp#L977) drops it. [FITS conversion](src/timelapse/stack_processor.cpp#L3202) and [SER export](src/timelapse/video_exporter.cpp#L517) then produce a file that reopens without a test warning. This concerns a finished export, a different case from the [earlier review of unfinished SER files](implemented%20features.md#maintainer-feedback-and-updated-behavior).
+- **How to reproduce it.** Reproduced with `TimelapseSession` using the fixed-camera defaults, raw SER saving on and a 32 MiB budget. Supply four 128 × 96 Mono8 frames at 0, 2, 5 and 7 s with `replayed` and `testSource` true. Allow the worker to finish each burst. Stop, wait for completion and run `resharpenTimelapseSession` with sharpening off, stretched SER on and MP4 off. Both one-frame raw SER files returned `isTestData() == true`. The two-frame processed SER returned false. The time-lapse log had no test indication.
+- **Fix.** Carry [`isTestFrame`](src/core/frame.h#L154) from the frames actually retained for each stack into its FITS metadata and log entry. Read the mark back during reprocessing and pass it to the existing SER writer for each exported frame. The writer already knows how to mark the whole file when a later frame is test data. Keep the mark independent of whether the optional raw copies were saved.
+
+**Acceptance.** Extend [the fixed-camera round trip](tests/timelapse_tests.cpp#L1324). Repeat with raw saving off, a test frame only in the second stack, and a wholly unmarked control. Check individual FITS files, the journal and the reopened SER. Preserve the mark when rebuilding from raw files and when processing saved stacks again. Keep older stacks readable and do not infer a test mark from a filename or camera name.
+
+### Worker lifetime and memory
+
+#### 4. High — A slow write can cost the final faint find its clip
+
+- **When it happens.** The source ends with a find awaiting its last decision. Checking disk space, saving the strip or appending the journal takes the faint worker more than a second. A sleeping drive is one way this can occur.
+- **What happens.** [Session::finishClips](src/session/session.cpp#L1346) ignores the result of its one-second wait and takes requests once. [The worker](src/session/faint_flash_watch.cpp#L315) publishes the request only after disk work. [Closing the watch](src/session/session.cpp#L437) queues the finish. From then on [requests are no longer returned](src/session/faint_flash_watch.cpp#L164), and [unanswered finds](src/session/faint_flash_watch.cpp#L386) are logged as `watch_ended`. A candidate can be listed without its original frames even when the ring still held them.
+- **How to reproduce it.** Reproduced at the worker boundary using the [existing faint-search fixture](tests/faint_flash_tests.cpp#L1060). Generate 96 pictures numbered 0–95 with one spot at picture 80 (source frame 1080), at (201, 143), height 18 and width 5.5. Offer them in order and wait after each so none are skipped. In a scratch copy insert a delay immediately before the storage check in `FaintFlashWatch::write`. Follow the session's sequence of `interrupted()`, `waitIdle(1 s)`, `takeClipRequests()`, answering any requests, `finish("source ended")` and a final wait. This tested the worker and request sequence. It did not run a camera or write an actual event clip.
+- **Fix.** At [end of file](src/session/session.cpp#L2193), drain the final decisions and take the requests before releasing the ring. For a live stop, separate publishing decisions from optional picture I/O and let closing work finish against the old run. Preserve the association between each find, its clip answer and its journal entry. Extending the camera thread's wait would still lose requests on a slower drive.
+
+| Delay before storage check | One-second wait completed | Possible finds | Clip requests received | Logged as `watch_ended` |
+| --- | --- | ---: | ---: | --- |
+| None | Yes | 1 | 1 | No |
+| 1.3 s | No | 1 | 0 | Yes |
+
+**Acceptance.** Add a session test that holds the worker until after the previous timeout, then releases it. With frames and storage available, the final find must get exactly one clip outcome, including when a live detection already opened that clip. Preserve the remark and group suppression when too few frames follow a find. Repeat for two finds, source failure, loop boundary, Stop followed by a new watch and close. Check both the saved journal and the final report. No late result may enter another run or group.
+
+#### 5. Medium — The sky tracer allocates image buffers outside the RAM ceiling
+
+- **When it happens.** A sky clip is traced with a horizon mask while capture and writing have used the available budget. [Feature-145](#what-was-built-for-part-2-of-feature-145-1-january-2027) uses the frames already held by the writer, but the mask is a separate full-frame allocation.
+- **What happens.** [Tracer](src/recording/streak_trace.cpp#L83) allocates one byte per sensor pixel for a mask and [additional numeric buffers](src/recording/streak_trace.cpp#L181) using ordinary vectors. The mask alone takes 2,073,600 bytes at 1920 × 1080. The optional work can exceed the observer's ceiling without an allocation refusal being counted.
+- **How to reproduce it.** Reproduced with 40 shared-budget Mono8 frames of 1920 × 1080, 33 ms apart. Start with 100 MiB, then set the limit to the 82,944,000 bytes already held by the frames. Supply a patch on frame 20 at (960, 540) and a rectangular mask over the bottom of the picture from y = 900. Call `traceStreaks`. It tried one patch. Used, peak and limit all read 82,944,000 bytes. Refusals stayed at zero. These are the budget counter's readings, not process memory measurements.
+- **Fix.** Use the frames' shared budget for the mask and numeric scratch buffers, following [the overview](src/recording/clip_overview.cpp#L106). [The writer](src/recording/event_writer.cpp#L577) can already record why tracing failed. If memory is refused, skip the optional measurement with that reason. Never work around the refusal by tracing without the mask.
+
+**Acceptance.** With no headroom, verify a counted refusal, a readable reason and an intact clip, frame log and candidate journal. With sufficient headroom, rerun [the existing sky fixtures](tests/sky_extras_tests.cpp#L1589) and compare paths, masked areas, drift, reports and retention decisions. Check that the scratch allocation is released on both success and failure.
+
+### Settings ownership
+
+#### 6. Low — A watch-specific solver preference lives in a widget
+
+- **When it happens.** The observer changes the solver used by the Flashes watch or restores a saved choice at startup.
+- **What happens.** [DetectionPanel](src/ui/detection_panel.cpp#L549) reads and writes `flashes/lunarSolverMode` directly. This bypasses [the declared owner of watch settings](src/settings/watch_settings.h#L31). A choice that can permit online processing is outside the central settings tests. The review found no evidence of an unintended upload.
+- **How to reproduce it.** Found by inspection. Search for `flashes/lunarSolverMode` in `src/` and `tests/`. The only production access is in the panel. [The UI test](tests/ui_tests.cpp#L8366) checks the stored value directly.
+- **Fix.** Move key access and default handling to `settings/watch_settings` using the existing pattern for [the faint search](src/settings/watch_settings.h#L65). Keep the key, the existing values, the local-only fallback and the independent Atlas preference. Keep the widget responsible for presenting and changing the choice.
+
+**Acceptance.** Exercise all three saved choices, a missing key and an invalid value with the registry and portable INI backends in [the watch settings suite](tests/watch_settings_tests.cpp). Keep the UI round trip. Switching watches or opening the Atlas must not change the Flashes solver selection.
+
+### Verification and limits of the review
+
+The existing Debug executables gave the following results, including setup and cleanup. The focused probes above exercised cases beyond those suites. The acceptance checks are for the proposed fixes and remain open.
+
+| Suite | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| `dependency_rules` | 5 | 0 | 0 |
+| `watch_settings` | 12 | 0 | 0 |
+| `ser` | 19 | 0 | 0 |
+
+The five probes used temporary output and the existing Debug core library. The ledger failure and the storage delay were injected in local source copies. No production files or observer output were changed by the probes. The review covered selected C++ paths. It did not cover every module, the Go server, the Python client, a fresh full build, the desktop regression suite, physical equipment, a real drive failure or a power interruption.
 
 ## Ideas not yet proposed
 
