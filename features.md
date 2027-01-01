@@ -15,7 +15,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Built, for planets only:** a smooth picture of a planet and its moons in **Process time-lapse**, a second, longer exposure for the moons in each interval, and a helper that finds the two exposures. **Open:** [an evening with a real planet](#work-plan-for-part-b). |
 | Future enhancements | [Feature-143 — Go to the Moon and the planets](#feature-143--go-to-the-moon-and-the-planets) | **Built, waiting for a real mount.** One button for the Moon, Jupiter, Saturn, Uranus and Neptune: solve, one Sync, slew, and correct until the target is near the middle. |
 | Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **[Built](#the-design-that-is-built), waiting for a real star.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Open: a night with a real mount and star, the delay of the cameras, and a video opened in PyMovie and Tangra. |
-| Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Proposed.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. [Reviewed](#review-of-feature-145-1-january-2027): worth building, with six changes. Waiting for the maintainer's decision. |
+| Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Proposed.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. [First review](#review-of-feature-145-1-january-2027) and [second review](#second-review-of-feature-145-1-january-2027) recommend Part 1 first. Waiting for the maintainer's decision. |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -2443,6 +2443,49 @@ In none of the clips that are no longer **Moving** had the detector followed a l
 **Correction.** Event 10 is an aircraft, as the proposal says: it moved steadily on 63 frames. So the 19 videos of that night are 12 meteors, 5 twinkling stars and 2 aircraft. [Feature-80](implemented%20features.md#only-likely-meteors-keep-their-video-31-december-2026) counted 6 stars and one aircraft.
 
 **Limits.** All three nights were recorded at about 30 frames a second. Another lens, colour and 16 bits were not tried. What is a star, an aircraft or a meteor was judged from path and pictures, not confirmed from elsewhere.
+
+### Second review of Feature-145 (1 January 2027)
+
+*OpenAI Codex. I would build Part 1 first and include the retention test below in that change. I checked the current code and the 30–31 December records. I did not repeat the pixel tracing or change the program.*
+
+#### Part 1 and the videos kept
+
+**1. A fixed star can still cost a fast track its video, even with a perfect fit.**
+
+- **When it happens.** Two patches share a frame in 87 of the 1,112 clips. The risk is a short, fast track that changes detector IDs while another light stays in view.
+- **What happens.** [`fastTrack`](src/recording/meteor_filter.cpp#L49) tests neighbouring rows of the whole patch list. A row for the star between each pair of moving points hides every successive pair. If no other check saves the clip, [the writer removes its video](src/recording/event_writer.cpp#L53).
+- **How to reproduce it.** Reproduced with synthetic metadata through `reviewMeteorClip`. At 33 ms intervals put a compact 20-pixel patch at x = 100, 115, 130 and y = 100, with a different track ID each time. Add a fixed 4-pixel patch at (800, 400) with one ID on all three frames, always listed second. Give both the same peak of 8 σ and elongation of 1. The fit found all three moving points at 455 px/s and the decision was **Reject**. Swapping the two rows on the middle frame alone gave **Likely meteor** at the same speed. Neither decision read pixels.
+- **Fix.** For each fitted track, compare its own points in frame order. Keep the existing speed and step checks and require consecutive source indices. Test both row orders and a missing middle frame. A better `skyMotion` fit alone cannot fix this.
+
+**2. The earlier comparison counts clips the observer never sees in the gallery.**
+
+- **When it happens.** A report is rebuilt after **Only keep meteors** removed videos.
+- **What happens.** The 222 moving clips and 153 joins above describe a fit on all metadata. They overstate the change to that night's report. In particular, rebuilding it cannot bring back the fast track in `20261231-015248-821`.
+- **How to reproduce it.** I ran [`buildGallery`](src/recording/report_cards.cpp#L824) read-only on the saved session. It returned 19 clips in 19 events, 16 **Moving**, with 1,093 clips under **Filtered clips and reasons**. Of the 222 saved `group: moving` entries, 206 were in that filtered list.
+- **Fix.** Keep the all-clip comparison as a test of the fitter. Test the actual gallery separately with the saved decisions intact. Test the mixed clip's fast track directly from its patches. Its missing video rules out a replay of Part 2.
+
+#### Part 2 and the saved measurements
+
+**3. Keep the same measurements when the observer leaves the video in the recording.**
+
+- **When it happens.** The observer scans a recording with [`--no-clip-video`](MANUAL.md#evidence-without-videos) or the corresponding window setting.
+- **What happens.** The proposal's **All clips** row skips tracing without `event.ser`. A one-trigger streak like Event 2 could then be **Brief** or **Moving** solely because of the storage choice. [Feature-106](PROJECT_DESCRIPTION.md#4-evidence-rules) promises the same measurements.
+- **How to reproduce it.** Found by inspection. [The writer](src/recording/event_writer.cpp#L1531) skips writing the video and still has the frames for the overview. Scan the same faint streak with both settings and compare trace rows, group and speed.
+- **Fix.** Trace once from the frames already in memory before writing the description and overview. When rebuilding a report, use only saved measurements. Older clips without a trace still get Part 1.
+
+**4. Keep a trace in one coordinate system when stars drift.**
+
+- **When it happens.** **Compensate for star drift** is following the field. [Patch centres](src/recording/clip_groups.h#L83) follow the stars. Boxes, peaks and the pixels read by [the neighbour check](src/recording/meteor_filter.cpp#L236) stay on the sensor.
+- **What happens.** Using a fitted centre directly on the frame can miss the streak or mark the wrong place. Mixing the two sets of positions also changes the measured speed.
+- **How to reproduce it.** Found by inspection. Test a horizontal streak with a 10 px vertical sensor offset. The correct sensor position already falls outside the proposed 3.5 px corridor if the offset is ignored. Repeat with the offset changing during the streak.
+- **Fix.** Carry the detector's per-frame offset through the clip, including frames without triggers. Use it to locate pixels and draw marks, and transform measurements back for the fit. [Capture already records the offsets in its history](src/capture/event_capture.cpp#L122). A simpler first version could skip tracing during drift compensation and say why, at the cost of faint extensions on those watches.
+
+**5. Give each traced path an identity and count each exposure once per path.**
+
+- **When it happens.** Two objects share a clip, or one streak breaks into separate patches on one frame.
+- **What happens.** The proposed `streak_trace:` rows have no path identifier. A rebuilt report cannot reliably assign the points to two overlapping paths. Counting patches as frames also inflates the duration in frames.
+- **How to reproduce it.** Checked the saved rows. Event 13 has 14 patches on **13** frames. Frame 496301 has both the moving patch and a distant star. The mixed clip in point 2 has six patches on the first five frames, with two close together on frame 371667. Round-trip two paths sharing a frame through [`EventMetadata::inspect`](src/recording/event_metadata.cpp#L30) and rebuild the report from text alone.
+- **Fix.** Give each path a clip-local number on its summary and points, independent of detector track IDs. Save the chosen position and its origin for each frame. Count distinct frame indices per path, count a detected frame only once even if remeasured, and leave the other object's patch available. Check that the overview and rebuilt report give the same endpoints and counts.
 
 ## Ideas not yet proposed
 
