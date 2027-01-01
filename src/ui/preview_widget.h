@@ -113,6 +113,7 @@ public:
     [[nodiscard]] int controlPointAt(QPointF widgetPosition) const;
     // While on, a click on the image reports its place through pointClicked.
     void setPointEditing(bool on);
+    [[nodiscard]] bool pointEditing() const { return pointEditing_; }
     // Feature-96: areas in which no alignment point may lie.
     void setExclusionZones(std::vector<QRect> zones);
     [[nodiscard]] const std::vector<QRect>& exclusionZones() const { return exclusionZones_; }

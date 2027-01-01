@@ -1,4 +1,5 @@
 #include "ui/measure_panel.h"
+#include "ui/focus_tab.h"
 #include "ui/histogram_plot.h"
 
 #include <QtCore/QSignalBlocker>
@@ -188,14 +189,17 @@ MeasurePanel::MeasurePanel(QWidget* parent) : QWidget(parent)
     connect(drawLimbBox_, &QToolButton::toggled, this, &MeasurePanel::drawLimbBoxToggled);
     connect(clearLimbBox_, &QToolButton::clicked, this, &MeasurePanel::clearLimbBoxRequested);
     setSharpnessState({});
+
+    focus_ = new FocusTab(tabs_);
+    tabs_->addTab(focus_, "Focus");
+    setFocusOffered(false);
 }
 
-bool MeasurePanel::showingArea() const
-{
-    return tabs_->currentIndex() == 0;
-}
+MeasurePanel::Tab MeasurePanel::tab() const { return static_cast<Tab>(tabs_->currentIndex()); }
 
-void MeasurePanel::openTab(bool area) { tabs_->setCurrentIndex(area ? 0 : 1); }
+void MeasurePanel::openTab(Tab tab) { tabs_->setCurrentIndex(static_cast<int>(tab)); }
+
+void MeasurePanel::setFocusOffered(bool offered) { tabs_->setTabVisible(static_cast<int>(Tab::Focus), offered); }
 
 void MeasurePanel::setDrawing(bool on)
 {

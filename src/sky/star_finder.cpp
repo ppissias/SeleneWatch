@@ -1,6 +1,6 @@
 #include "sky/star_finder.h"
 
-#include "core/frame_intensity.h"
+#include "sky/star_light.h"
 #include "sky/star_lookup.h"
 
 #include <algorithm>
@@ -22,94 +22,7 @@ constexpr size_t kMostAnchors = 60;
 
 double length(QPointF p) { return std::hypot(p.x(), p.y()); }
 
-double medianOf(std::vector<double>& values)
-{
-    if (values.empty()) return 0;
-    const auto middle = values.begin() + static_cast<std::ptrdiff_t>(values.size() / 2);
-    std::ranges::nth_element(values, middle);
-    return *middle;
-}
-
-// The frame as brightness: pixel by pixel, or in the blocks of a colour sensor.
-class Light
-{
-public:
-    explicit Light(const Frame& frame)
-        : frame_(frame), step_(isRawBayer(frame) ? 2 : 1), width_(frame.width / step_), height_(frame.height / step_)
-        , burntOut_(frameBurntOutCode(frame))
-    {
-    }
-    [[nodiscard]] int step() const { return step_; }
-    [[nodiscard]] int width() const { return width_; }
-    [[nodiscard]] int height() const { return height_; }
-    [[nodiscard]] double at(int x, int y) const
-    {
-        if (step_ == 1) return frameIntensity(frame_, x, y);
-        return 0.25 * (frameIntensity(frame_, 2 * x, 2 * y) + frameIntensity(frame_, 2 * x + 1, 2 * y)
-            + frameIntensity(frame_, 2 * x, 2 * y + 1) + frameIntensity(frame_, 2 * x + 1, 2 * y + 1));
-    }
-    // The highest single sample there.
-    [[nodiscard]] double highest(int x, int y) const
-    {
-        double high = 0;
-        for (int j = 0; j < step_; ++j)
-            for (int i = 0; i < step_; ++i)
-            {
-                const int px = step_ * x + i, py = step_ * y + j;
-                if (frame_.format == PixelFormat::RGB888)
-                {
-                    const uint8_t* rgb = &frame_.data[3 * (static_cast<size_t>(py) * frame_.width + px)];
-                    high = std::max({high, double(rgb[0]), double(rgb[1]), double(rgb[2])});
-                }
-                else high = std::max(high, double(frameIntensity(frame_, px, py)));
-            }
-        return high;
-    }
-    [[nodiscard]] double burntOut() const { return burntOut_; }
-    [[nodiscard]] double range() const { return frameMaxCode(frame_); }
-    [[nodiscard]] QPointF native(double x, double y) const { return {(x + 0.5) * step_, (y + 0.5) * step_}; }
-    [[nodiscard]] QPointF block(QPointF native) const { return {native.x() / step_ - 0.5, native.y() / step_ - 0.5}; }
-
-private:
-    const Frame& frame_;
-    int step_, width_, height_;
-    double burntOut_;
-};
-
-struct Sky
-{
-    double level{0}, noise{0};
-};
-
-// The mean and the scatter without the stars, which only make pixels brighter. Begins
-// with the middle value and the scatter below it.
-Sky skyOf(std::vector<double>& values)
-{
-    Sky sky;
-    sky.level = medianOf(values);
-    double sum = 0;
-    size_t count = 0;
-    for (const double v : values)
-        if (v < sky.level) { sum += (v - sky.level) * (v - sky.level); ++count; }
-    // Whole numbers cannot show less noise than their own steps.
-    constexpr double kLeast = 0.3;
-    sky.noise = std::max(kLeast, count ? std::sqrt(sum / count) : 0.0);
-    for (int pass = 0; pass < 3; ++pass)
-    {
-        double mean = 0, squares = 0;
-        count = 0;
-        for (const double v : values)
-            if (std::abs(v - sky.level) <= 2.5 * sky.noise) { mean += v; squares += v * v; ++count; }
-        if (count < 8) break;
-        mean /= count;
-        // What was cut off at 2.5 times the scatter belongs to it: 6 percent.
-        sky.noise = std::max(kLeast, 1.06 * std::sqrt(std::max(0.0, squares / count - mean * mean)));
-        sky.level = mean;
-    }
-    return sky;
-}
-
-Sky skyAround(const Light& light, int x, int y, int inner)
+SkyLevel skyAround(const FrameLight& light, int x, int y, int inner)
 {
     const int outer = inner + 6;
     std::vector<double> values;
@@ -120,7 +33,7 @@ Sky skyAround(const Light& light, int x, int y, int inner)
 }
 
 // Measures the star whose brightest part is at x, y (blocks). Empty for a hot pixel.
-std::optional<FrameStar> measured(const Light& light, double x, double y, bool force)
+std::optional<FrameStar> measured(const FrameLight& light, double x, double y, bool force)
 {
     const auto inside = [&](int i, int j) { return i >= 0 && j >= 0 && i < light.width() && j < light.height(); };
     int cx = static_cast<int>(std::lround(x)), cy = static_cast<int>(std::lround(y));
@@ -136,7 +49,7 @@ std::optional<FrameStar> measured(const Light& light, double x, double y, bool f
         y = cy;
     }
     // An overexposed star is wide. Its sky lies outside of it.
-    Sky sky = skyAround(light, cx, cy, 6);
+    SkyLevel sky = skyAround(light, cx, cy, 6);
     const auto ring = [&](int radius) {
         // The middle value, so that a hot pixel or another star on the ring does not count.
         std::vector<double> values;
@@ -147,7 +60,7 @@ std::optional<FrameStar> measured(const Light& light, double x, double y, bool f
             const int i = cx + static_cast<int>(std::lround(radius * std::cos(a))), j = cy + static_cast<int>(std::lround(radius * std::sin(a)));
             if (inside(i, j)) values.push_back(light.at(i, j));
         }
-        return medianOf(values);
+        return middleOf(values);
     };
     int radius = 3;
     if (!force)
@@ -214,12 +127,12 @@ std::vector<FrameStar> findStars(const Frame& frame, size_t most)
 {
     std::vector<FrameStar> stars;
     if (!frameIsWhole(frame)) return stars;
-    const Light light(frame);
+    const FrameLight light(frame);
     const int w = light.width(), h = light.height();
     constexpr int kTile = 48;
     if (w < 16 || h < 16) return stars;
     const int across = (w + kTile - 1) / kTile, down = (h + kTile - 1) / kTile;
-    std::vector<Sky> skies;
+    std::vector<SkyLevel> skies;
     std::vector<double> values;
     for (int ty = 0; ty < down; ++ty)
         for (int tx = 0; tx < across; ++tx)
@@ -250,7 +163,7 @@ std::vector<FrameStar> findStars(const Frame& frame, size_t most)
         const auto& own = rows[middle % 5];
         for (int x = 3; x < w - 3; ++x)
         {
-            const Sky& sky = skies[static_cast<size_t>(middle / kTile) * across + x / kTile];
+            const SkyLevel& sky = skies[static_cast<size_t>(middle / kTile) * across + x / kTile];
             const double above = own[x] - sky.level;
             if (above < kStandsOut * sky.noise / 3) continue;
             bool highest = true;
@@ -278,12 +191,12 @@ std::vector<FrameStar> findStars(const Frame& frame, size_t most)
 std::optional<FrameStar> starNear(const Frame& frame, QPointF place, double within)
 {
     if (!frameIsWhole(frame)) return {};
-    const Light light(frame);
+    const FrameLight light(frame);
     const QPointF p = light.block(place);
     const double reach = within / light.step();
     const int cx = static_cast<int>(std::lround(p.x())), cy = static_cast<int>(std::lround(p.y())), r = static_cast<int>(std::ceil(reach));
     if (cx - r < 1 || cy - r < 1 || cx + r >= light.width() - 1 || cy + r >= light.height() - 1) return {};
-    const Sky sky = skyAround(light, cx, cy, r + 3);
+    const SkyLevel sky = skyAround(light, cx, cy, r + 3);
     struct Peak { double above; int x, y; };
     std::vector<Peak> peaks;
     for (int y = cy - r; y <= cy + r; ++y)
@@ -307,7 +220,7 @@ std::optional<FrameStar> starNear(const Frame& frame, QPointF place, double with
 std::optional<FrameStar> lightAt(const Frame& frame, QPointF place)
 {
     if (!frameIsWhole(frame)) return {};
-    const Light light(frame);
+    const FrameLight light(frame);
     const QPointF p = light.block(place);
     return measured(light, p.x(), p.y(), true);
 }
@@ -563,9 +476,9 @@ StarMark markStar(const Frame& frame, const KnownStar& star, const StarSolution&
                                : "The brightness of this star is not known, so it cannot be checked. The mark shows the calculated place.";
         return mark;
     }
-    const double middle = medianOf(zero);
+    const double middle = middleOf(zero);
     for (double& z : zero) z = std::abs(z - middle);
-    const double limit = std::clamp(4 * 1.4826 * medianOf(zero), 0.8, 1.5) + (blue ? 0 : 0.7);
+    const double limit = std::clamp(4 * 1.4826 * middleOf(zero), 0.8, 1.5) + (blue ? 0 : 0.7);
     const double fainter = middle - 2.5 * std::log10(found->light) - *expected;
     // An overexposed star shows less light than it has.
     if (fainter < -limit || (fainter > limit && !found->overexposed))
@@ -644,7 +557,7 @@ std::vector<StarFollower::Match> StarFollower::followed(const Frame& frame, doub
         dx.push_back(by.x());
         dy.push_back(by.y());
     }
-    const QPointF common{medianOf(dx), medianOf(dy)};
+    const QPointF common{middleOf(dx), middleOf(dy)};
     std::erase_if(matches, [&](const Match& m) { return length(m.star.place - now(anchors_[m.anchor].then) - common) > 2.5 * unit_; });
     return matches;
 }

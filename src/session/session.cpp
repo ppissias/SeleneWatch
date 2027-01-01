@@ -773,7 +773,9 @@ bool Session::exposureEditable(double seconds) const
 {
     if (cameraSettingsEditable()) return true;
     std::lock_guard lock(requestMutex_);
-    return running_ && mode_.load() == Mode::TimeLapse && ownExposure_ && std::abs(seconds - askedExposure_) < 1.5e-6;
+    // A recording that is to begin waits for the observer's own exposure.
+    return running_ && exposureLoan_ && std::abs(seconds - askedExposure_) < 1.5e-6
+        && (mode_.load() == Mode::TimeLapse || (exposureLoan_->over && !recorder_.status().active));
 }
 
 QString Session::finishingWork() const
@@ -782,7 +784,7 @@ QString Session::finishingWork() const
     if (running_ && mode_.load() != Mode::TimeLapse)
     {
         std::lock_guard lock(requestMutex_);
-        if (ownExposure_) return QStringLiteral("Setting the camera's own exposure again");
+        if (exposureLoan_ && exposureLoan_->to == ExposureLoan::To::TimeLapse) return QStringLiteral("Setting the camera's own exposure again");
     }
     if (!finishing_.load()) return {};
     const auto guide = guider_.status().guide;
@@ -813,6 +815,13 @@ void Session::updateRecording(const FramePtr& frame)
     uint64_t scheduleRevision;
     {
         std::lock_guard lock(requestMutex_);
+        if (!recording_ && exposureLoan_ && exposureLoan_->to == ExposureLoan::To::Tool
+            && (recordRequest_.value_or(false) || (schedule_ && schedule_->inPreview && frame->timestampKnown && frame->timestamp >= schedule_->start)))
+        {
+            // Nothing is recorded with the exposure of a tool.
+            exposureLoan_->over = true;
+            return;
+        }
         if (recordRequest_.value_or(false) && std::chrono::steady_clock::now() < settlingUntil_) return;
         request = recordRequest_;
         recordStarting_ = request.value_or(false);
@@ -1035,7 +1044,7 @@ bool Session::start(QString& error, Mode mode, std::optional<TuneWatchRequest> i
     unsupportedFlashFrames_.store(0, std::memory_order_relaxed);
     droppedFrames_.store(0); dropsKnown_.store(false);
     sourceFinished_.store(false);
-    { std::lock_guard lock(requestMutex_); manualRequest_.reset(); monitoringRequest_.reset(); cameraTuned_ = false; ownExposure_.reset(); }
+    { std::lock_guard lock(requestMutex_); manualRequest_.reset(); monitoringRequest_.reset(); cameraTuned_ = false; exposureLoan_.reset(); }
     captureResetRequested_.store(false);
     capture_.setMonitoring(mode == Mode::Monitoring);
     mode_.store(mode);
@@ -1101,7 +1110,7 @@ void Session::stop(std::string reason, bool resumeWatch)
     if (!resumeWatch) finishing_.store(true);
     if (tl) tl->stop(reason);
     source_->stop();
-    { std::lock_guard lock(requestMutex_); ownExposure_.reset(); } // The next start sets the observer's settings.
+    { std::lock_guard lock(requestMutex_); exposureLoan_.reset(); } // The next start sets the observer's settings.
     ++sourceGeneration_;
     // Do not block the GUI thread on FFmpeg finalization here; tl stays alive
     // in finishingTimelapses_ until its queued finished callback cleans it up
@@ -1286,7 +1295,7 @@ bool Session::blipBusy() const
 
 uint64_t Session::startAutoTune(TuneWatchRequest request)
 {
-    if (!running_ || sourceFinished_.load() || mode_.load() != Mode::Preview || modeChangePending()) return 0;
+    if (!running_ || sourceFinished_.load() || mode_.load() != Mode::Preview || modeChangePending() || exposureBorrowed()) return 0;
     // A flash check's test flash must never be written into a recording.
     if (request.kind == TuneWatchRequest::Kind::FlashCheck && (recorder_.status().active || blip_.busy())) return 0;
     const uint64_t id = tuneWatch_.start(std::move(request));
@@ -1453,6 +1462,11 @@ bool Session::startTimeLapse(const TimelapseSettings& settings, QString& error,
         error = "a recording waits for its time in Preview; cancel it first";
         return false;
     }
+    if (exposureBorrowed())
+    {
+        error = "the camera does not have its own exposure back yet; try again in a moment";
+        return false;
+    }
     if (settings.watchTransits)
     {
         if (captureSettings_.target != Target::Moon || (transitDetection && !transitDetection->valid()))
@@ -1511,7 +1525,7 @@ bool Session::startTimeLapse(const TimelapseSettings& settings, QString& error,
         cfg.lockRegion = gStatus.lock.region;
     cfg.freeSpace = std::move(freeSpace);
     if (settings.watchTransits) cfg.beforeBurst = [this] { resetCapture(); };
-    if (settings.twoExposures()) cfg.requestExposure = [this](double seconds) { return askForExposure(seconds); };
+    if (settings.twoExposures()) cfg.requestExposure = [this](double seconds) { return askForExposure(seconds, ExposureLoan::To::TimeLapse); };
     cfg.statusChanged = [this](TimelapseStatus status) {
         status.transitWatch = transitState_.load();
         if (notifications_.timeLapseChanged) notifications_.timeLapseChanged(status);
@@ -2113,11 +2127,46 @@ std::shared_ptr<TimelapseSession> Session::runningTimeLapse() const
     return timelapse_ && timelapse_->active() ? timelapse_ : nullptr;
 }
 
-bool Session::askForExposure(double seconds)
+bool Session::borrowExposure(double seconds)
+{
+    if (!cameraSettingsEditable() || !source_ || !source_->acceptsExposure(seconds)) return false;
+    {
+        std::lock_guard lock(requestMutex_);
+        if (exposureLoan_ && exposureLoan_->to != ExposureLoan::To::Tool) return false;
+        if (exposureLoan_) exposureLoan_->over = false;
+    }
+    return askForExposure(seconds, ExposureLoan::To::Tool);
+}
+
+void Session::returnExposure()
+{
+    std::lock_guard lock(requestMutex_);
+    if (exposureLoan_ && exposureLoan_->to == ExposureLoan::To::Tool) exposureLoan_->over = true;
+}
+
+void Session::keepExposure()
+{
+    std::lock_guard lock(requestMutex_);
+    if (exposureLoan_ && exposureLoan_->to == ExposureLoan::To::Tool) exposureLoan_.reset();
+}
+
+bool Session::exposureBorrowed() const
+{
+    std::lock_guard lock(requestMutex_);
+    return running_ && exposureLoan_.has_value();
+}
+
+double Session::observersExposure() const
+{
+    std::lock_guard lock(requestMutex_);
+    return exposureLoan_ ? exposureLoan_->own : streamInfo_.liveExposureSeconds;
+}
+
+bool Session::askForExposure(double seconds, ExposureLoan::To borrower)
 {
     {
         std::lock_guard lock(requestMutex_);
-        if (!ownExposure_) ownExposure_ = streamInfo_.liveExposureSeconds;
+        if (!exposureLoan_) exposureLoan_ = ExposureLoan{borrower, streamInfo_.liveExposureSeconds};
         askedExposure_ = seconds;
         exposurePending_ = true;
         exposureAskedAt_ = std::chrono::steady_clock::now();
@@ -2129,26 +2178,27 @@ bool Session::askForExposure(double seconds)
 
 void Session::restoreExposure()
 {
-    double own = 0;
+    std::optional<ExposureLoan> loan;
     {
         std::lock_guard lock(requestMutex_);
-        if (!ownExposure_) return;
+        loan = exposureLoan_;
     }
-    if (runningTimeLapse()) return;
+    if (!loan || (loan->to == ExposureLoan::To::Tool ? !loan->over : runningTimeLapse() != nullptr)) return;
     {
         std::lock_guard lock(requestMutex_);
-        own = *ownExposure_;
-        if (askedExposure_ == own)
+        if (!exposureLoan_) return;
+        if (askedExposure_ == loan->own)
         {
-            if (!exposurePending_)
+            // Nothing is reported when an earlier request had not reached the camera yet.
+            if (!exposurePending_ || streamInfo_.liveExposureSeconds == loan->own)
             {
-                ownExposure_.reset();
+                exposureLoan_.reset();
                 return;
             }
             if (std::chrono::steady_clock::now() - exposureAskedAt_ < std::chrono::duration<double>(TimelapseSession::kAskAgainSeconds)) return;
         }
     }
-    (void)askForExposure(own);
+    (void)askForExposure(loan->own, loan->to);
 }
 
 void Session::onSettingsChanged(const StreamInfo& info, std::chrono::duration<double> settling)
@@ -2156,7 +2206,7 @@ void Session::onSettingsChanged(const StreamInfo& info, std::chrono::duration<do
     const Mode mode = mode_.load();
     {
         std::lock_guard lock(requestMutex_);
-        if (mode != Mode::Preview && !(mode == Mode::TimeLapse && ownExposure_))
+        if (mode != Mode::Preview && !(mode == Mode::TimeLapse && exposureLoan_))
             throw std::logic_error("camera settings changed outside Preview; stopping to preserve clip metadata");
         // A stream that was tuned is opened again for Monitoring, also after a time-lapse:
         // frames that wait in the camera may still have the other exposure.

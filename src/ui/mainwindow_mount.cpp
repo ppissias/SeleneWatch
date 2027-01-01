@@ -55,7 +55,7 @@ QString MainWindow::mountRunProblem(const MountRun& run, bool moving) const
         return "The simulation needs the testing tools, the simulated camera with the stars, and a simulator of ASCOM or EQMOD under Guiding.";
     const GuideStatus now = session_->guider().status().guide;
     if (run.simulated && !now.mountIsSimulator) return "The connected mount is not a simulator of ASCOM or EQMOD. The simulation moves nothing else.";
-    if (startWhenRead_ || session_->recordingStartPending() || mountStartBlocked() || !session_->finishingWork().isEmpty()
+    if (startWhenRead_ || session_->recordingStartPending() || mountStartBlocked() || !session_->finishingWork().isEmpty() || session_->exposureBorrowed()
         || run.solver != plateSolveSettings_)
         return "Check solver settings and finish pending session work before starting again.";
     if (session_->schedule()) return "Cancel the scheduled recording first.";

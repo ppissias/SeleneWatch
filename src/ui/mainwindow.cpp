@@ -1,4 +1,5 @@
 #include "ui/mainwindow.h"
+#include "ui/focus_run.h"
 #include "ui/gaia_account_dialog.h"
 #include "ui/occultation_dialog.h"
 #include "ui/occultation_watch.h"
@@ -245,7 +246,9 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
         detectionPanel_->setNoiseMeasurement({}); // It belonged to the old camera settings.
         if (plateSolve_) plateSolve_->readback(session_->streamInfo().liveExposureSeconds);
         if (planetExposure_) planetExposure_->readback(session_->streamInfo().liveExposureSeconds);
-        showMessage("Camera controls read back. Preview is settling and relearning.",4000);
+        focusRun_->cameraReadBack(session_->streamInfo().liveExposureSeconds);
+        // It changes the exposure often, and the tab says so.
+        if (!focusRun_->active()) showMessage("Camera controls read back. Preview is settling and relearning.",4000);
     };
     notifications.autoTuneChanged = [this] {
         const TuneWatchStatus status = session_->autoTuneStatus();
@@ -1187,6 +1190,11 @@ void MainWindow::setupDetectionPanel()
     });
     // Feature-109: the noise level, for K and the minimum patch.
     connect(detectionPanel_, &DetectionPanel::noiseMeasurementRequested, this, [this] {
+        if (session_->exposureBorrowed())
+        {
+            showMessage("Close Measure → Focus first: it has set another exposure.", 6000);
+            return;
+        }
         TuneWatchRequest request;
         request.kind = TuneWatchRequest::Kind::Noise;
         request.seconds = 20;
@@ -1386,6 +1394,12 @@ void MainWindow::checkSkyExposure(std::chrono::steady_clock::time_point now)
     {
         skyExposureState_ = {};
         detectionPanel_->showFollow(plateSolve_ || mountDialog_ ? "Paused during star-field setup." : "Paused for the occultation.");
+        return;
+    }
+    if (lensFocusOpen() || session_->exposureBorrowed())
+    {
+        skyExposureState_ = {};
+        detectionPanel_->showFollow("Paused while Measure → Focus is open.");
         return;
     }
     // Every camera family numbers Exposure 0 and Gain 1, in microseconds and their own units.
@@ -3130,7 +3144,7 @@ void MainWindow::solvePreview(const PlateSolveSettings& settings, QWidget* paren
     const auto run = session_->runId();
     input.available = [this, camera, run] {
         return session_->runId() == run && session_->cameraSettingsEditable()
-            && !session_->schedule()
+            && !session_->schedule() && !session_->exposureBorrowed()
             && session_->guider().status().guide.mode == GuideMode::Idle
             && activeCamera() == camera && (!camera || !camera->controls()->liveEditPending());
     };
@@ -3144,7 +3158,7 @@ void MainWindow::solvePreview(const PlateSolveSettings& settings, QWidget* paren
         if (camera)
         {
             const auto range = camera->controls()->controlRange(0);
-            const double seconds = session_->streamInfo().liveExposureSeconds;
+            const double seconds = session_->observersExposure();
             input.exposure.seconds = seconds;
             if (range && camera->controls()->canChange(0) && seconds > 0 && seconds <= 30)
             {
@@ -3156,7 +3170,8 @@ void MainWindow::solvePreview(const PlateSolveSettings& settings, QWidget* paren
     }
     else
     {
-        input.description = "Start idle Preview before testing a star field.";
+        input.description = session_->exposureBorrowed() ? "Close Measure → Focus first: it has set another exposure."
+            : "Start idle Preview before testing a star field.";
         input.available = [] { return false; };
     }
     PlateSolveDialog dialog(std::move(input), settings, parent);
@@ -4427,6 +4442,7 @@ CameraFamilyPanel* MainWindow::activeCamera() const
 void MainWindow::updateControls()
 {
     updateFlashWidth();
+    updateLensFocus();
     const bool running = session_->isRunning();
     const bool recording = recordingSelected();
     const bool monitoring = session_->mode()==Session::Mode::Monitoring;
@@ -5535,6 +5551,7 @@ void MainWindow::onApplyLiveCamera()
         if (CameraFamilyPanel* camera = activeCamera())
         {
             camera->requestLiveControls();
+            focusRun_->observerChangedCamera();
             // A camera may finish an exposure first.
             const double exposure = std::max(session_->streamInfo().liveExposureSeconds, camera->controls()->controlValue(0).value_or(0) / 1e6);
             cameraAnswer_.setRemainingTime(10000 + int(4000 * std::min(exposure, 60.0)));
@@ -5634,6 +5651,7 @@ void MainWindow::showLatestFrame()
         if (changed) resetMeasurements();
         if (plateSolve_ && packet.detection) plateSolve_->preview(frame, packet.detection->settling);
         if (planetExposure_ && packet.detection) planetExposure_->addFrame(*frame, packet.detection->settling);
+        focusRun_->addFrame(frame, packet.detection && packet.detection->settling);
         giveFrameToOccultation(frame, packet.detection && packet.detection->settling);
         if (firstFrame) updateMeasure();
         if (const int side = std::min(frame->width, frame->height); side != frameShortSide_)

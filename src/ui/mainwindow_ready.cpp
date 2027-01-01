@@ -161,9 +161,9 @@ void MainWindow::openFlashReady()
 
 void MainWindow::onReadyStep(FlashReadiness::Step step)
 {
-    const auto measure = [this](bool area) {
+    const auto measure = [this](MeasurePanel::Tab tab) {
         measureButton_->setChecked(true);
-        measurePanel_->openTab(area);
+        measurePanel_->openTab(tab);
         measureWindow_->raise();
         measureWindow_->activateWindow();
     };
@@ -171,7 +171,7 @@ void MainWindow::onReadyStep(FlashReadiness::Step step)
     {
     case FlashReadiness::Site: onSiteAndInstrument(); break;
     case FlashReadiness::Brightness:
-        measure(true);
+        measure(MeasurePanel::Tab::Area);
         if (!measureArea_) chooseDrawing(Drawing::Area);
         break;
     case FlashReadiness::Stabilization: detectionPanel_->turnOnStabilization(); break;
@@ -179,7 +179,7 @@ void MainWindow::onReadyStep(FlashReadiness::Step step)
         toolGuidingButton_->setChecked(true);
         guidingDock_->raise();
         break;
-    case FlashReadiness::Seeing: measure(false); break;
+    case FlashReadiness::Seeing: measure(MeasurePanel::Tab::Seeing); break;
     case FlashReadiness::NotWatched: detectionPanel_->showLeftOut(detectionPanel_->overlay() != DetectionOverlay::Mask); break;
     case FlashReadiness::Noise: detectionPanel_->toggleNoiseMeasurement(); break;
     case FlashReadiness::Coordinates: onDetermineLunarCoordsClicked(); break;

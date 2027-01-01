@@ -439,7 +439,7 @@ The [camera settings guide](CAMERA_SETTINGS_GUIDE.md) suggests exposure, gain an
 
 ### 1.7 Measure
 
-Open **Measure** beside the drawing tools above the preview. It works on live frames and recordings, including during Monitoring. You choose the exposure, gain and sensitivity K. **Measure** leaves them alone.
+Open **Measure** beside the drawing tools above the preview. It works on live frames and recordings, including during Monitoring. You choose the exposure, gain and sensitivity K. **Area** and **Seeing** leave them alone. In the sky watches there is a third tab, [Focus](#focus), which borrows the exposure while you focus a lens.
 
 #### Area
 
@@ -480,6 +480,45 @@ For a flash watch the exposure is long. The bright side is then overexposed, but
 The result says **at most**, because mountains at the edge of the Moon blur it a little more. On two nights satellites crossed the picture and showed the true width: 6.2 px instead of the 7.6 px from the edge, and about 7 px instead of about 9 px. The search for possible faint flashes and the report allow for this. On the NASA recording of 17 March 2013 the edge gave 5.2 px, and the flash itself was about 3.6 px wide.
 
 With a width selected, compare **Minimum patch** with the estimated size of a faint flash at about 1.5 times K. Adjust K and **Minimum patch** in **Detection**. Check **Would trigger** in Preview and try a [marked test flash](#9-test-signals) with **View → Testing tools**. Turn testing tools off before observing.
+
+#### Focus
+
+For a wide lens that you focus by hand, as for a meteor watch. SeleneWatch measures how wide a star is in the picture while you turn the lens. The tab is there in **Fast sky events** and **Slow & faint sky**, and works in Preview.
+
+1. Point the camera at the sky and start Preview. Turn the lens until you see points of light, sharp or not.
+2. Open **Measure → Focus** and press **Find a star**. SeleneWatch tries exposures of about 30, 100 and 200 ms at the gain you have set. It picks a star that stands alone on clear sky, marks it in the preview and shows it enlarged. To use another star, click it in the preview.
+3. Turn the lens a little, let go, and wait for the words. The bar gets shorter as the star gets sharper. The line on it marks the smallest width seen.
+4. Go on while it says **Sharper**. When it says **Wider**, turn back until you read **Close to best seen**.
+5. Tighten the lens and look again, because tightening can turn it.
+6. Press **Done**. Your own exposure comes back. Now choose the exposure and gain for the night, draw the mask, and check the sky under [Area](#area).
+
+![The Focus tab while the lens is turned too far](docs/images/manual-measure-focus.png)
+
+*A drawn star. The lens was turned past the best place: the star is 3.7 pixels wide now and was 2.0 before.*
+
+| Words | What to do |
+| --- | --- |
+| **Wait** | Let go of the lens. The last readings do not agree yet, or no new pictures arrive. |
+| **Try a small turn** | The star is measured. Turn a little, in either direction. |
+| **Sharper: go on**, **Wider: turn back** | Compared with the place of the lens before this one. |
+| **Close to best seen** | The star got sharper, then wider, and is now as small as it has been. |
+| **No star found** | Turn the lens until points of light appear and try again, or click a star. |
+| **No star here** | There is no star where you clicked. Click the middle of one. |
+| **Another star is too close** | Two stars that run together cannot be measured. Click one that stands alone. |
+| **Too bright** | The star is overexposed even with the shortest exposure. Click a fainter one. |
+| **Too faint** | Click a brighter star. |
+| **Very small** | A very sharp star or a hot pixel. If it does not change when you turn the lens, click another one. |
+| **Star lost** | The camera moved too far. Click the same star again. The smallest width stays. |
+| **Not now** | The line below says what has to end first, for example a recording. |
+
+- **Best seen is the best of the places you tried.** SeleneWatch cannot know whether the lens would do better further on. So always turn until it says **Wider**.
+- **A shake does no harm.** Turning the lens moves the camera. That only makes the star look wider for a moment, and the words wait until it is over. The star is followed if it moves by less than 40 pixels.
+- **The exposure changes by itself** while the tab works. A star that gets sharper also gets brighter, and an overexposed star looks wider than it is. So SeleneWatch shortens the exposure in time. The gain and the settings in the camera's panel stay as they are.
+- **Your exposure comes back** when you leave the tab, and before a recording or Monitoring starts. If you change the exposure or the gain yourself meanwhile, your value stays. **Follow the sky's brightness** pauses while the tab is open.
+- **On a recording** you can practise, but the exposure cannot change.
+- **With a raw colour camera** the readings are coarser. A star in perfect focus may not be found there, because it is as small as a hot pixel. Click it, or turn the lens a little first.
+
+SeleneWatch finds stars with these rules on drawn skies and on short clips of one night with one 8 mm lens and one camera, blurred by calculation. It has not been used at night with a lens that is turned.
 
 ### 1.8 Ending a session by itself
 
@@ -591,17 +630,18 @@ What both share:
 
 1. Enter your site's position under **Settings → Site and instrument…** ([1.4](#14-your-site-and-instrument)), and choose your camera under **Source**.
 2. Under **Watching**, choose **Fast sky events (meteors, lightning)** or **Slow & faint sky (long exposures)**.
-3. Start Preview at night and draw a mask over the horizon:
+3. Start Preview at night and focus the lens with [Measure → Focus](#focus). Then set the exposure and gain for the night: at most 40 ms for meteors.
+4. Draw a mask over the horizon:
    - **Draw mask**, click the corners of each area and double-click to close it (or drag for a rectangle). Turn **Draw mask** off when done.
    - **Save…** on the **Profile** row keeps these settings under a name; tick **Include mask** to keep the mask with them, for a site of its own.
-4. Set up the night:
+5. Set up the night:
    - **Change…** beside **Ends**: tick **At dawn**.
    - Tick **Follow the sky's brightness** and set its exposure and gain limits.
    - For a meteor watch, consider **Only keep meteors**. Read [what the filter removes](#only-keep-meteors) before switching it on.
    - In full darkness, open [Measure](#17-measure) and draw around clear sky. Aim for a median of 8–30%. The brightness follower uses the whole unmasked sky independently.
    - **Time-lapse while monitoring** (slow and faint watch only): keeps one frame every 30 seconds (or what you choose) as a lossless image, and builds a video of the night as it goes, ready when Monitoring stops.
-5. Press **Start monitoring**. It runs until dawn, then stops by itself.
-6. In the morning, choose **Results → Open last nightly report** ([chapter 8](#8-the-report-and-the-saved-files)). Check both **Moving** and **Brief** for possible meteors.
+6. Press **Start monitoring**. It runs until dawn, then stops by itself.
+7. In the morning, choose **Results → Open last nightly report** ([chapter 8](#8-the-report-and-the-saved-files)). Check both **Moving** and **Brief** for possible meteors.
 
 ### Only keep meteors
 
@@ -1982,7 +2022,7 @@ Every file made with this camera says that it is test data, also the stacks of a
 | **Asteroid occultations** | Automated tests: names of stars, star catalogues that answer, fail or are silent, seven star fields drawn from ASTAP's star database, clouds, and guide stars in mono and raw colour frames. Whole recordings of a drawn star that disappears for two seconds: the star was gone in the right frames. **Waiting for a real star, a measured camera delay, and a video opened in PyMovie and Tangra** |
 | **Guiding** | Automated tests with a simulated mount, drift followed on lunar recordings, and the ASCOM simulator. **Waiting for a whole night of guiding under the Moon** |
 | **Cameras** | ZWO ASI120MM Mini on the bench (8 and 16 bit, half-hour runs) and outdoors; QHYCCD 5L-II colour and ToupTek cameras tested on hardware. Player One with automated tests and its library found on Windows; **waiting for a real camera** |
-| **Measure** | Automated tests with known pixel values, a recorded crescent and simulated lunar edges |
+| **Measure** | Automated tests with known pixel values, a recorded crescent and simulated lunar edges. **Focus**: drawn skies, a pretended camera, and saved clips of one night blurred by calculation. **Waiting for a night with a lens that is turned** |
 | **Reading recordings & AVI export** | 352 AVI and SER files from 2010 to 2019 read, with FireCapture's times; uncompressed AVI export (**Export AVI…**) tested across mono, raw mosaic, Bayer colour, 10–16-bit reductions, OpenDML > 1 GB, and real 8-bit SERs up to 2.5 GB verified frame-for-frame identical and played in Windows Media Player. **Waiting for checks in ALFI / LunarScan and a real colour camera recording** |
 | **Batch scanning & CLI (`SeleneWatchCli`)** | Automated tests for desktop **Results → Batch scan recordings…** (selective folder/file inspection, batch execution, and per-recording reports) and CLI single files, recursive folders, watch-folder exclusion, `--scan-only` vs full clip parity, crossings on AVI, `K` just above the measured noise (quiet recordings, recordings full of flashes, and recordings too short to measure), lunar edge-artifact filtering, profiles/config overrides, and `--resume`; verified on public-domain NASA ISS transit and lunar impact flash sequences, real planetary folders, and packaged Release smoke checks |
 | **Your AI agent (experimental)** | Automated tests, and setups of **Flashes**, **Shadows / crossings** and **Time-lapse** by an agent with only the copied text, with the simulated camera at Moon phases of 3 to 10 days, with the simulated mount, the ASCOM simulator and without a mount. **Waiting for a night under the Moon** |

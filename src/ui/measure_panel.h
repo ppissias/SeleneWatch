@@ -5,6 +5,7 @@
 #include <QtCore/QRect>
 #include <QtWidgets/QWidget>
 
+class FocusTab;
 class HistogramPlot;
 class QButtonGroup;
 class QDoubleSpinBox;
@@ -24,8 +25,12 @@ public:
     void showArea(const std::optional<AreaHistogram>& histogram, const std::optional<TuneAim>& aim);
     void setDrawing(bool on);
     void setAvailable(bool available, bool selected);
-    bool showingArea() const;
-    void openTab(bool area); // Or Seeing.
+    enum class Tab { Area, Seeing, Focus }; // As they are ordered.
+    [[nodiscard]] Tab tab() const;
+    void openTab(Tab tab);
+    // Feature-147: only for the watches of the sky.
+    void setFocusOffered(bool offered);
+    [[nodiscard]] FocusTab* focusTab() const { return focus_; }
 
     enum class PointWidthMode { Off, Limb, Seeing };
 
@@ -65,6 +70,7 @@ signals:
 
 private:
     QTabWidget* tabs_;
+    FocusTab* focus_;
     QToolButton* draw_;
     QPushButton* clear_;
     HistogramPlot* areaPlot_;

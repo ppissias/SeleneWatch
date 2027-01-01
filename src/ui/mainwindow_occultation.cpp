@@ -16,6 +16,7 @@
 #include "ui/cameras/camera_settings_editor.h"
 #include "ui/cameras/simulated_camera_panel.h"
 #include "ui/capture_storage_dialog.h"
+#include "ui/focus_run.h"
 #include "ui/guiding_panel.h"
 #include "ui/occultation_dialog.h"
 #include "ui/occultation_watch.h"
@@ -169,12 +170,17 @@ void MainWindow::openOccultation()
 
 void MainWindow::showStarMark()
 {
+    const QColor colour(currentUiTheme() == UiTheme::NightRed ? "#ff8176" : "#65e5ff");
+    if (const auto star = focusRun_->view().guide.star; star && focusRun_->active())
+    {
+        ui_->previewWidget->setStarMark(PreviewWidget::StarMarkShown{*star, "Focus", true, colour});
+        return;
+    }
     const auto view = occultation_->stars();
     const bool wanted = view.place && latestFrame_ && latestFrame_->width == view.width && latestFrame_->height == view.height
         && (occultation_->locked() || (occultationDialog_ && occultationDialog_->isVisible()));
     if (!wanted || !occultation_->star()) ui_->previewWidget->setStarMark({});
-    else ui_->previewWidget->setStarMark(PreviewWidget::StarMarkShown{*view.place, QString::fromStdString(occultation_->star()->name), view.mark->identified,
-        currentUiTheme() == UiTheme::NightRed ? QColor("#ff8176") : QColor("#65e5ff")});
+    else ui_->previewWidget->setStarMark(PreviewWidget::StarMarkShown{*view.place, QString::fromStdString(occultation_->star()->name), view.mark->identified, colour});
 }
 
 void MainWindow::giveFrameToOccultation(const FramePtr& frame, bool settling)

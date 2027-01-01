@@ -48,6 +48,7 @@ class QButtonGroup;
 class QCheckBox;
 class QDialog;
 class PlateSolveDialog;
+class FocusRun;
 struct PolarCapture;
 struct PolarPlan;
 class QCloseEvent;
@@ -533,6 +534,16 @@ private:
     void updateOccultation();
     void giveFrameToOccultation(const FramePtr& frame, bool settling);
     void showStarMark();
+    // Feature-147: focusing a wide lens (mainwindow_focus.cpp).
+    void setupLensFocus();
+    void updateLensFocus();
+    void showLensFocus();
+    [[nodiscard]] bool lensFocusOpen() const;
+    // Why the lens cannot be focused now. Empty when it can.
+    [[nodiscard]] QString lensFocusProblem() const;
+    [[nodiscard]] bool cameraBusy() const;
+    // What the camera in use offers, in seconds. Empty when its exposure cannot change now.
+    [[nodiscard]] std::optional<std::pair<double, double>> exposureRange() const;
     [[nodiscard]] OccultationFacts occultationFacts() const;
     [[nodiscard]] GotoTarget occultationTarget() const;
     // Why no picture can be solved and the telescope not be moved for it now.
@@ -622,6 +633,8 @@ private:
     MeasurePanel* measurePanel_{nullptr};
     QDialog* measureWindow_{nullptr};
     QToolButton* measureButton_{nullptr};
+    FocusRun* focusRun_{nullptr};
+    QTimer* focusTimer_{nullptr};
     bool drawingArea_{false};
     MaskShape measureShape_;
     std::shared_ptr<const TuneArea> measureArea_;

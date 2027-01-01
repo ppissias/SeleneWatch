@@ -139,6 +139,17 @@ public:
     // Feature-141: also the exposure that a time-lapse with two exposures has asked for.
     [[nodiscard]] bool exposureEditable(double seconds) const override;
     [[nodiscard]] bool recordingStartPending() const;
+    // Feature-147. Context thread: a tool of Preview takes another exposure for a while. The
+    // camera's other settings stay, and so does what the observer has entered. False when the
+    // camera cannot take it now. The camera gets the observer's own exposure back after
+    // returnExposure(), and before anything is recorded.
+    bool borrowExposure(double seconds);
+    void returnExposure();
+    // The observer has set the camera meanwhile, so there is nothing to put back.
+    void keepExposure();
+    [[nodiscard]] bool exposureBorrowed() const;
+    // In seconds, also while another one is set for a tool or a time-lapse.
+    [[nodiscard]] double observersExposure() const;
     // Empty when a new capture can begin, otherwise the unfinished work for the window.
     [[nodiscard]] QString finishingWork() const;
     [[nodiscard]] uint64_t runId() const { return runId_.load(); }
@@ -360,9 +371,18 @@ private:
     void clearProcessingWindow();
     void onDiscontinuity() override;
     void onSettingsChanged(const StreamInfo& info, std::chrono::duration<double> settling) override;
-    // Source thread. False when the camera cannot take it.
-    bool askForExposure(double seconds);
-    // Source thread: gives the camera the observer's exposure back when a time-lapse has ended.
+    // Feature-141, Feature-147. Another exposure than the observer's own, for a time-lapse or
+    // for a tool of Preview, until the camera has its own back.
+    struct ExposureLoan
+    {
+        enum class To { TimeLapse, Tool } to;
+        double own;
+        bool over{false}; // The tool has finished. A time-lapse is asked.
+    };
+    // False when the camera cannot take it.
+    bool askForExposure(double seconds, ExposureLoan::To borrower);
+    // Source thread: gives the camera the observer's exposure back when a time-lapse or a tool
+    // has ended.
     void restoreExposure();
     [[nodiscard]] std::shared_ptr<TimelapseSession> runningTimeLapse() const;
     void onIdle() override;
@@ -485,9 +505,8 @@ private:
     std::optional<PreviewWatch> previewWatchRequest_;
     std::atomic<Mode> mode_{Mode::Stopped};
     bool cameraTuned_{false}; // protected by requestMutex_
-    // Feature-141, protected by requestMutex_. The observer's own exposure while a time-lapse
-    // changes it and until the camera has it back, and the one last asked for.
-    std::optional<double> ownExposure_;
+    std::optional<ExposureLoan> exposureLoan_; // protected by requestMutex_
+    // The one last asked for.
     double askedExposure_{0};
     bool exposurePending_{false}; // asked for and not reported yet
     std::chrono::steady_clock::time_point exposureAskedAt_{};

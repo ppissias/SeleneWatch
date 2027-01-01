@@ -1,5 +1,6 @@
 // Feature-73. The window owns the selection in source pixels and reads one
-// immutable frame per measurement. Neither worker can change camera settings.
+// immutable frame per measurement. Neither worker can change camera settings. The Focus tab is
+// in mainwindow_focus.cpp.
 
 #include "ui/mainwindow.h"
 #include "ui_mainwindow.h"
@@ -95,6 +96,7 @@ void MainWindow::setupMeasure()
     });
     connect(measurePanel_, &MeasurePanel::configureOpticsRequested, this, &MainWindow::onSiteAndInstrument);
     connect(measurePanel_, &MeasurePanel::measureLimbRequested, this, &MainWindow::startLimbMeasurement);
+    setupLensFocus();
     updateMeasure();
 }
 
@@ -148,7 +150,7 @@ void MainWindow::updateMeasure()
 {
     if (!measurePanel_) return;
     const bool live = latestFrame_ && !lunarAtlasImage_ && tlViewMode_ == TimelapseViewMode::Live;
-    const bool areaVisible = live && measureWindow_->isVisible() && measurePanel_->showingArea();
+    const bool areaVisible = live && measureWindow_->isVisible() && measurePanel_->tab() == MeasurePanel::Tab::Area;
     if (!live && (drawingArea_ || drawingLimbBox_)) chooseDrawing(Drawing::None);
     measurePanel_->setAvailable(live, measureArea_ != nullptr);
     QPolygon outline;
@@ -166,6 +168,7 @@ void MainWindow::updateMeasure()
     else measureTimer_->stop();
     updateLimbMarks();
     updateFlashWidth();
+    updateLensFocus();
 }
 
 void MainWindow::refreshAreaHistogram()
@@ -315,7 +318,7 @@ PointWidth MainWindow::currentPointWidth() const
 
 void MainWindow::updateLimbMarks()
 {
-    const bool shown = measureWindow_ && measureWindow_->isVisible() && !measurePanel_->showingArea()
+    const bool shown = measureWindow_ && measureWindow_->isVisible() && measurePanel_->tab() == MeasurePanel::Tab::Seeing
         && tlViewMode_ == TimelapseViewMode::Live && !lunarAtlasImage_;
     ui_->previewWidget->setLimbMarks(shown ? limbBox_ : std::nullopt, shown ? limbPlaces_ : std::vector<QPointF>{});
 }

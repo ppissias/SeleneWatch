@@ -71,6 +71,7 @@ add_library(selenewatch_core STATIC
     src/sky/moon_position.cpp src/sky/sky_schedule.cpp src/sky/sky_exposure.cpp src/sky/equator.cpp src/sky/planet_position.cpp src/sky/target_aim.cpp
     src/sky/plate_solve.cpp src/sky/horizon.cpp src/sky/polar_alignment.cpp src/sky/point_spread.cpp
     src/sky/star_catalogue.cpp src/sky/star_lookup.cpp src/sky/star_finder.cpp
+    src/sky/star_light.cpp src/sky/star_focus.cpp src/sky/focus_guide.cpp
     src/autotune/auto_tune.cpp src/autotune/auto_tune_watch.cpp src/autotune/planet_exposure.cpp
     src/mounts/simulated_mount.cpp src/mounts/ascom_mount.cpp src/mounts/polar_turn.cpp src/mounts/slew_watch.cpp
     src/simulation/simulated_sky.cpp src/simulation/simulated_camera.cpp src/simulation/telescope_follower.cpp
@@ -296,6 +297,7 @@ endif()
 
 add_library(selenewatch_ui STATIC
     src/ui/mainwindow.ui src/ui/mainwindow.h src/ui/mainwindow.cpp src/ui/mainwindow_measure.cpp src/ui/mainwindow_session_end.cpp src/ui/mainwindow_atlas.cpp
+    src/ui/focus_run.h src/ui/focus_run.cpp src/ui/focus_tab.h src/ui/focus_tab.cpp src/ui/mainwindow_focus.cpp
     src/ui/measure_panel.h src/ui/measure_panel.cpp src/ui/detection_panel.h src/ui/detection_panel.cpp
     src/ui/capture_storage_dialog.h src/ui/capture_storage_dialog.cpp
     src/ui/batch_scan_dialog.h src/ui/batch_scan_dialog.cpp
@@ -523,6 +525,17 @@ add_executable(SeleneWatchStarFinderTests tests/star_finder_tests.cpp)
 target_link_libraries(SeleneWatchStarFinderTests PRIVATE selenewatch_core Qt6::Test)
 selenewatch_compile_options(SeleneWatchStarFinderTests)
 add_test(NAME star_finder COMMAND SeleneWatchStarFinderTests -o -,tap)
+
+add_executable(SeleneWatchStarFocusTests tests/star_focus_tests.cpp)
+target_link_libraries(SeleneWatchStarFocusTests PRIVATE selenewatch_core Qt6::Test)
+selenewatch_compile_options(SeleneWatchStarFocusTests)
+add_test(NAME star_focus COMMAND SeleneWatchStarFocusTests -o -,tap)
+
+add_executable(SeleneWatchFocusUiTests tests/focus_ui_tests.cpp tests/fake_zwo_api.h)
+target_link_libraries(SeleneWatchFocusUiTests PRIVATE selenewatch_ui Qt6::Test)
+selenewatch_compile_options(SeleneWatchFocusUiTests)
+add_test(NAME focus_ui COMMAND SeleneWatchFocusUiTests -o -,tap)
+set_tests_properties(focus_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(SeleneWatchReleaseTests tests/release_checker_tests.cpp src/ui/release_checker.h src/ui/release_checker.cpp)
 target_include_directories(SeleneWatchReleaseTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
