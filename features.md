@@ -15,6 +15,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-141 — HDR time-lapse of a planet and its moons](#feature-141--hdr-time-lapse-of-a-planet-and-its-moons) | **Built, for planets only:** a smooth picture of a planet and its moons in **Process time-lapse**, a second, longer exposure for the moons in each interval, and a helper that finds the two exposures. **Open:** [an evening with a real planet](#work-plan-for-part-b). |
 | Future enhancements | [Feature-143 — Go to the Moon and the planets](#feature-143--go-to-the-moon-and-the-planets) | **Built, waiting for a real mount.** One button for the Moon, Jupiter, Saturn, Uranus and Neptune: solve, one Sync, slew, and correct until the target is near the middle. |
 | Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **[Built](#the-design-that-is-built), waiting for a real star.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Open: a night with a real mount and star, the delay of the cameras, and a video opened in PyMovie and Tangra. |
+| Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Proposed.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -2228,6 +2229,179 @@ All four findings are right. The maintainer agreed to fix them on the same day.
 **The test of the video's times** depended on the time of day, because its drawn stars did. It now always uses the same field.
 
 **Moved on the same day, wish of the maintainer:** the three tools for the telescope are opened from the **Tools** bar only and no longer from the **Session** menu. The occultation has a button and an icon of its own there: an asteroid in front of a star. The button says **Occultation**, because the longer name did not fit beside the others on a laptop with 1536 pixels. When the names do not fit, these three tools show only their icons.
+
+## Feature-145 — Velocity-consistent sky track fitting and faint streak continuation
+
+**Proposed on 1 January 2027. No code written yet.** Motivated by three real Fast sky cases from the 30–31 December 2026 observing session (`session-20261230-222544-843`, 1,112 clips recorded with **Only keep meteors** on, 19 clips kept with `event.ser`).
+
+### How it fits
+
+**1. What the observer gets.** Moving sky tracks in the nightly report ignore far-away stray triggers and stop turning pairs of twinkling stars into false moving objects, giving accurate paths, directions and speeds. When a fast, faint meteor triggers the live detector on only one or two frames, a post-clip trace looks closely along the streak on neighbouring frames so the full path and speed appear in `event.txt`, `00_overview.png` and the report.
+
+**2. Where it joins.**
+
+- **Part 1 (track fitting and outlier rejection)** lives in [`src/recording/clip_groups.cpp`](src/recording/clip_groups.cpp) (`fitStraightLine`, `straightTrack`, `describeClip`, `skyMotion`, `clipsIntoEvents`), reusing the constant-velocity pair-seeding approach already used by `triggerLines` in the same file, and the `places >= 3` and `steady` checks already built for `TrackRules::Moon` in [Feature-79](implemented%20features.md#feature-79--fewer-false-flash-candidates-on-an-earthlit-crescent). Because both `EventWriter` and the nightly report call `describeClip`, and `meteor_filter` calls `skyMotion`, all three benefit from one implementation.
+- **Part 2 (faint-streak continuation)** extracts and extends the neighbour-frame streak check that already exists in [`src/recording/meteor_filter.cpp`](src/recording/meteor_filter.cpp) (`checkNeighbours`, `streakAxis`, `lineScore`, `litThreeFramesAway`, `staysInPlace`) using [`frameIntensity`](src/core/frame_intensity.h) and `MemoryBudget`. `EventWriter` ([`src/recording/event_writer.cpp`](src/recording/event_writer.cpp)) runs it once on the writer worker when saving a Sky clip and writes the traced points to `event.txt`; [`src/recording/event_metadata.cpp`](src/recording/event_metadata.cpp), [`src/recording/clip_overview.cpp`](src/recording/clip_overview.cpp), [`src/recording/report_cards.cpp`](src/recording/report_cards.cpp) and `meteor_filter` then read that one result instead of checking adjacent frames twice.
+
+**3. Checks against the project rules**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | Raw pixels, frame timestamps, gaps, `trigger:` lines, `patch:` lines and `candidates.txt` are never altered. Live `FlashDetector` thresholds do not change. Traced faint-streak points are stored under their own `streak_trace:` lines in `event.txt` so the nightly report still builds strictly from saved files without re-opening `event.ser`, and the wording states what came from the detector vs. what was traced at lower threshold. Reports keep stating measurements only ([Feature-46](implemented%20features.md#feature-46--a-nightly-report-that-shows-what-was-measured)). |
+| Test flashes | `hasTestFlash` and `isTestFrame` handling stays unchanged; test clips keep their test markings in `event.txt`, `00_overview.png` and reports. |
+| Time | Part 1 uses relative `after_s` / frame intervals from `event.txt` and works on live cameras, dated recordings, undated recordings and loops without assuming wall-clock time. Part 2 checks consecutive source frame indices from the clip ledger and rejects gaps or irregular cadence (`dt` consistency check, as `checkNeighbours` already does). |
+| Modes and watches | Applies to Sky watches (`TrackRules::Sky`: Fast sky and Slow sky) in both live Monitoring and `SeleneWatchCli` batch scans. `TrackRules::Moon` already enforces 3-place and steady rules and keeps its lunar behaviour unchanged; TimeLapse and Preview are unaffected. |
+| Place | Sky clips work in frame coordinates (or star-drift-compensated detector coordinates from `patch_records`). Part 2 checks stationary background objects at the same frame coordinates (`!litInBackground && !staysInPlace`) so twinkling stars are never traced as moving streaks. |
+| All clips | Clips saved without `event.ser` (including video left in a continuous recording, or older clips) still get full Part 1 trajectory fitting from `event.txt` (`patch:` / `trigger:` lines) and skip Part 2 cleanly. |
+| Colour | Part 1 is pixel-format agnostic. Part 2 reads pixels through `frameIntensity` (the same path `meteor_filter` already uses for Mono8, Mono16, raw Bayer and RGB). |
+| Frame path and window | Nothing runs on the source thread or the UI thread. Part 1 runs in milliseconds on small metadata vectors; Part 2 runs on the `EventWriter` / batch worker thread, bounded in frame count and seed count. |
+| Memory and disk | Part 2 reads one frame at a time into a single `Frame` buffer charged to the shared `MemoryBudget`, with small local ROIs (like `meteor_filter`'s 129 × 129 tile). No extra video files are written. |
+| Ending | Runs inside the existing clip-save pipeline (`EventWriter` / `Session::finishingWork`) and respects cancellation / shutdown so late work never lands in another watch or report. |
+| More than one | Part 1 pair-seeding naturally separates a meteor from unrelated star triggers in the same clip and can report multiple tracks if needed (e.g. meteor + aircraft, or two meteors in one clip) without blending them. |
+| Settings | No new user settings are needed. |
+| Output | Updates `event.txt` (adds optional `streak_trace_records:` / `streak_trace:` lines), `00_overview.png`, `report.html`, `events/event-NNNN.html`, batch reports and [MANUAL.md](MANUAL.md) section 8. |
+| Privacy | No observer name, site, coordinates, camera serial or local paths are written or referenced. |
+
+Three flash checks (lunar flashes), group watch (lunar flashes) and mount/guiding are not affected.
+
+**4. What could be left out to keep it simpler.** Part 1 alone requires zero video reading, touches only `clip_groups` (plus tests), immediately works when re-generating reports on existing `event.txt` files, and fixes **9 of the 11 broken clips** from the 30–31 December 2026 night (all 4 false-moving twinkling-star clips, 4 of the 5 outlier-corrupted meteors, and 1 split-track meteor; it also stops Event 1 from reporting a bogus 1,233 px/s track). Part 2 can be built cleanly as a second step on top of Part 1, starting with the single strongest faint streak per clip rather than multi-object video re-scanning.
+
+---
+
+### What was seen in the 30–31 December 2026 Fast sky session
+
+Session `session-20261230-222544-843`: 1280 × 960 Mono8, 30 ms exposure (~29.9 fps, 33.43 ms/frame), 8 mm lens (96.69″/px), `K = 4.5`, `min_pixels = 4`, `meteor_only: yes`. Of 1,112 clips recorded overnight, **19 clips** kept `event.ser`: **12 real meteors**, **2 real blinking aircraft** (Events 10 and 16) and **5 stationary twinkling-star clips** (Events 14, 15, 17, 18 and 19).
+
+Three observer-reported cases exposed broader issues affecting **11 of the 19 kept clips**:
+
+1. **Outlier trigger corrupts trajectory, direction and speed — Event 1 (`20261230-225537-429`) and Events 7, 8, 9, 13 (5 of 12 real meteors):**
+   - In **Event 1**, a real meteor moved down-left across frames `53627`–`53628` (`(493, 577) → (485, 581)`), with fainter frames `53629`–`53630` continuing along the same line. Half a second later (`+0.501 s`, frame `53642`), an unrelated twinkling star triggered 623 px to the right at `(1108, 638)`. Because the track fitter accepted all 3 triggers into one line, the report showed **Moving from (493, 577) to (1108, 638) at 1,233 px/s (33.13°/s)** — wrong direction and roughly 2.5× too fast.
+   - The same defect corrupted **4 other real meteors** the same night:
+     - **Event 7 (`20261231-010618-215`)**: clean 8-frame meteor `(621, 550) → (562, 625)` at **417 px/s (11.19°/s)** was pulled 570 px right by a stray trigger to report **884 px/s (23.75°/s)**.
+     - **Event 8 (`20261231-014928-250`)**: clean 11-patch meteor `(1189, 767) → (1111, 826)` at **292 px/s (7.85°/s)** was pulled 456 px left to report **740 px/s (19.87°/s)**.
+     - **Event 9 (`20261231-020823-212`)**: clean 4-patch meteor `(1275, 194) → (1260, 246)` at **541 px/s (14.52°/s)** was pulled 535 px away by an earlier star and reported **backwards** at **740 px/s (19.88°/s)**.
+     - **Event 13 (`20261231-030214-776`)**: clean 7-patch meteor `(786, 802) → (758, 828)` at **197 px/s (5.28°/s)** was pulled 450 px up-right by later stars and reported **backwards** at **78 px/s (2.09°/s)**.
+   - In addition, **Event 3 (`20261230-231032-529`)** had 7 meteor patches split across two detector track IDs; because `followedFrom` follows one track ID, only 4 frames (`(423, 8) → (409, 48)`) were reported instead of all 7 (`(423, 8) → (395, 89)`).
+
+2. **Stationary twinkling stars mistakenly correlated as `Moving` — Event 14 (`20261231-030936-814`) and Events 15, 17, 18 (4 of 5 star clips):**
+   - In **Event 14**, there is no moving object — just two stationary stars near `(962, 795)` and `(1188, 824)` twinkling on 7 frames over 4.0 s. The dominant-track fallback drew the line joining those two fixed stars, dropped backtracking triggers until only 4 triggers remained (`A, B, B, B` — 2 distinct places, 0 px perpendicular error, 0 backtrack), and reported **Moving from (963, 796) to (1188, 825) at 61 px/s (1.63°/s) (4 of the 7 triggers)**.
+   - The exact same two-star correlation turned **Events 15, 17 and 18** into false `Moving` tracks as well. On **Event 18**, that false track also passed `skyMotion()` inside `meteor_filter`, causing its video to be kept under the reason *Fast motion on successive frames*.
+
+3. **Faint meteor streak detected on only 1 frame despite clearly continuing across neighbouring frames — Event 2 (`20261230-230931-524`), Event 5 (`20261231-001528-788`) and the tail of Event 1:**
+   - In **Event 2**, the live detector (`K = 4.5`, `min_pixels = 4`) fired once on frame `78580`, so the clip was classified **Brief: 1 trigger, followed on 1 frame** — directly contradicting **Meteor filter: Likely meteor · Streak continues in an adjacent frame** printed right underneath, alongside a noisy **clip-only check saw activity on 30 frames over 3.2 s, moving 153 px**.
+   - Direct pixel measurements on `event.ser` show the meteor is actually present on **13 consecutive frames** (`78575`–`78587`, 0.40 s) travelling in a razor-straight horizontal line from `(564.5, 364.1)` to `(363.3, 380.9)` (**201.5 px**, **507 px/s / 13.61°/s**, perpendicular RMS **0.19 px**). On frames `78575`–`78587`, **5 to 30 connected pixels** exceed `2.5 σ` (integrated significance `S = sum(z) / sqrt(n) = 8.3` to `22.2 σ`, peaks `4.4` to `8.8 σ`), yet at `K = 4.5` the thin 1-pixel spine breaks into disconnected 1–3 pixel beads so only frame `78580` happened to connect 4 pixels at `>= 4.5 σ`.
+   - The same happened on **Event 5** (1 trigger on frame `196963`, actually a 3-frame streak `196962`–`196964` from `(295.2, 526.5)` to `(297.6, 538.9)` at **189 px/s / 5.08°/s**, perpendicular RMS **0.19 px**; frame `196962` missed `min_pixels = 4` by 1 pixel with `n4.5 = 3`, `n2.5 = 8`, `peak = 6.8 σ`) and on **Event 1** (frame `53629` had `n2.5 = 13`, `S = 13.8 σ`, `peak = 6.7 σ`, `n4.5 = 3` — again 1 pixel short of `min_pixels = 4` — plus a fading frame `53630` with `n2.5 = 6`, `S = 8.2 σ`).
+
+---
+
+### Root causes in the current code
+
+1. **`TrackRules::Sky` skips `places >= 3` and `steady` ([`src/recording/clip_groups.cpp`](src/recording/clip_groups.cpp), `fitStraightLine`).**
+   `if (length >= kMinTrackPixels && (rules == TrackRules::Sky || lunarRules) && ...)` disables both the 3-distinct-places check (`places >= kMinTrackPlaces`) and the constant-velocity check (`steady`) on Sky clips. That was left on Feature-46's older rules during Feature-79 so Sky tests would not change, but it lets two fixed twinkling stars firing in `A, B, B, B` order pass with zero geometric error.
+2. **Unbounded proportional tolerance and geometric-only outlier removal (`fitStraightLine` and `straightTrack`).**
+   `track.tolerance = std::max(kTrackJitter, kTrackTolerance * length)` (`5%` of total span) inflates to **23–31 px** — and allowed backtrack `2 * tolerance` inflates to **46–62 px** — whenever a single stray star fires 450–623 px away. `fitStraightLine` then succeeds *with* the outlier still included, so `straightTrack`'s outlier loop never drops it; and when it does fail, `worst` scores geometric perpendicular/backtrack error rather than `(x(t), y(t))` constant-velocity error.
+3. **`describeClip` returns on trigger-only fits before consulting `patch_records`, and `followedFrom` is single-track-ID only (`describeClip`).**
+   `if (!patchRecords || rules == TrackRules::Sky) return *crossing;` exits immediately on the trigger-only line even when `patch_records` holds a cleaner multi-frame sequence (Events 8 and 9). When falling through to `followedFrom`, only patches sharing one `track` ID are grouped, splitting tracks like Event 3 in half.
+4. **Neighbour-frame streak checking in [`src/recording/meteor_filter.cpp`](src/recording/meteor_filter.cpp) (`checkNeighbours`) is disconnected from clip description and stops at `±1` frame.**
+   `checkNeighbours` already demonstrates that a local background + streak-axis lower-threshold check rescues faint meteors (Events 2 and 5) while rejecting stationary stars (`litThreeFramesAway`, `staysInPlace`). Because it runs only after `event.txt` and `00_overview.png` are written, only when **Only keep meteors** is on, and only returns a yes/no verdict on `±1` frame, its measurements are thrown away and the report still calls the clip **Brief: followed on 1 frame**.
+
+---
+
+### Proposed design
+
+#### Part 1 — Velocity-consistent sky track fitting and outlier rejection (`clip_groups`)
+
+1. **Apply 3-place and constant-velocity (`steady`) checks to `TrackRules::Sky` too.**
+   Require at least 3 distinct frames and at least 3 distinct places (`places >= kMinTrackPlaces`) advancing steadily in time, closing the two-star loophole (Events 14, 15, 17, 18) while keeping steady meteors and blinking aircraft (Events 10 and 16).
+2. **Bound the spatial tolerance and fit `(x(t), y(t))` with pair-seeded consensus.**
+   - Cap perpendicular tolerance (e.g. `min(10 px, max(3 px, 0.03 * span))` instead of unbounded `0.05 * span`) so a far-away stray cannot inflate the corridor to 30 px.
+   - Seed candidate constant-velocity trajectories from pairs of points `(a, b)` at different times (the same principle already in `triggerLines` in [`src/recording/clip_groups.cpp`](src/recording/clip_groups.cpp), capped to the strongest seeds so cost stays tiny), gather all points consistent in both perpendicular offset and time-predicted position `p(t) = p_a + v * (t - t_a)`, refit least-squares `(x(t), y(t))`, verify `>= 3` frames, `>= 3` places, `span >= 8 px`, tight perpendicular and along-track RMS, and monotonicity, and pick the track with the most frames (tie-breaking by total signal).
+   - Because each candidate is seeded from pairs and scored in `(x, y, t)`, a stray trigger 500 px away is simply never an inlier of the meteor's pair — even when outliers outnumber or match the meteor triggers (Event 9: 4 meteor patches vs. 4 star patches; Event 13: 7 vs. 7).
+3. **Prefer `patch_records` over `triggers` alone when present.**
+   When `patch_records` is available on a Sky clip, fit the velocity-consistent track across all recorded passing patches (regardless of detector `track` ID breaks, unifying Event 3's 7 frames), and map inliers back to triggers for trigger counts and `onMovingTrack`. Clips saved without `patch_records` fall back cleanly to `triggers`.
+4. **Share the improved fit with `skyMotion()` while keeping Feature-80's standing retention rule.**
+   `skyMotion()` in `clip_groups.cpp` automatically uses the improved velocity-consistent fit, stopping bogus two-star tracks (Event 18) from qualifying as *Fast motion on successive frames*. Per the standing 31 December 2026 decision ([Feature-80](implemented%20features.md#only-likely-meteors-keep-their-video-31-december-2026), *"A few false ones are fine: no stricter rule"*), `meteor_filter`'s 2-frame `fastTrack` wobble tolerance is **not** tightened here so real meteors on wide lenses or fast cameras are never lost.
+5. **Cross-clip linking (`clipsIntoEvents`).**
+   Evaluate applying the same `straightTrack` + steady-speed gap check to `TrackRules::Sky` in `clipsIntoEvents` so steadily moving aircraft and satellites still merge across clip boundaries while unrelated twinkling-star clips do not.
+
+#### Part 2 — Clip-level faint-streak continuation tracing (`EventWriter` + `meteor_filter`)
+
+Keep live `FlashDetector` untouched. Add one shared clip-level faint-streak tracer (used by both `EventWriter` on Sky clips and `meteor_filter`, replacing `meteor_filter`'s separate `±1`-only `checkNeighbours` per Principle 5):
+
+1. **When it runs.** On Sky clips with frame pixels available (live `EventWriter` worker or `SeleneWatchCli` batch scan), when a clip has at least one detector patch and either (a) no Part-1 3-frame track yet (e.g. Events 1, 2, 5), or (b) optionally to extend faint start/end tails of short tracks (e.g. Events 9 and 12). Never runs on the source thread or UI thread.
+2. **Seeding.**
+   - **2-frame moving pair** (e.g. Event 1's frames `53627`–`53628`): consecutive patches `1–2` frames apart moving `3.5–60 px/frame` directly seed `(f0, x0, y0, vx, vy)`.
+   - **1-frame patch / streak** (e.g. Events 2 and 5): measure the local `z >= 2.5` component on the seed frame (and its PCA axis when elongated, `elongation >= 1.8` and `length >= 4 px`), then search `±1` frame within a local radius for a non-stationary moving continuation (`step = 3.5–35 px`, roughly aligned within ~35° of the streak axis when elongated) to lock initial velocity `(vx, vy)`.
+3. **Quiet local background and stationary-star rejection.**
+   - For each small ROI around the predicted position, estimate per-pixel mean and noise floor from a subsample of quiet frames in the clip at least ~12–15 frames away from the event (falling back gracefully near clip edges), reading one frame at a time via `frameIntensity` charged to `MemoryBudget`.
+   - Reject any candidate whose pixels are already lit on the seed frame (`staysInPlace`), or remain lit on both `f - 2..3` and `f + 2..3` (stationary twinkling star or hot-pixel cluster).
+4. **Bounded frame-by-frame marching.**
+   - Starting from the seed, march forward (`+1, +2, …`) and backward (`-1, -2, …`) up to a small cap (e.g. `±25` frames, stopping after 1 consecutive miss before 4 frames are confirmed, or 2 misses once `>= 4` frames are confirmed).
+   - Predict `(x, y)` from the running linear `(x(t), y(t))` fit and accept a lower-threshold component (`z >= 2.5`, `>= 3` pixels, integrated significance `S = sum(z) / sqrt(n) >= 7.5–8.0`) inside a tight aligned corridor (`perp <= 3.5 px`, `along <= max(5 px, 0.45 * step)`).
+   - *Design detail noted on Event 1 frame `53627`*: when a faint streak splits into two collinear beads on one frame, merging collinear `z >= 2.5` beads within a short gap along the streak corridor (combining connected components with `meteor_filter`'s line-corridor integration) recovers the true streak midpoint instead of locking onto one bead.
+   - Accept the traced path only when it spans `>= 3` frames, total span `>= 10 px`, speed `>= 45 px/s`, `rms_perp <= 2.5 px` and `rms_total <= 4.5 px`.
+5. **Recording and presentation (Evidence rules).**
+   - Append separate lines to `event.txt` (leaving `trigger:` and `patch:` untouched):
+     - `streak_trace_records: frames=13 detected=1 traced=12 method=corridor_z2.5`
+     - `streak_trace: frame_index=78575 after_s=-0.167150 centre=(564.5,364.1) pixels=8 peak_sigma=5.6 integrated_sigma=10.3 source=traced`
+   - `EventMetadata` reads `streak_trace:` lines so the nightly report builds from saved files without opening `event.ser`.
+   - `describeClip` and the event page clearly distinguish detector frames from lower-threshold traced frames, e.g. *"1 trigger, traced on 13 frames (1 detected, 12 traced at lower threshold) along a straight line from (564, 364) to (363, 381) at 507 px/s (13.61°/s)"*.
+   - `00_overview.png` draws traced points with distinct secondary/dashed markers beside the solid detector markers.
+   - `meteor_filter` consumes the same result so `meteor.txt` and the clip summary always agree (ending the contradiction seen on Events 2 and 5).
+
+---
+
+### Measured prototype results on all 19 clips (30–31 December 2026)
+
+Both Part 1 (velocity-consistent pair-seeded fit on `patch_records`) and Part 2 (faint-streak marching on `event.ser`) were prototyped read-only against all 19 kept clips from `session-20261230-222544-843`:
+
+| Event | Clip (UTC) | Real object | Current report | Part 1 (metadata fit) | Part 1 + Part 2 (faint-streak trace) |
+| --- | --- | --- | --- | --- | --- |
+| **1** | `20261230-225537-429` | Meteor (2 det + 1 star) | **Wrong:** Moving `(493,577)→(1108,638)` at **1,233 px/s (33.13°/s)** | Star rejected; no fake track (2 det frames) | **Fixed:** 3–4 frames (`53627`–`53629`/`53630`), `(499,574)→(469,588)`, **501 px/s (13.45°/s)**, `rmsP 0.12 px` |
+| **2** | `20261230-230931-524` | Meteor (1 det, faint) | **Incomplete:** Brief (1 frame), contradicts meteor filter | Still 1 det patch | **Fixed:** **13 frames** (`78575`–`78587`), `(564,364)→(363,381)` (201.5 px), **507 px/s (13.61°/s)**, `rmsP 0.19 px` |
+| **3** | `20261230-231032-529` | Meteor (7 patches, 2 IDs) | Half track: 4 frames `(423,8)→(409,48)`, 423 px/s | **Fixed:** all **7/7** frames `(423,8)→(395,89)`, **430 px/s (11.55°/s)**, `rmsP 0.1 px` | Same (7+ frames) |
+| **4** | `20261230-235258-530` | Meteor (7 patches) | Moving (3 trig) `(488,702)→(479,744)`, 214 px/s | All **7/7** frames `(487,702)→(478,744)`, **215 px/s (5.77°/s)**, `rmsP 0.1 px` | Same |
+| **5** | `20261231-001528-788` | Meteor (1 det, faint) | **Incomplete:** Brief (1 frame), contradicts meteor filter | Still 1 det patch | **Fixed:** **3 frames** (`196962`–`196964`), `(295,527)→(298,539)` (12.7 px), **189 px/s (5.08°/s)**, `rmsP 0.19 px` |
+| **6** | `20261231-003414-950` | Meteor (8 patches) | Moving (8 frames) `(472,261)→(414,293)`, 283 px/s | All **8/8** frames, **285 px/s (7.66°/s)**, `rmsP 0.1 px` | Same |
+| **7** | `20261231-010618-215` | Meteor (8 + 2 stars) | **Wrong:** Moving to `(1124,730)` at **884 px/s (23.75°/s)** | **Fixed:** **8/10** frames `(621,550)→(562,625)`, **417 px/s (11.19°/s)**, `rmsP 0.1 px` | Same |
+| **8** | `20261231-014928-250` | Meteor (11 + 1 star) | **Wrong:** Moving to `(676,692)` at **740 px/s (19.87°/s)** | **Fixed:** **11/12** frames `(1189,767)→(1111,826)`, **292 px/s (7.85°/s)**, `rmsP 0.1 px` | Same |
+| **9** | `20261231-020823-212` | Meteor (4 + 4 stars) | **Wrong:** Backwards `(828,486)→(1270,212)` at **740 px/s (19.88°/s)** | **Fixed:** **4/8** frames `(1275,194)→(1260,246)`, **541 px/s (14.52°/s)**, `rmsP 0.1 px` | Extended to **6 frames** (`399730`–`399735`), **519 px/s (13.95°/s)**, `rmsP 0.33 px` |
+| **10** | `20261231-021539-504` | Blinking aircraft | Moving (17/20 trig) `20 px/s (0.54°/s)` | **Preserved:** **63 frames (64/68)** `(1080,306)→(1278,305)`, **20 px/s (0.55°/s)**, `rmsP 1.1 px` | Same |
+| **11** | `20261231-022643-890` | Meteor (4 patches) | Moving `(1013,538)→(1001,592)`, 414 px/s | All **4/4** frames, **420 px/s (11.27°/s)**, `rmsP 0.0 px` | Same |
+| **12** | `20261231-024739-467` | Meteor (3 patches) | Moving `(388,421)→(370,435)`, 343 px/s | All **3/3** frames, **345 px/s (9.26°/s)**, `rmsP 0.0 px` | Extended to **5 frames** (`470109`–`470113`), **376 px/s (10.09°/s)**, `rmsP 0.08 px` |
+| **13** | `20261231-030214-776` | Meteor (7 + 7 stars) | **Wrong:** Backwards `(787,802)→(945,375)` at **78 px/s (2.09°/s)** | **Fixed:** **7/14** frames `(786,802)→(758,828)`, **197 px/s (5.28°/s)**, `rmsP 0.1 px` | Same |
+| **14** | `20261231-030936-814` | Twinkling stars | **Wrong:** Moving `(963,796)→(1188,825)` at **61 px/s (1.63°/s)** | **Fixed:** Other (no 3-place steady track) | **0** false traced streaks (stays Other) |
+| **15** | `20261231-031420-709` | Twinkling stars | **Wrong:** Moving `(985,773)→(1207,797)` at **38 px/s (1.02°/s)** | **Fixed:** Other | **0** false traced streaks (stays Other) |
+| **16** | `20261231-031830-711` | Blinking aircraft | Moving (41/50 trig) `18 px/s (0.48°/s)` | **Preserved:** **151 frames (151/163)** `(292,381)→(686,367)`, **18 px/s (0.48°/s)**, `rmsP 0.7 px` | Same |
+| **17** | `20261231-032351-546` | Twinkling stars | **Wrong:** Moving `(1220,733)→(1253,742)` at **1.8 px/s (0.05°/s)** | **Fixed:** Other | **0** false traced streaks (stays Other) |
+| **18** | `20261231-032522-469` | Twinkling stars | **Wrong:** Moving `(1259,736)→(972,139)` at **72 px/s (1.94°/s)** | **Fixed:** Other (also no longer triggers *Fast motion on successive frames*) | **0** false traced streaks (stays Other) |
+| **19** | `20261231-032639-853` | Twinkling stars | Other | Stays Other | **0** false traced streaks (stays Other) |
+
+Summary across all 19 kept clips: **12/12 real meteors** receive accurate straight-line paths, directions and speeds (`189–541 px/s`, `5.08–14.52°/s`, `rmsP <= 0.33 px`), **2/2 real aircraft** remain `Moving` cleanly, and **5/5 stationary twinkling-star clips** become `Other` with zero false `Moving` tracks and zero false streak traces.
+
+---
+
+### Decisions needed before building
+
+1. **Delivery order:** Build **Part 1** (`clip_groups` velocity-consistent track fitting & outlier rejection) first as a small self-contained change, then **Part 2** (shared faint-streak continuation tracer), or implement both together?
+2. **Grouping of clips rescued only by faint-streak tracing (Events 2 and 5):** When the live detector saw 1 frame and Part 2 traces 2–12 additional frames along a straight line at lower threshold, should the clip group become **Moving** (explicitly noting *"1 detected, 12 traced at lower threshold"*), or stay **Brief** with the traced line reported beside it?
+3. **Cross-clip linking (`clipsIntoEvents`) on Sky:** Should Sky clips also adopt the 3-place and steady-speed gap check across clip boundaries (keeping steady aircraft/satellites linked while preventing unrelated star clips from merging, and updating the legacy `horns` Sky assertion in [`tests/sky_extras_tests.cpp`](tests/sky_extras_tests.cpp))?
+4. **Clip-only `ActivityRun` text in the report:** On Events 2 and 5, the clip-only overview check added confusing text (*"clip-only check saw activity on 30 frames over 3.2 s, moving 153 px"*). Should that line be omitted on Sky clips whenever `patch_records` or a streak trace already gives a cleaner measurement, keeping it only as fallback for older clips without `patch_records`?
+
+---
+
+### Checks before accepting it
+
+1. **Unit tests (`tests/sky_extras_tests.cpp` and `meteor_filter` tests):**
+   - Outlier star 500+ px away mixed with 2-, 4-, 7- and 11-frame meteors (both before and after the meteor, and even when outliers equal meteor frames in count) — exact meteor endpoints, direction and speed recovered, outliers excluded from `onMovingTrack`.
+   - Two stationary twinkling stars firing in `A, B, B, B` order — classified `Other`, never `Moving` and never `Fast motion on successive frames`.
+   - Blinking aircraft (steady slow motion with gaps and stray triggers) — stays `Moving` with accurate speed.
+   - Split detector track IDs along one straight meteor path — unified into one track.
+   - Two simultaneous moving objects in one clip — neither merges into the other's line.
+   - Synthetic faint streaks (1-frame trigger + 2–10 sub-threshold continuation frames at `2.5–4.0 σ`, broken-bead streak, stationary twinkling star beside a single-frame cosmic ray, Mono8/Mono16/raw Bayer, clip edge with missing frames, clip without `event.ser`).
+2. **Regression on real sessions:**
+   - Re-run against all 19 kept clips from the 30–31 December 2026 session (`session-20261230-222544-843`) and verify every row of the table above, plus confirm `meteor_filter` loses zero real meteors on the 14 December 2026 sky replay and on this session.
+   - Confirm Moon watches (`TrackRules::Moon`), `FlashDetector` live output, `candidates.txt` and existing unit suites remain unchanged.
 
 ## Ideas not yet proposed
 
