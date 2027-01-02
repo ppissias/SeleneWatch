@@ -37,6 +37,10 @@ The **polar alignment assistant** and **Go to…**, which now also knows the pla
 - **Twinkling stars no longer make a path.** A clip is **Moving** when something in it moves steadily through at least three places, whatever twinkles elsewhere, and a second moving light is named too. In one night, 61 clips were **Moving** instead of 222, and 27 events were joined from several clips instead of 153.
 - **The pictures show the light that moves,** also when a particle hit in the same clip was brighter.
 
+### Focusing a telescope
+
+Open **Measure → Focus** in Preview in either Moon watch or **Time-lapse**. It measures the bright edge of the Moon or a planet on a mono camera, or a star on a mono or colour camera. Turn the focuser and compare the width now with the smallest so far on the graph. The meter changes no camera settings. [Focusing a telescope](MANUAL.md#focusing-a-telescope)
+
 ### Asteroid occultations
 
 - **Seven steps in one window:** star and time, finding the star, exposure, guiding, clock, delay of the camera, and the recording. Press **Occultation** in the **Tools** bar. [Asteroid occultations](MANUAL.md#asteroid-occultations)
@@ -85,11 +89,12 @@ The **polar alignment assistant** and **Go to…**, which now also knows the pla
 
 ### What was tested
 
-All 64 automated test suites pass (2 January 2027). The desktop end-to-end test and a short group watch with three stations (323 checks) pass too.
+All 65 automated test suites pass (2 January 2027). The desktop end-to-end test and all five group watches pass too, including the watch with two real lunar recordings and the one with the Python client.
 
 - **Meteors:** on 296 clips saved with one 8 mm lens, the search for faint meteors found all 65 paths that were known, 18 meteors that nobody had noticed, and one false one in 51 minutes. The filter kept the videos of all 72 likely meteors among the same clips. An earlier state of this version watched two real nights, one of them for almost seven hours without losing a frame.
 - **Large cameras:** with the search for faint meteors on, simulated cameras with 6.4 megapixels at 30 frames a second and 9 megapixels at 20 lost no frame in ten seconds each, and every frame was searched.
-- **Focus:** one evening with a real 8 mm lens. The fixed exposure and the better search for a star were built after it.
+- **Wide lens focus** was tried on one evening with a real 8 mm lens. The fixed exposure and the better search for a star were built after it.
+- **Telescope focus** was checked with drawn stars and a disk and with recordings of the Moon and Mars. A trial while turning the telescope's focuser is still to come.
 - **Asteroid occultations:** a drawn star that disappears for two seconds was recorded, and it was gone in the right frames. The star catalogues were asked over the internet.
 - **Two exposures:** drawn planets and a simulated camera, from the capture to the joined pictures.
 - **Go to…:** with drawn stars and the mount simulators of ASCOM and EQMOD, whole runs ended within 7′ of the Moon and within 2′ of the planets. The calculated places of the planets agree with JPL Horizons to 1.5′ on 24 dates.

@@ -439,7 +439,7 @@ The [camera settings guide](CAMERA_SETTINGS_GUIDE.md) suggests exposure, gain an
 
 ### 1.7 Measure
 
-Open **Measure** beside the drawing tools above the preview. It works on live frames and recordings, including during Monitoring. You choose the exposure, gain and sensitivity K. **Area** and **Seeing** leave them alone. In the sky watches there is a third tab, [Focus](#focus), which borrows the exposure while you focus a lens.
+Open **Measure** beside the drawing tools above the preview. **Area** and **Seeing** work on live frames and recordings, including during Monitoring. You choose the exposure, gain and sensitivity K. In Preview, the **Focus** tab helps you [focus a wide lens](#focus) in the sky watches or [focus a telescope](#focusing-a-telescope) in the Moon watches and **Time-lapse**. Only the wide lens helper borrows the exposure. Lunar Atlas has no Focus tab.
 
 #### Area
 
@@ -521,6 +521,37 @@ For a wide lens that you focus by hand, as for a meteor watch. SeleneWatch measu
 - **Far out of focus under a bright sky** the stars can be too faint for the search. Turn the lens until points of light appear, then press **Find a star** again.
 
 **Focus** has been used on one evening with one 8 mm lens and one camera. The fixed exposure and the present search were made after that evening. So far they were tried on drawn skies and on saved clips, blurred by calculation.
+
+#### Focusing a telescope
+
+1. Start Preview in **Flashes**, **Shadows / crossings** or **Time-lapse**. Bring a star or the bright edge of the Moon or a planet into view. For the edge, use a mono camera and an exposure short enough to show the edge clearly.
+2. Open **Measure → Focus**. It starts by itself. Green circles show the parts of the edge being measured. If the meter finds no edge, it looks for a star and marks it in the preview.
+3. Turn the focuser a little, let go and wait a few seconds. Watch **Now** and the line on the graph. The smaller the width, the sharper the picture. **Keep the same part of the edge in view.** Even on the same Moon, another part can give a different width.
+4. Go a little past the smallest width, until the line rises again. Turn back towards the place where it was smallest. **Best** is the smallest **Now** among the places you tried.
+5. To measure a star of your choice, click its centre in the preview. **Moon's edge** returns to the edge. Changing between a star and the edge clears the graph and **Best**. **Start again** clears both and lets the meter choose again.
+6. Close **Measure** or choose another tab when you finish. The meter leaves all camera settings alone.
+
+![Telescope Focus tab with individual widths, the median line and the band above Best](docs/images/manual-focus-telescope.png)
+
+*A real recording of Mars, played in a loop with the focus unchanged. The edge measures 11.08 pixels now. The smallest median so far was 10.04 pixels. Both are inside the shaded band.*
+
+Each dot is one width in pixels of the original frame (**px**). The line and **Now** show the median over the last 2.5 seconds. They need at least three readings spanning two seconds. A pause of more than a second leaves a gap. The graph shows up to three minutes. The thin line at **Best** stays even when the reading that set it has scrolled out of view.
+
+**Differences under about 20% mean little.** The shaded band extends that far above **Best**. At a fixed focus, 43 of 44 medians in four recordings were within 20% of the smallest in their recording. Air movement alone can change the width. The meter has been tried on recordings and drawn stars. A trial while turning a real telescope's focuser is still to come.
+
+| Words | What they mean |
+| --- | --- |
+| **Not now** | The line below says why. Start Preview and show the live picture. An ordinary recording or guiding may continue. |
+| **Looking…** | The meter looks for the edge first, then for a star. With a colour camera it looks only for stars. |
+| **Nothing to measure** | It keeps trying. Bring the edge into view, shorten the exposure if the edge is overexposed, or click a star. |
+| **Measuring the edge** | The meter searches the whole picture for a bright edge. It ignores the box under **Seeing** and cannot use the dim earthlit edge. |
+| **Measuring a star** | An overexposed star looks wider than it is. A very small one could be a hot pixel. Stars can be measured on mono, raw Bayer and RGB frames. |
+| **No reading** | The edge or star may have moved out of view or too far out of focus. After a shake the meter looks for the star across the whole picture. |
+| **No star here** | The click missed, or the star could not be measured. The previous measurement continues. |
+
+An upright line marks a change. **Other star** means you picked another star or the meter may have found a different one. **Picture moved** means the circles moved to another part of the edge. **Camera changed** marks a pause while the camera settled. **Best** stays across these marks. Use **Start again** if the widths are no longer comparable.
+
+Leaving the tab, ending Preview, changing the source or frame size, or starting Monitoring clears the readings. They never enter a report or change the width chosen under **Seeing**.
 
 ### 1.8 Ending a session by itself
 
