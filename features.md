@@ -18,7 +18,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **[Built](#the-design-that-is-built), waiting for a real star.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Open: a night with a real mount and star, the delay of the cameras, and a video opened in PyMovie and Tangra. |
 | Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Built, both parts.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. [First review](#review-of-feature-145-1-january-2027), [second review](#second-review-of-feature-145-1-january-2027). What was built: [Part 1](#what-was-built-for-part-1-of-feature-145-1-january-2027), [Part 2](#what-was-built-for-part-2-of-feature-145-1-january-2027). A night under the sky with the new program is open. |
 | Future enhancements | [Feature-147 — Focus a wide lens with a star](#feature-147--focus-a-wide-lens-with-a-star) | **Built, and used on one evening with a real lens.** The fixed exposure and the better search that came [out of it](#after-the-first-evening-with-a-real-lens-2-january-2027) wait for the next one. A **Focus** tab in **Measure**: SeleneWatch finds a star and a fitting exposure, you turn the lens by hand and see whether the star gets sharper or wider. [What was built](#what-was-built-for-feature-147-1-january-2027), [the design](#the-design-to-build-1-january-2027), [design review](#review-of-feature-147-1-january-2027). |
-| Future enhancements | [Feature-148 — A live search for faint meteors](#feature-148--a-live-search-for-faint-meteors) | **Design for review, nothing built.** A second look at every frame of **Fast sky events**, for meteors whose light is drawn out into a faint line. It fits itself to the camera's frame rate and to the computer. |
+| Future enhancements | [Feature-148 — A live search for faint meteors](#feature-148--a-live-search-for-faint-meteors) | **Design for review, nothing built.** A second look at every frame of **Fast sky events**, for meteors whose light is drawn out into a faint line. It fits itself to the camera's frame rate and to the computer. [Design review](#review-of-feature-148-2-january-2027). |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -3425,6 +3425,60 @@ The two at 12 σ are a light at the edge of a roof and a slow light that the det
 3. **Off at first,** and named experimental. Recommended.
 4. **The order:** count first, then live. Recommended, because nobody knows the false finds of a whole night yet.
 5. **A recording for step 1:** one or two hours without a break, best in the night of 3–4 January, the maximum of the Quadrantids. At 1280 × 960 and 30 frames a second that is about 130 GB per hour.
+
+### Review of Feature-148 (2 January 2027)
+
+*OpenAI Codex reviewed the design against the program at `66d584d`. The filter test below used the existing C++ code. The proposed search and the trial measurements have not been independently tested.*
+
+**Go ahead with counting first.** I would keep the search experimental and off by default, add frames at high rates and leave the camera controls alone. Define what counts as one find and how much time was actually searched before choosing 11 or 12 σ. The biggest risk before going live is losing the very video the new search was meant to save.
+
+#### 1. Keep a path seen only in added frames
+
+**When it happens.** At 60 or 120 frames a second a faint streak stands out in pairs or groups of four. The ordinary detector sees only an unrelated light in the same clip. This is just the sort of clip in which the five examples above turned up.
+
+**What happens.** [`fastPair`](src/recording/meteor_filter.cpp) requires consecutive **source** frames. Three places on consecutive **sums** can fail that test. If the only record of the find is an ordinary trace in a clip that otherwise passes the checks, **Only keep meteors** can remove the video. A clip with no detector patches takes a different route. The filter currently returns **Review** and keeps it, but [`traceStreaks`](src/recording/streak_trace.cpp) returns without looking for a path.
+
+**How to reproduce it.** Reproduced the filter decision with temporary 30-frame Mono8 SER files and constructed event records. One stationary automatic trigger had three compact patches at (800, 400). A separate trace went from (100, 100) to (115, 100) to (130, 100) at 1/30 s intervals. Only the source rate and hence the source frame spacing of the same motion changed.
+
+| Source rate | Trace frame indices | [`reviewMeteorClip`](src/recording/meteor_filter.cpp) |
+| ---: | --- | --- |
+| 30 fps | 10, 11, 12 | Likely meteor |
+| 60 fps | 10, 12, 14 | Reject — No fast motion found |
+| 120 fps | 10, 14, 18 | Reject — No fast motion found |
+
+All three decisions used metadata alone. [The writer](src/recording/event_writer.cpp) removes the video on **Reject**. The test stopped at the decision. A new trigger kind may instead cause **Review**. This test shows why relying on the old trace alone is unsafe.
+
+**Fix.** Save each place with its first and last source frame, measured time interval, position and score. Pass those measurements to the writer independently of detector patches. A validated fast path across three contiguous groups is a reason to keep the video even if no individual frame can be traced. Keep the existing consecutive-frame rule for ordinary detections. If the new path cannot be checked, keep the video for review. Test both a find alone and a mixed clip through writing, filtering and reopening the report. Never attribute a sum's σ to one frame.
+
+#### 2. Count one moving light once before applying the pause
+
+**When it happens.** A meteor is visible for six or more searched pictures. Several examples above last that long.
+
+**What happens.** Four overlapping triples can trip the proposed pause on a single meteor. Joining their requests to one clip would still leave the count wrong. Four genuinely distinct finds also do not identify clouds or an aircraft.
+
+**How to reproduce it.** From the design. Move a bright line 15 pixels per picture for six pictures. Pictures 1–3, 2–4, 3–5 and 4–6 all qualify. [`saveFaint`](src/capture/event_capture.cpp) compares a lunar find with automatic triggers near one position. It does not merge successive moving triples. Repeat with a second parallel line and with the ordinary detector firing halfway along the first.
+
+**Fix.** Request the clip on the first qualifying triple. Extend the same find when the next triple shares its measurements and follows its motion. Count distinct paths, clip requests and extra videos separately. The test should yield one find, then two with the parallel line, even when both share one video. While requests are paused keep counting distinct paths so the quiet minute can be measured. Say **Too many finds** and record the time and requests withheld. Leave the cause open.
+
+#### 3. Check how much of the clip survives at full rate
+
+**When it happens.** Two of the proposed live acceptance runs already exceed the normal 2048 MiB setting for a full eight-second clip, even with Mono8.
+
+**What happens.** Camera and search counters can both show zero losses while the saved clip starts late and ends early. Adding frames in the search leaves the original video just as large. A delayed request can lose still more history.
+
+**How to reproduce it.** Calculated from [`Session::prepareCaptureBudget`](src/session/session.cpp), [`FrameRingBuffer::push`](src/capture/frame_ring_buffer.cpp) and [`EventCapture::fullReason`](src/capture/event_capture.cpp). With exactly 6,400,000 bytes per frame at 30 fps the ring fits 67 frames (2.20 s between first and last). The clip reaches its byte limit at 130 frames (4.30 s total). At 9,000,000 bytes and 20 fps the figures are 47 frames (2.30 s) and 91 frames (4.50 s). These are budget calculations before any new allocation or delay, not camera measurements.
+
+**Fix.** Include grouping, decision and queue delay in the ring's look-back allowance. Check the actual first and last saved frames around the find, the end reason and writer result. Run once at default memory and once with room for the full clip. Warn when the requested history cannot fit, report a find whose frames have gone and let the extra search give way before normal capture. Repeat with a slow writer and a find across a clip boundary.
+
+#### 4. Count time when a meteor could have been found
+
+**When it happens.** A busy computer skips an occasional frame, or the camera loses one. The design says both that a loss starts the search anew and that a queue skip restarts the three pictures.
+
+**What happens.** If every skip restarts two seconds of sky learning, the search can be unavailable all night while reporting that almost every frame was processed. A low false-find count in that time proves little.
+
+**How to reproduce it.** From the design. At 30 fps omit every 60th frame for a minute. Only 1.67% are missing, below the proposed 2% threshold, yet no uninterrupted run contains 60 frames. Try a queue skip and a source gap separately.
+
+**Fix.** Define which interruptions discard the background. Always break the partial sum and the three-picture sequence at a gap. Preserve a usable background across an isolated queue skip if the measurements support it. Record time spent learning, paused and able to decide separately, using source intervals on replay. In the counting trial report false finds per hour actually searched and how much of the recording that covered. Test a known streak just after recovery and one spanning the gap.
 
 ---
 
