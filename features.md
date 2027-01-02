@@ -18,7 +18,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **[Built](#the-design-that-is-built), waiting for a real star.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Open: a night with a real mount and star, the delay of the cameras, and a video opened in PyMovie and Tangra. |
 | Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Built, both parts.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. [First review](#review-of-feature-145-1-january-2027), [second review](#second-review-of-feature-145-1-january-2027). What was built: [Part 1](#what-was-built-for-part-1-of-feature-145-1-january-2027), [Part 2](#what-was-built-for-part-2-of-feature-145-1-january-2027). A night under the sky with the new program is open. |
 | Future enhancements | [Feature-147 — Focus a wide lens with a star](#feature-147--focus-a-wide-lens-with-a-star) | **Built, and used on one evening with a real lens.** The fixed exposure and the better search that came [out of it](#after-the-first-evening-with-a-real-lens-2-january-2027) wait for the next one. A **Focus** tab in **Measure**: SeleneWatch finds a star and a fitting exposure, you turn the lens by hand and see whether the star gets sharper or wider. [What was built](#what-was-built-for-feature-147-1-january-2027), [the design](#the-design-to-build-1-january-2027), [design review](#review-of-feature-147-1-january-2027). |
-| Future enhancements | [Feature-148 — A live search for faint meteors](#feature-148--a-live-search-for-faint-meteors) | **Proposed, nothing built.** A second look at every frame of **Fast sky events**, for meteors whose light is drawn out into a faint line. The first step would only count. |
+| Future enhancements | [Feature-148 — A live search for faint meteors](#feature-148--a-live-search-for-faint-meteors) | **Design for review, nothing built.** A second look at every frame of **Fast sky events**, for meteors whose light is drawn out into a faint line. It fits itself to the camera's frame rate and to the computer. |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -3222,131 +3222,209 @@ All stars found in these trials were real. With eight frames added, which makes 
 
 ## Feature-148 — A live search for faint meteors
 
-**Proposed on 2 January 2027. Nothing is built; the maintainer decides.** The night of 1–2 January showed that the detector can just miss a meteor that is easy to see in the frames. This is a second look at the same frames, made for light that is drawn out into a line.
+**Design for review, 2 January 2027. Nothing is built.** The maintainer wants this search, and it should fit itself to the computer, so that no frames are lost, also with larger and faster cameras. A way to limit the frame rate was to be considered. This design replaces the first proposal of the same day. Its numbers come from a trial version in C++, which is not part of the program.
+
+**In short:** every frame takes part, also with fast cameras. These have their frames added together, so that 25 to 50 pictures a second are searched. The computer's speed decides only how finely the picture is searched. Fewer frames a second do not help the search, and under 25 they cost meteors. They help the rest of the program with very large and fast cameras, and a longer exposure is the best way to get them.
 
 ### How it fits
 
 **1. What the observer gets.** In **Fast sky events**, SeleneWatch also catches fast, faint meteors that the detector does not see. Each gets a clip like every other event, with its path, speed and pictures.
 
-**2. Where it joins.** It is a search of its own beside the detector, as the faint search is in the **Flashes** watch. `Session` offers it every published frame while Monitoring. It works on its own thread, and a find asks `EventCapture` for a clip, which has the frames of the last three seconds. What exists is used:
+**2. Where it joins.** It is a search of its own beside the detector, as the faint search is in the **Flashes** watch. `Session` offers it every published frame while Monitoring. It works on its own thread, and a find asks `EventCapture` for a clip, which has the frames of the last three seconds.
 
-| Needed | Exists |
+| Part | New or existing |
 | --- | --- |
-| A thread of low priority, at most four waiting frames, skipped frames counted, requests for clips and their answers | [`FaintFlashWatch`](src/session/faint_flash_watch.h). The part that waits, counts and asks is taken out of it, and both searches use it. |
-| A clip for a find, or joining the one that is open, so that one meteor gets one clip | `EventCapture::saveFaint` and its answers **Own**, **Joined** and **Gone** |
+| The search: frames in, finds out. No thread and no window, so it is tested with drawn and saved frames alone. | New: `FaintStreakSearch` in `src/detection/` |
+| How many frames are added together, and how fine the picture is. Numbers in, numbers out. | New: a small `SearchPace` beside it |
+| A thread of low priority, waiting frames, skipped frames, requests for clips and their answers | Taken out of [`FaintFlashWatch`](src/session/faint_flash_watch.h). Both searches then use the same class. |
+| Several processor cores for one picture | [`forEachRowBand`](src/core/row_bands.h), with the quarter of the cores that the faint search has in the **Flashes** watch |
+| A clip for a find, or joining the one that is open, so that one meteor gets one clip | `EventCapture::saveFaint` and its answers. A find of this search becomes a trigger of its own kind, with its three places. |
 | Brightness of a pixel for mono, RGB and 16 bits | [`frameIntensity`](src/core/frame_intensity.h) |
 | The path through the clip, the group, the pictures and **Only keep meteors** | [`streak_trace`](src/recording/streak_trace.h), `clip_groups`, `EventWriter` and `meteor_filter` of [Feature-145](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) |
-
-New is one class without a thread or a window, `FaintStreakSearch` in `src/detection/`: frames in, finds out. It is tested with drawn and saved frames alone.
 
 **3. Checks against the project rules**
 
 | Row | Answer |
 | --- | --- |
-| Evidence | No frame is changed. The detector, its triggers and its `patch:` lines stay as they are. `event.txt` says that the faint search asked for the clip, with the three places and their σ. |
+| Evidence | No frame is changed, and none is left out of a clip. The detector, its triggers and its `patch:` lines stay as they are. `event.txt` says that this search asked for the clip, with the three places, their σ, the frames added together and the cell size. |
 | Test flashes | Frames with a test flash are searched, and the clip is marked as always. |
-| Time | Only the time between frames counts. It searches when frames are at most 0.2 s apart. A gap, a dropped frame or a loop starts it anew. |
-| Modes and watches | Only **Fast sky events**, only while Monitoring. `SeleneWatchCli` searches too, and there the recording waits for the search, so no frame is skipped. Not in Preview, a time-lapse or the two Moon watches. |
+| Time | Only the time between frames counts. A gap, a lost frame or the start of a loop begins the search anew. |
+| Modes and watches | Only **Fast sky events**, only while Monitoring. `SeleneWatchCli` searches too. There the recording waits for the search, and the picture is always searched as finely as possible, so a scan gives the same result on every computer. Not in Preview, a time-lapse or the other watches. |
 | Three flash checks | They watch the Moon and do not change. In the sky, a meteor that both the detector and this search see is saved once. |
-| Place | The camera stands still and the sky hardly moves between three frames. The mask stays with the camera. With **Compensate for star drift**, the measured shift is taken off, as the detector does. |
+| Place | The mask stays with the camera. With **Compensate for star drift**, the measured shift is taken off, as the detector does. |
 | All clips | This is a sixth way a clip can start. It ends in `EventWriter` like the others, and the video can stay in the recording. |
-| Colour | The picture is halved first. So each 2 × 2 cell of a raw Bayer picture becomes one value, and colour needs nothing special. |
-| Frame path | The source thread only hands over a frame that is shared already. It never waits. See [the time there is](#the-time-there-is). |
-| Window | One box, **Faint search**, in the settings of the watch, and a word in the status when frames are skipped. |
-| Memory and disk | About 3 MB for 1280 × 960 and the waiting frames, charged to the **RAM ceiling**. Every find costs a clip, so their number is limited. See [false finds](#false-finds-are-the-real-limit). |
+| Colour | Neighbouring pixels are added to cells first. So raw Bayer pictures need nothing special, and there is no message that colour is not supported. |
+| Frame path | The source thread only hands over a frame that is shared already, and never waits. See [fitting the search to the computer](#fitting-the-search-to-the-computer). |
+| Window | One box, **Faint meteors (experimental)**, in the settings of the watch, and [one line](#what-the-observer-sees) that says how it is going. |
+| Memory and disk | 8 MB for 1.2 megapixels and 59 MB for 9, charged to the **RAM ceiling**. The waiting frames are in the history of the clips anyway. Every find costs a clip, so their number is limited. See [false finds](#false-finds). |
 | Ending | As the faint search: when Monitoring ends, the last few frames are searched, and a late find cannot land in another watch. |
 | More than one | Each find has its own path. Two meteors in one clip already get two paths. |
 | Settings | One choice, saved with the watch through `settings/watch_settings`. Off for older settings. |
-| Output | Report, event page, batch report and MANUAL: how many clips this search asked for, and how many frames it skipped. |
+| Output | Report, event page, batch report and MANUAL: how many clips this search asked for, and how much of the night it searched. |
 | Simpler | See below. |
 
 The rows **Group watch** and **Privacy** do not apply: the sky has no group watch, and nothing leaves the computer.
 
 **4. What could be left out to keep it simpler**
 
-- **Slow meteors.** For them the search is hardly better than the detector. They are found when they happen to be bright enough, and nothing is added for them.
+- **Limiting the frame rate** as a new control. See [fewer frames a second](#fewer-frames-a-second).
+- **The coarser search for slow computers.** Nothing measured so far needs it. It is small, and it is the answer to a computer that is much slower than this one.
 - **Settings for the observer.** One box is enough, with no K of its own.
-- **Larger sums over many frames and all directions.** That would reach fainter meteors, and costs about a hundred times as much work. Three frames are enough for the gain below.
-- **The graphics card.** It is not needed at this size.
+- **The graphics card, and special processor instructions.** The trial in plain C++ was even faster than one with such instructions, with the same finds.
+- **Anything more for slow meteors.** For them the detector is good already.
 
 ### What the detector misses
 
 The detector asks for at least four touching pixels that are each above K. A fast meteor spreads its light over a line of 10 to 20 pixels during one exposure, and then no single pixel may reach K, although the line as a whole is far above the noise. In the clip of 2 January, 02:42 UTC, the meteor was on eight frames. The detector had two of them, with four and five pixels.
 
+**Five meteors that nobody had noticed** turned up in saved clips, which had been saved for something else:
+
+| Time (UTC) | Clip | Frames in the viewer | Speed |
+| --- | --- | --- | ---: |
+| 14 December, 20:41:48 | `20261214-204142-562` | 269–274 | 4.1 pixels per frame |
+| 14 December, 20:50:46 | `20261214-205041-729` | 217–223 | 5.1 |
+| 14 December, 23:19:46 | `20261214-231946-733` | 67–71 | 7.6 |
+| 15 December, 00:17:56 | `20261215-001754-229` | 149–156 | 6.9 |
+| 31 December, 01:49:33 | `20261231-014928-250` | 239–242 | 7 |
+
+The four of December are almost certainly Geminids. That night, 46 of 51 known tracks point back to one place in the sky. The directions of the four agree with it within 0.5 to 2.8 degrees, and their speeds are within 0.4 pixels per frame of what the other meteors give for that place and time. That night ran with K 15.3. At K 4.3 the detector's rule would have seen three of them, one of these on a single frame, and never the fourth. The fifth light is too short to say more than "probably a meteor".
+
 ### How the search works
 
-1. **Halve the picture,** and compare it with the sky of the last two seconds: brightness and noise, learned for every pixel.
-2. **Add up the light along short lines,** 14 pixels long, in twelve directions. The light of a streak adds up and the noise averages out. A single bright pixel is capped, so a particle hit cannot make a line.
-3. **Keep the strongest places** of each frame, at most 200, above 4 σ.
-4. **Ask for three frames in a row** on which the light moves on by the same step, 4 to 36 pixels, in the direction of its own line.
-5. **Ask for 12 σ together,** and for a place that was dark three frames before. The second rule is the one of the [path through a clip](#the-design-of-part-2-1-january-2027). It leaves out twinkling stars.
+1. **Add neighbouring pixels to cells** of 2 × 2, and frames together if the camera is fast. Compare each cell with the sky of the last two seconds: brightness and noise, learned for every cell.
+2. **Add up the light along short lines,** seven cells long, in twelve directions. The light of a streak adds up and the noise averages out. A single bright cell is capped, so a particle hit cannot make a line.
+3. **Keep the places above 4 σ,** at most the strongest 200 for each 1.2 megapixels.
+4. **Ask for three searched pictures in a row** on which the light moves on by the same step, at 120 to 1,080 pixels a second, in the direction of its own line.
+5. **Ask for 12 σ together,** and for places that were dark shortly before. This rule is the one of the [path through a clip](#the-design-of-part-2-1-january-2027). It leaves out lamps, blinking lights that stay in place, and twinkling stars.
 
-### What was measured
+A find then asks for a clip. `streak_trace` starts from its three places and follows the light to both ends, as it does today from what the detector saw.
 
-*A prototype in Python, on saved videos, 2 January 2027. It has rules 1 to 4 and the limit of 12 σ, but not yet the dark place of rule 5.*
+### Fitting the search to the computer
 
-**How faint.** The light of the night's three meteors was made fainter and put in 108 to 162 places of quiet frames. "Detector" is its rule of four pixels at K 4.3, in the same night.
+The camera decides one number and the computer another. They do not depend on each other, and the observer sets neither.
+
+**The frame rate decides how many frames are added together:** frames per second divided by 25, rounded down, at least one. So with 25 frames a second or more, 25 to 50 pictures a second are searched, and there are at least 20 ms for each.
+
+| Frames a second | Added together | Searched pictures a second | Time for each |
+| ---: | ---: | ---: | ---: |
+| 30 | 1 | 30 | 33 ms |
+| 47 | 1 | 47 | 21 ms |
+| 60 | 2 | 30 | 33 ms |
+| 128 | 5 | 26 | 39 ms |
+
+*Why 25.* A short meteor lasts 0.15 seconds, and three pictures in a row are needed. With drawn meteors, and in the saved clips:
+
+| Searched pictures a second | Short drawn meteors found | The four of December | Clips with a known path | False finds in 23 minutes |
+| ---: | ---: | ---: | ---: | ---: |
+| 30 | 86% | 3, the fourth at 11.9 σ | 28 of 30 | 2 |
+| 25 | 86% | not tried | not tried | not tried |
+| 20 | 61% | not tried | not tried | not tried |
+| 15 | 28% | 1 | 24 of 30 | 18 |
+
+*Why adding is right.* It loses no frame, and adding costs little. Drawn meteors at 60 frames a second were found about equally well with every frame searched alone and with pairs: pairs are better for slow ones, single frames for short ones. At 120 frames a second, slow meteors were hardly found without adding, because they move too little from one frame to the next.
+
+**The computer's speed decides the size of the cells.** The search begins with 2 × 2. While it learns the sky, for its first two seconds, it does all its work and measures the time. If that takes more than 60% of the time there is, it goes on with cells of 3 × 3, which need less than half the time. It does the same later if one picture in fifty is missed for ten seconds. It does not go back during a watch. The choice and every change are written to `session.txt`. With 3 × 3, fast meteors are found as well as before, and the slow ones, which the detector sees better anyway, less often.
+
+**The camera never waits.** Frames wait for the search for at most 0.2 seconds. One that finds no room is skipped and counted, and the three in a row begin anew. If even 3 × 3 is too slow, the search goes on, and the window says how much is not searched and what helps.
+
+**What was measured on this computer** (16 cores), as milliseconds for one picture. The detector works on the camera's thread, the search beside it.
+
+| Picture | Detector | Search, 1 core | Search, several cores | 3 × 3, 1 core |
+| --- | ---: | ---: | ---: | ---: |
+| 1.2 megapixels | 2.1 | 1.5 | 0.6 | 0.7 |
+| 2.4 | 4.4 | 3.0 | 1.4 | 1.4 |
+| 6.4 | 9.8 | 8.6 | 3.5 | 4.0 |
+| 8.3 | not measured | 11 | 4.5 | 5.0 |
+| 9.0 | 15 | 12 | 5.2 | 5.6 |
+
+- **The search is the smaller part.** The first trial in Python had needed 12 ms for 1.2 megapixels.
+- **Both at once:** simulated cameras with 9 megapixels at 20 frames a second, 6.4 at 31 and 2.4 at 128 lost no frame, and the search was never late. The detector became about 5% slower.
+- **With only 2 of the 16 cores** there were no lost and no late frames either, with 1.2 megapixels at 30, 6.4 at 31 and 9 at 20 frames a second. The detector then needed 24 ms for 9 megapixels, and the search 22.
+- **Not tried:** a slower processor, a real camera larger than 1.2 megapixels, and the detector and the search in one program.
+
+Below 25 frames a second every frame is searched alone, and the window says that short meteors are missed. Under 15 the search does not run. The largest cameras at their full size, such as 26 megapixels at 3.5 frames a second, are too slow for it.
+
+### Fewer frames a second
+
+The question was whether an observer could limit the frame rate, so that the search takes place on every frame.
+
+- **For the search it is not needed.** Every frame takes part already.
+- **It helps the detector, the memory and the disk.** These reach their limit first. 8.3 megapixels at 47 frames a second are 390 MB a second: 1.2 GB for the three seconds before an event and 3 GB for a clip of eight seconds. At 25 frames a second it is about half.
+- **Under 25 it costs meteors,** as the table above shows.
+- **A longer exposure is the best way.** With 33 ms the camera gives 30 frames a second by itself, whatever its make, and no light is lost between the frames. Drawn meteors could then be 9 to 14% fainter than at 60 frames a second with pairs. **Longest** in the settings of the sky watch is 40 ms already, for the same reason.
+- **Leaving out frames that the camera has delivered** is not proposed. It throws away light and makes gaps in the clips.
+- **The cameras themselves:** the SDKs of Player One (`POA_FRAME_LIMIT`) and ToupTek (`TOUPCAM_OPTION_FRAMERATE`) can limit the rate. Those of ZWO and QHY have no such function in the versions used here.
+
+**Proposal:** no new control at first. When frames are added together, the line of the search names the exposure with which the camera would give about 30 frames a second, and the observer decides. SeleneWatch changes nothing by itself. If a limit is wanted later, **At most … frames a second** could come to the panels of Player One and ToupTek cameras, for all watches.
+
+### What the observer sees
+
+The box **Faint meteors (experimental)**, off at first, and one line below it while Monitoring:
+
+- *Faint meteors: every frame searched, 2 of 33 ms used. 3 found.*
+- *Faint meteors: every frame searched, 2 added together at 60 frames a second. With an exposure of 33 ms the camera gives 30, with less noise and half the data.*
+- *Faint meteors: searched less finely, because this computer needs 24 of 21 ms.*
+- *Faint meteors: 12% of the frames are not searched. Use a smaller camera area or a longer exposure.*
+- *Faint meteors: paused since 03:12, too many finds. Clouds or an aircraft.*
+
+The list `faint_meteors.txt` in the folder of the watch has one line for each find, as `faint.txt` has for flashes: time, frames, places, σ, step, and what became of its clip. The nightly report says how many clips this search asked for, for how long it searched, how much was skipped, and how long it paused.
+
+### How faint
+
+The light of the three meteors of 2 January was made fainter and put in 108 to 162 places of quiet frames. "Detector" is its rule of four pixels at K 4.3, in the same night.
 
 | Meteor | Brightness | Detector | Search, clear sky | Search, clouds |
 | --- | ---: | ---: | ---: | ---: |
-| Fast, 15 pixels per frame | as seen | 100% | 99% | 97% |
-| | 70% | 10% | 95% | 93% |
-| | 50% | 0% | 85% | 59% |
-| | 40% | 0% | 41% | 26% |
-| Slow, 4.4 pixels per frame | 50% | 68% | 17% | 11% |
-| Brighter, 11 pixels per frame | 30% | 100% | 100% | 99% |
+| Fast, 15 pixels per frame | 70% | 10% | 89% | 81% |
+| | 50% | 0% | 74% | 62% |
+| | 40% | 0% | 50% | 34% |
+| Slow, 4.4 pixels per frame | 50% | 68% | 12% | 15% |
+| Brighter, 11 pixels per frame | 30% | 100% | 99% | 96% |
 
-So a fast meteor may be about half as bright, which is 0.7 to 0.8 magnitudes fainter. For slow ones the detector is better, and it stays.
+So a fast meteor may be about half as bright, which is 0.7 to 0.8 magnitudes fainter. For slow ones the detector is better, and it stays. The first trial in Python, which needs eight times as long, found 85% at half brightness instead of 74%, because its lines are a little wider. There is time for wider lines, so this is tried in step 1.
 
-**What it finds in saved clips.** 116 clips, 20 minutes of sky: every third clip of 14–15 December, and all of the last two nights. The limit is 12 σ.
+**Known limits.** The trial does not search the outermost 14 pixels of the picture, and the two clips of the 30 that it missed have a short path along the edge. The detector has both. Step 1 takes the cells outside the picture as dark sky, so that the edge is searched too. With a longer lens or smaller pixels, a fast meteor may move more than 1,080 pixels a second. Then only the detector sees it.
 
-- **All 15 meteors and crossings** of the December clips that have a path today were found, and so were the three meteors of 2 January.
-- **Four more moving lights turned up** in the December clips. They are on three to six frames each and then gone, so they are probably meteors. The clips had been saved for something else, and nobody had noticed them. That night ran with K 15.3. At K 4.3 the detector's rule would have seen three of them, one of these on a single frame. It would never have seen the fourth.
-- **The other finds are lights that were there all the time:** lamps at the lower edge, blinking aircraft, a bright star that twinkles, and one slow light that the detector had followed already. Rule 5 is meant for these.
-- **Nothing came from noise or clouds.** With 9 σ instead of 12, the 80 seconds under clouds alone gave 83 finds.
+### False finds
 
-Twenty minutes are not a night. No false find in that time still allows up to nine in an hour. That is why the work plan begins with counting.
+Every find saves a clip, and a clip of eight seconds is about 300 MB with 1.2 megapixels. **Only keep meteors** keeps a light with a path. So false finds are the real cost of this search, and not the time it needs.
 
-### The time there is
+| 116 saved clips, 23 minutes | 12 σ | 11 σ |
+| --- | ---: | ---: |
+| Without the rule of the dark place | 9 | not counted |
+| With it | 2 | 5 |
+| Of the four of December | 3 | 4 |
 
-| | Measured |
-| --- | --- |
-| Time from frame to frame at 30 frames per second | 33 ms |
-| The detector now, on the thread of the camera | 3.8 ms on average over the night, 1280 × 960 |
-| The search, on its own thread, one processor core | 12 ms for a picture of 1280 × 960, 13 ms at most |
-| From the meteor to the request for a clip | three frames, 0.1 s; the clip has the three seconds before it |
+The two at 12 σ are a light at the edge of a roof and a slow light that the detector had followed already. The five at 11 σ are these, two blinking aircraft, and the unnoticed meteor of 31 December. **Nothing came from noise or clouds.** But these clips were saved because something lit up in them, and 23 minutes are not a night. So the work plan begins with counting.
 
-- **The camera never waits.** If the search is too slow, frames are skipped and counted, as in the faint search. But a skipped frame breaks the three in a row. So a search that is regularly late is of no use, and the window must say so.
-- **Larger pictures take longer in proportion:** at 2 million pixels about 20 ms, at 6 million about 60 ms. Above about 2.5 million pixels at 30 frames per second, one core is not enough. Then the picture is made four times smaller instead of twice, which costs some sensitivity, or it is searched in strips on several cores. The first version takes the smaller picture.
-- **This computer is fast.** On a small laptop the same work may take two or three times as long, and then it just fits. The prototype is not the final code, so the time is measured again there, and on a laptop.
-- **The detector and the guider come first.** The thread has low priority, and the recording, the clips and the camera do not depend on it.
-
-### False finds are the real limit
-
-Every find saves a clip, and a clip of eight seconds is about 300 MB. **Only keep meteors** does not remove them: a light with a path counts as a likely meteor. So a false find costs a video that stays.
-
-- The limit of 12 σ is strict on purpose. With 9 σ the search reaches a little further and gives many false finds under clouds.
-- **When clouds come, the search pauses.** More than three finds in a minute are clouds or an aircraft with its lights, not meteors. Then it asks for no more clips until a minute was quiet, writes down how long that was, and the detector goes on as always.
-- Aircraft with bright blinking lights give finds. They do so today, too.
+**When clouds come, the search pauses.** More than three finds in a minute are clouds or an aircraft with its lights, not meteors. Then it asks for no more clips until a minute was quiet, and the detector goes on as always.
 
 ### Work plan
 
-1. **Count only.** Build `FaintStreakSearch` and let `SeleneWatchCli` run it over a saved night. It writes a list and saves no clips. One whole night is needed for this, recorded or live, because saved clips are not a fair sample.
-2. **Decide** with that list: how many real meteors more, and how many false finds in an hour under a clear sky and under clouds.
-3. **Live,** with clips, if the numbers are good: the shared thread, the request for a clip, the pause, the box in the window, report and MANUAL.
+1. **Count.** Build `FaintStreakSearch` and `SearchPace`, and let `SeleneWatchCli` write the list without saving clips. Run it over the saved clips and over a night recorded without a break. Try wider lines. `SeleneWatchProbe` measures the time.
+2. **Choose the limit,** 11 or 12 σ, with that list: how many real meteors more, and how many false finds in an hour under a clear sky and under clouds.
+3. **Live.** The shared waiting part, the request for a clip, fitting to the computer, the pause, the box and its line, report, event page and MANUAL. The detector and the search are measured together in the program, with the simulated large cameras.
+4. **A night with the real camera,** before the word *experimental* goes.
 
-### Acceptance
+### Tests and acceptance
 
-- A drawn streak at half the brightness that the detector needs is found in mono, raw Bayer and 16 bits.
-- Noise, a particle hit, a twinkling star, a slow satellite, light under the mask and a drifting cloud edge give no find.
-- On the saved nights no meteor of today is lost, and each is saved once.
-- At most one false find in an hour under a clear sky and five in an hour under clouds. This is a proposal; the count of step 1 shows what is possible.
-- At 30 frames per second with 1280 × 960 no frame is skipped and the camera loses none, also while a clip is being saved.
+- **Finds:** a drawn streak at half the brightness that the detector needs is found in mono, raw Bayer, RGB and 16 bits, at 30, 60 and 120 frames a second.
+- **No finds:** noise, a particle hit, a twinkling star, a lamp that is switched on, a slow satellite, light under the mask and a drifting cloud edge.
+- **The same result** with one, two and eight cores.
+- **The pace:** the numbers of the table above for given frame rates and times. One slow moment changes nothing, and a computer that is always too slow ends with 3 × 3 and the message.
+- **A slow search** (a test makes it wait) costs no camera frame, and what it skipped is counted.
+- **The faint search of the Flashes watch** gives the same finds as before with the shared waiting part.
+- **Saved nights:** no meteor of today is lost, each is saved once, and the five of the table are found or named as missed.
+- **False finds:** at most one in an hour under a clear sky and five under clouds. This is a proposal; step 1 shows what is possible.
+- **In the program:** 1.2 megapixels at 30 frames a second, 6.4 at 30 and 9 at 20 lose no camera frame and skip none, also while a clip is being saved.
 
 ### To decide
 
-1. Whether to build step 1. My recommendation is yes: it is small, changes nothing in the live watch, and answers the one open question, the false finds of a whole night.
-2. Whether a night may be recorded continuously for it. At 1280 × 960 and 30 frames per second that is about 130 GB per hour, so two or three hours with a clear sky and some clouds.
+1. **Frames added together** at high frame rates, instead of a limit. Recommended.
+2. **The frame rate:** only the line that names the exposure at first, or also the limit for Player One and ToupTek cameras. Recommended: only the line.
+3. **Off at first,** and named experimental. Recommended.
+4. **The order:** count first, then live. Recommended, because nobody knows the false finds of a whole night yet.
+5. **A recording for step 1:** one or two hours without a break, best in the night of 3–4 January, the maximum of the Quadrantids. At 1280 × 960 and 30 frames a second that is about 130 GB per hour.
 
 ---
 
