@@ -19,7 +19,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Built, both parts.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. [First review](#review-of-feature-145-1-january-2027), [second review](#second-review-of-feature-145-1-january-2027). What was built: [Part 1](#what-was-built-for-part-1-of-feature-145-1-january-2027), [Part 2](#what-was-built-for-part-2-of-feature-145-1-january-2027). A night under the sky with the new program is open. |
 | Future enhancements | [Feature-147 — Focus a wide lens with a star](#feature-147--focus-a-wide-lens-with-a-star) | **Built, and used on one evening with a real lens.** The fixed exposure and the better search that came [out of it](#after-the-first-evening-with-a-real-lens-2-january-2027) wait for the next one. A **Focus** tab in **Measure**: SeleneWatch finds a star and a fitting exposure, you turn the lens by hand and see whether the star gets sharper or wider. [What was built](#what-was-built-for-feature-147-1-january-2027), [the design](#the-design-to-build-1-january-2027), [design review](#review-of-feature-147-1-january-2027). |
 | Future enhancements | [Feature-148 — A live search for faint meteors](#feature-148--a-live-search-for-faint-meteors) | **Built, and waiting for its first night.** The box **Faint meteors (experimental)** in **Fast sky events** is [off at first](#what-was-built-in-step-3-2-january-2027). [Counted on saved clips](#what-was-built-and-measured-in-step-1-2-january-2027): all 65 known paths, 18 unnoticed meteors and one false find in 51 minutes. A second look at every frame of **Fast sky events**, for meteors whose light is drawn out into a faint line. It fits itself to the camera's frame rate and to the computer. [Design review](#review-of-feature-148-2-january-2027), [what was decided](#what-was-decided-after-the-review-of-feature-148-2-january-2027). |
-| Future enhancements | [Feature-149 — A focus meter for the telescope](#feature-149--a-focus-meter-for-the-telescope) | **[Built](#what-was-built-for-feature-149-2-january-2027), waiting for a trial at the telescope.** In the Moon watches and in **Time-lapse**, **Measure → Focus** shows the width of the edge or a star, the best so far and a graph. The [field checks](#still-open-for-feature-149) need a real turn through focus. |
+| Future enhancements | [Feature-149 — A focus meter for the telescope](#feature-149--a-focus-meter-for-the-telescope) | **[Built](#what-was-built-for-feature-149-2-january-2027), waiting for a trial at the telescope.** In the Moon watches and in **Time-lapse**, **Measure → Focus** shows the width of the edge or a star, the best so far and a graph. [Reviewed](#review-of-the-implementation-of-feature-149-2-january-2027): five small changes are proposed. The [field checks](#still-open-for-feature-149) need a real turn through focus. |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -3847,6 +3847,75 @@ In Preview, **Measure → Focus** starts by itself in **Flashes**, **Shadows / c
 **Validation.** `focus_meter` covers the selection rules, lost and replacement stars, the width limit, the median and its gaps, marks and history. `star_focus` checks the plain-sky test. `focus_ui` exercises both tabs in the real window with a pretended camera, including a change of frame size, clicks, a simultaneous Seeing run, ordinary recording, Monitoring and closing with a worker held busy. The telescope tests compare the camera's calls and control values before and after focusing. The previous lens tests still pass. The dark and red night views were checked from pictures of the tab.
 
 The first full regression found missing help on the two buttons. After adding it, the Release build and all 65 CTest suites passed. The visible desktop test and all five group watches passed in the first run. All 16 desktop screenshots were inspected. No suite was left out. The 37 conditional cases skipped within suites are listed by reason in the window commit `0b9364e`. The real focuser and colour checks below remain open.
+
+### Review of the implementation of Feature-149 (2 January 2027)
+
+*Claude Code reviewed commits `13d8170` to `25d2864` against the design above, which it had written itself. Findings 3 and 4 are errors of the design, not of the implementation. Nothing in the program was changed.*
+
+**The implementation follows the design and is well made.** The sky's tab, its guide and the measuring functions are untouched, the camera gets no request, the window never waits for the worker, and no mark stays behind in the preview. The differences named above are sensible. Before the first evening at the telescope, five small changes are worth making. All five were tried together on a copy outside the repository, and they work.
+
+#### What the observer reads
+
+**1. The headline changes every second when there is nothing to measure**
+
+- **When it happens.** With a mono camera, whenever neither edge nor star is found: the edge is overexposed, out of the picture or far out of focus. This is common at the start.
+- **What happens.** **Nothing to measure**, with the advice what to do, gives way to **Looking…** about a second later, then comes back, and so on. The advice is there only half of the time.
+- **How to reproduce it.** Reproduced with the real `FocusMeter` on recordings. In all 21 without an edge or a star the headline changed 17 to 21 times in 16 to 20 seconds. The cause is `view_.nothing = false` after each look for the edge ([focus_meter.cpp](src/sky/focus_meter.cpp)).
+- **Fix.** Keep **Nothing to measure** until an edge or a star is chosen. Begin anew with "overexposed" at the first look of each round, which today depends on the same flag. On the copy the headline changed once in a minute.
+
+**2. "picture moved" appears although the telescope stands still**
+
+- **When it happens.** In the first seconds and after every gap, most often when little of the edge can be measured.
+- **What happens.** The design compares the middle of the places as a median over 2.5 seconds. The program compares from the first reading on, when the median is only one or two readings. One unusual frame then sets the mark, and the next ones set a second. The observer believes that the comparison has changed.
+- **How to reproduce it.** 24 recordings of the edge: 12 marks in 7 of them. With complete windows only, 7 marks in 3. In the smallest test, one reading elsewhere and then 20 at the same place give two marks.
+- **Fix.** Set and compare the place only when **Now** exists. The marks that remain come from circles that really jump to another part of the edge, as the MANUAL says.
+
+**3. The band of 20% is too narrow for medians of 2.5 seconds** (error of the design)
+
+- **When it happens.** In restless air, without touching the focuser.
+- **What happens.** The line leaves the band often, and the observer takes this for a change of focus. The design measured 44 separate medians in four recordings. The meter makes a new median with every reading, so **Best** gets lower.
+- **How to reproduce it.** Medians as the meter makes them, in 23 recordings with the focus unchanged, compared with the best of their recording:
+
+  | Median over | Within 10% | Within 20% | Within 30% |
+  | --- | ---: | ---: | ---: |
+  | 2.5 s, as built | 53% | 84% | 96% |
+  | 4 s | 62% | 93% | 99% |
+  | 5 s | 68% | 96% | 100% |
+
+- **Fix.** Take the median over 5 seconds, of readings that span at least four. The band stays at 20%, so that a real error of focus still leaves it. The dots show a turn at once as before, the line follows about two seconds later than now. Put these numbers into the tooltip, the MANUAL and the design. The other way, a band of 30%, would hide focus errors that the recordings show clearly.
+- **It also solves another case.** When a reading takes between 0.83 and 1 second, **Now** and **Best** never appear today: three readings span less than two seconds, and four do not fit into 2.5. One frame of 26 megapixels takes 0.7 s on the maintainer's computer, so a slower one gets there. Reproduced with readings every 850, 900 and 990 ms: no value in 100 readings. With 5 seconds there is one.
+
+#### Finding a star
+
+**4. The limit for plain sky is too strict beside a bright planet** (error of the design)
+
+- **When it happens.** A star or a moon near Jupiter or another bright light.
+- **What happens.** The meter says **Nothing to measure** although the moon is clearly there, and takes it only after several tries. In one recording this took 8 seconds.
+- **How to reproduce it.** The design had looked at one frame of each recording. In 40 frames of each, moons of Jupiter of 30 December 2013 had a spread of 1.5 to 2.1 times the noise. The limit is 2.
+- **Fix.** A limit of 2.5 in `onPlainSky`. Real moons were then chosen in 118 of 280 frames instead of 45. In the others there is none or it stands too close to the planet. In 1040 frames of 26 recordings of the Moon and Mars without a measurable edge, a crater would be chosen in 4, with both limits.
+
+**5. A lost star can be exchanged for a brighter one without a mark**
+
+- **When it happens.** You measure a faint star, touch the focuser, and the star is lost. A bright, overexposed star is in the picture too.
+- **What happens.** The meter goes on with the bright star at once, without waiting three seconds and without **other star**. Its width is too large, because it is overexposed.
+- **How to reproduce it.** Reproduced with `FocusMeter`: a star of light 1 is lost, then it and an overexposed one of light 50 are in the picture. The meter takes the second. `alike` accepts every overexposed star.
+- **Fix.** An overexposed star shows at least as much light as is measured. So it may be fainter than expected by any amount, but not more than three times as bright. On the copy the right star was found again.
+
+#### Could be simpler
+
+**6. A change between Flashes and Shadows / crossings closes the tab.** The window goes to **Area**, while a change to **Time-lapse** keeps the meter and begins anew. The meter begins anew at every change of the workspace anyway. Without the extra lines in `onWatchRequested` all three would behave alike. Nothing is wrong today, so this is only a proposal.
+
+#### Not worth a change
+
+- **A star that was very wide for more than three seconds** and then disappears is replaced after less than a second, not after three. The graph marks it, and so far out of focus there is hardly another star to take.
+- **No memory left** for a search reads as **Nothing to measure**. The program keeps a reserve for such work, so this should not happen.
+- **A crater chosen by mistake:** in 21 recordings of up to 20 seconds without an edge the meter itself never took one.
+
+#### What was checked, and what not
+
+Read: all changes of the three commits. Run: the Release build and all 65 test suites, passed. The real `FocusMeter` ran over about 50 of the maintainer's recordings with the pace of the window. They were only read. The tab was looked at in the dark and the red theme. Not repeated: the desktop test and the group watches, which the implementation reports as passed. Not possible here: a real focuser, a real star through a telescope, and a live camera under load.
+
+**Order of work:** all in one step, with a test for each of 1, 2, 4 and 5 and new expected times for 3. Then the MANUAL.
 
 ### Still open for Feature-149
 
