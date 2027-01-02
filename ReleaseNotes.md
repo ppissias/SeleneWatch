@@ -4,6 +4,100 @@ The newest release comes first. Each release is tagged `vYYYY.MM-NN` and publish
 
 ---
 
+## 2027.01-01 (draft, not released yet)
+
+> **Draft of 2 January 2027.** It says what was built since 2026.12-04. Before a release: decide whether **Polar alignment** and **Go to…** stay switched off for real mounts, as this text says (in the source they are switched on for the maintainer's test), run the complete regression test, and set the date.
+
+This version is mostly about **meteors**: focusing the lens, catching fainter ones, and keeping the right videos. It can also record **asteroid occultations**, and a time-lapse of a planet can show its **moons**.
+
+### Highlights
+
+- **Fainter meteors (experimental).** A second search looks at every frame for a faint light that moves on evenly. On 296 saved clips it found 18 meteors that nobody had noticed before.
+- **Focus a wide lens with a star.** SeleneWatch finds a star and a fitting exposure. You turn the lens and read whether the star gets sharper or wider.
+- **Only keep meteors does what it says.** The filter had kept nearly every video. Now only likely meteors keep theirs, and it recognises more of them.
+- **Meteors are followed from beginning to end.** SeleneWatch traces the light through the clip, also on frames where it was too faint to be detected.
+- **Asteroid occultations.** Type the star of the prediction. SeleneWatch finds it in the picture, shows its name and records the minutes around the event. *Not yet tried on a real star.*
+- **A planet and its moons in one time-lapse.** Each interval can have a second, longer exposure for the moons, and the two are joined afterwards. *Not yet tried on a real planet.*
+
+The **polar alignment assistant** and **Go to…**, which now also knows the planets, are still under test for real mounts and stay switched off. You can practise both indoors.
+
+### If you used an earlier version
+
+- **Only keep meteors removes more videos than before.** Every clip that was checked and shows no likely meteor loses its video. Pictures and measurements stay. Leave the option off to keep everything. [Only keep meteors](MANUAL.md#only-keep-meteors)
+- **Polar alignment and Go to… are only in the Tools bar now,** no longer in the **Session** menu. **Go to the Moon** is now called **Go to…**.
+- **Reports of the sky look different.** Fewer clips are called **Moving**, and fewer are joined into one event, because twinkling stars no longer count as a path.
+- **Your saved time-lapse profiles look as before.** The new option **Remove the planet's glow** starts switched off in a profile that already used **Dual-region**.
+
+### Watching for meteors
+
+- **Faint meteors (experimental), off until you tick it.** A faint meteor draws its light out into a thin line, and no single pixel of it is bright enough for the detector. The new search adds up the light along short lines and looks for one that moves on by the same step on three pictures in a row. Each find gets a clip, and the report has a section **Faint meteors**. The search fits itself to the frame rate of the camera and to the speed of the computer, and a line under the box says how it is going. [Faint meteors](MANUAL.md#faint-meteors-experimental)
+- **Focus.** **Measure** has a third tab in the two sky watches. **Find a star** picks a star that stands alone and sets an exposure of up to about 200 ms for it. While you turn the lens, the tab shows how wide the star is, the smallest width so far, and whether to go on or to turn back. Your own exposure comes back afterwards. [Focus](MANUAL.md#focus)
+- **The whole path of a meteor.** When a clip is saved, SeleneWatch looks in its frames for more light on the path of what was detected, and goes on where the light nearly goes out. The text says so, for example *1 detected, 13 traced*. All 12 meteors in 19 clips of one night were traced, and no star and no aircraft. [The report](MANUAL.md#8-the-report-and-the-saved-files)
+- **Only keep meteors, corrected.** In one watch the filter had kept 119 of 129 videos in 100 minutes, about 41 GB. After the correction, two of those 119 stayed. It now also finds a meteor beside a star or an aircraft, and at the edge of the picture. A clip that could not be checked keeps its video.
+- **Twinkling stars no longer make a path.** A clip is **Moving** when something in it moves steadily through at least three places, whatever twinkles elsewhere, and a second moving light is named too. In one night, 61 clips were **Moving** instead of 222, and 27 events were joined from several clips instead of 153.
+- **The pictures show the light that moves,** also when a particle hit in the same clip was brighter.
+
+### Asteroid occultations
+
+- **Seven steps in one window:** star and time, finding the star, exposure, guiding, clock, delay of the camera, and the recording. Press **Occultation** in the **Tools** bar. [Asteroid occultations](MANUAL.md#asteroid-occultations)
+- **The star is found by its name:** a number of UCAC4, TYC, HIP, HD or Gaia DR3, a proper name, or coordinates. In the picture it gets its name only when a star is there, alone and about as bright as expected. The mark stays in its place while the star is gone. A free Gaia account of your own is optional.
+- **The recording starts and ends by itself.** The times in the video are not changed. `occultation.txt` beside it names what to add for the clock, for the delay of the camera and to the middle of the exposure.
+- **Guiding on another star** is possible while the window is open.
+- **SeleneWatch does not measure the event.** That is done with other programs, such as PyMovie with PyOTE, or Tangra. No video of SeleneWatch has been opened in them yet.
+
+### Time-lapses of the planets
+
+- **Two exposures.** With a live camera, **Long exposure** adds a second burst to each interval for the faint moons. **Combine the two exposures…** in **Process time-lapse** then takes the planet from the short stacks and the moons from the long ones. Guiding goes on meanwhile. [Two exposures](MANUAL.md#two-exposures-for-a-planet-and-its-moons)
+- **Find the exposures…** helps to choose both. It shows how bright the planet is, and when you click a moon, whether it is clear, too faint or burnt out. [Finding the two exposures](MANUAL.md#finding-the-two-exposures)
+- **Remove the planet's glow.** Strong settings for the moons also lifted the light around the planet, which drew a dark and a bright ring around it. Now only what stands above that light is lifted. [Improving it afterwards](MANUAL.md#improving-it-afterwards)
+- **A bright moon no longer pulls the planet from its place.** In a test with a drawn planet, the stack had been almost one pixel off. Now it is less than a tenth.
+
+### Go to… and polar alignment: still under test
+
+- **The Moon, Jupiter, Saturn, Uranus, Neptune, or the star of an occultation.** After one approval the telescope slews, takes another picture of the stars, and corrects up to three times by itself. **STOP** is in reach the whole time. [Go to…](MANUAL.md#go-to-the-moon-or-a-planet)
+- **It tells the mount where it really looks,** once in each run. The mount decides whether it accepts that. If it refuses, the telescope does not move. SeleneWatch warns when the mount is more than 10° off.
+- **For real mounts both tools stay switched off** until they have been tried on one. With drawn stars and a mount simulator you can practise them now.
+
+### The recording viewer
+
+- **Recordings play at their real speed.** Playback was limited to 30 frames a second. Now it follows the recorded rate, skips no frame, and says so when the computer cannot keep up.
+- **The marker of the current frame** can be dragged again when it stands on the start or the end of the chosen range.
+
+### Corrected
+
+- **Times of QHY cameras.** The times at which frames arrived scattered by up to 31 ms. Now it is 3 ms, measured with one real camera.
+- **Clock advice.** SeleneWatch now also asks a time program other than that of Windows, such as Meinberg NTP, before it says that nothing keeps the clock. It has not been tried with Meinberg itself yet. A time server that is not synchronized itself is no longer believed.
+- **The first stack of a time-lapse** could hold frames of the exposure from before. The first interval now begins when the camera has settled.
+- **Changing the exposure while guiding.** Guiding now waits until the camera has settled and goes on with the same lock, also when a planet burns out and looks larger.
+- **A clip of a faint flash could be lost** when the disk was asleep or busy. The faint search now asks for the clip before it writes anything.
+- **A recording counts as complete** only when the video, the times and the description are all saved.
+- **A scheduled recording that already runs** keeps its end when you change or clear the schedule.
+- **Recordings in Preview** now keep the guide pulses in a `guiding.txt` of their own.
+- **Test frames in a time-lapse** are marked in the stacks, in `timelapse.txt` and in an exported SER.
+
+### Command line
+
+- `--faint-search` now also works with `--watch sky`, and then looks for faint meteors.
+
+### Credits
+
+**Help → Acknowledgements** and the [README](README.md#scientific-references--algorithms) now name the European Space Agency and the Gaia mission, CDS with SIMBAD and VizieR, ERFA, and the paper of Simon and others (1994) for the positions of the planets.
+
+### What was tested
+
+All 64 automated test suites pass (2 January 2027). The desktop end-to-end test and a short group watch with three stations (323 checks) pass too.
+
+- **Meteors:** on 296 clips saved with one 8 mm lens, the search for faint meteors found all 65 paths that were known, 18 meteors that nobody had noticed, and one false one in 51 minutes. The filter kept the videos of all 72 likely meteors among the same clips. An earlier state of this version watched two real nights, one of them for almost seven hours without losing a frame.
+- **Large cameras:** with the search for faint meteors on, simulated cameras with 6.4 megapixels at 30 frames a second and 9 megapixels at 20 lost no frame in ten seconds each, and every frame was searched.
+- **Focus:** one evening with a real 8 mm lens. The fixed exposure and the better search for a star were built after it.
+- **Asteroid occultations:** a drawn star that disappears for two seconds was recorded, and it was gone in the right frames. The star catalogues were asked over the internet.
+- **Two exposures:** drawn planets and a simulated camera, from the capture to the joined pictures.
+- **Go to…:** with drawn stars and the mount simulators of ASCOM and EQMOD, whole runs ended within 7′ of the Moon and within 2′ of the planets. The calculated places of the planets agree with JPL Horizons to 1.5′ on 24 dates.
+
+**Still waiting for a real test:** a whole night with the search for faint meteors, a real occultation, the delay of a real camera, a real planet with two exposures, and **Go to…** and the polar alignment on a real mount.
+
+---
+
 ## 2026.12-04 (30 December 2026)
 
 This release is mostly about **lunar impact flashes**: finding fainter ones, knowing where on the Moon they were, and watching for them together with other observers.
@@ -128,7 +222,7 @@ So far this has only been validated in simulations, not in a real field test wit
 
 ### Go to the Moon: practise it indoors
 
-- **A new button in the Tools bar.** It solves the stars where the telescope looks, shows how far the mount is off, warns you, and slews to the Moon after your approval. A large **STOP** stays in reach the whole time. With the drawn stars and a mount simulator you can practise it now. [Go to the Moon](MANUAL.md#go-to-the-moon)
+- **A new button in the Tools bar.** It solves the stars where the telescope looks, shows how far the mount is off, warns you, and slews to the Moon after your approval. A large **STOP** stays in reach the whole time. With the drawn stars and a mount simulator you can practise it now. [Go to the Moon](MANUAL.md#go-to-the-moon-or-a-planet)
 - **For real mounts it is still under test,** and the button stays switched off, until it has been tried on one.
 
 Plate solving of a star field ([test it here](MANUAL.md#plate-solve-a-star-field)) works as before.
