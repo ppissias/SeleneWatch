@@ -1296,6 +1296,9 @@ void MainWindow::onWatchRequested(Watch watch)
         return;
     }
     watch_ = watch;
+    // A click in the next watch belongs to its preview, even between two Moon watches.
+    if (measurePanel_ && measurePanel_->tab() == MeasurePanel::Tab::Telescope)
+        measurePanel_->openTab(MeasurePanel::Tab::Area);
     flashesSolveAgain_ = SolveAgain::No;
     invalidateFlashesLunarSolve(QStringLiteral("watch changed"), false);
     if (watch_ == Watch::Sky || watch_ == Watch::SkySlow) lastSkyWatch_ = watch_;
@@ -5661,6 +5664,7 @@ void MainWindow::showLatestFrame()
         if (plateSolve_ && packet.detection) plateSolve_->preview(frame, packet.detection->settling);
         if (planetExposure_ && packet.detection) planetExposure_->addFrame(*frame, packet.detection->settling);
         focusRun_->addFrame(frame, packet.detection && packet.detection->settling);
+        meterFrame(packet.detection && packet.detection->settling, firstFrame || changed);
         giveFrameToOccultation(frame, packet.detection && packet.detection->settling);
         if (firstFrame) updateMeasure();
         if (const int side = std::min(frame->width, frame->height); side != frameShortSide_)

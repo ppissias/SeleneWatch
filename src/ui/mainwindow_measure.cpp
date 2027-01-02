@@ -1,6 +1,6 @@
 // Feature-73. The window owns the selection in source pixels and reads one
-// immutable frame per measurement. Neither worker can change camera settings. The Focus tab is
-// in mainwindow_focus.cpp.
+// immutable frame per measurement. Neither worker can change camera settings. The Focus tabs
+// are in mainwindow_focus.cpp and mainwindow_focus_meter.cpp.
 
 #include "ui/mainwindow.h"
 #include "ui_mainwindow.h"
@@ -318,6 +318,11 @@ PointWidth MainWindow::currentPointWidth() const
 
 void MainWindow::updateLimbMarks()
 {
+    if (meter_.active && measurePanel_->tab() == MeasurePanel::Tab::Telescope)
+    {
+        ui_->previewWidget->setLimbMarks({}, meter_.readings.view().places);
+        return;
+    }
     const bool shown = measureWindow_ && measureWindow_->isVisible() && measurePanel_->tab() == MeasurePanel::Tab::Seeing
         && tlViewMode_ == TimelapseViewMode::Live && !lunarAtlasImage_;
     ui_->previewWidget->setLimbMarks(shown ? limbBox_ : std::nullopt, shown ? limbPlaces_ : std::vector<QPointF>{});

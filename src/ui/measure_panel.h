@@ -6,6 +6,7 @@
 #include <QtWidgets/QWidget>
 
 class FocusTab;
+class FocusMeterTab;
 class HistogramPlot;
 class QButtonGroup;
 class QDoubleSpinBox;
@@ -25,12 +26,13 @@ public:
     void showArea(const std::optional<AreaHistogram>& histogram, const std::optional<TuneAim>& aim);
     void setDrawing(bool on);
     void setAvailable(bool available, bool selected);
-    enum class Tab { Area, Seeing, Focus }; // As they are ordered.
+    enum class Tab { Area, Seeing, Focus, Telescope }; // As they are ordered.
     [[nodiscard]] Tab tab() const;
     void openTab(Tab tab);
-    // Feature-147: only for the watches of the sky.
-    void setFocusOffered(bool offered);
+    // At most one Focus tab at a time. Neither is offered in Lunar Atlas.
+    void setFocusOffered(bool lens, bool telescope);
     [[nodiscard]] FocusTab* focusTab() const { return focus_; }
+    [[nodiscard]] FocusMeterTab* meterTab() const { return meter_; }
 
     enum class PointWidthMode { Off, Limb, Seeing };
 
@@ -71,6 +73,7 @@ signals:
 private:
     QTabWidget* tabs_;
     FocusTab* focus_;
+    FocusMeterTab* meter_;
     QToolButton* draw_;
     QPushButton* clear_;
     HistogramPlot* areaPlot_;

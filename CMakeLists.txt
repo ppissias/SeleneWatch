@@ -299,6 +299,7 @@ endif()
 add_library(selenewatch_ui STATIC
     src/ui/mainwindow.ui src/ui/mainwindow.h src/ui/mainwindow.cpp src/ui/mainwindow_measure.cpp src/ui/mainwindow_session_end.cpp src/ui/mainwindow_atlas.cpp
     src/ui/focus_run.h src/ui/focus_run.cpp src/ui/focus_tab.h src/ui/focus_tab.cpp src/ui/mainwindow_focus.cpp
+    src/ui/focus_meter_tab.h src/ui/focus_meter_tab.cpp src/ui/mainwindow_focus_meter.cpp
     src/ui/measure_panel.h src/ui/measure_panel.cpp src/ui/detection_panel.h src/ui/detection_panel.cpp
     src/ui/capture_storage_dialog.h src/ui/capture_storage_dialog.cpp
     src/ui/batch_scan_dialog.h src/ui/batch_scan_dialog.cpp
@@ -538,6 +539,7 @@ selenewatch_compile_options(SeleneWatchFocusMeterTests)
 add_test(NAME focus_meter COMMAND SeleneWatchFocusMeterTests -o -,tap)
 
 add_executable(SeleneWatchFocusUiTests tests/focus_ui_tests.cpp tests/fake_zwo_api.h)
+target_compile_definitions(SeleneWatchFocusUiTests PRIVATE SELENEWATCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(SeleneWatchFocusUiTests PRIVATE selenewatch_ui Qt6::Test)
 selenewatch_compile_options(SeleneWatchFocusUiTests)
 add_test(NAME focus_ui COMMAND SeleneWatchFocusUiTests -o -,tap)

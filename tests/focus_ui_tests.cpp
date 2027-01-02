@@ -9,9 +9,13 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QScopeGuard>
+#include <QtCore/QSemaphore>
 #include <QtCore/QSettings>
 #include <QtCore/QTemporaryDir>
+#include <QtCore/QThreadPool>
 #include <QtCore/QUuid>
+#include <QtGui/QAction>
 #include <QtGui/QFontDatabase>
 #include <QtTest/QTest>
 #include <QtWidgets/QCheckBox>
@@ -26,8 +30,7 @@
 #include <atomic>
 #include <cmath>
 
-// Feature-147 in the real window: the tab, the exposure that is borrowed and given back, and
-// what must not happen meanwhile. The camera is a pretended one with a drawn sky.
+// Features 147 and 149 in the real window. Only the sky's tab can borrow an exposure.
 
 namespace {
 
@@ -99,6 +102,7 @@ struct Night
     }
     ~Night()
     {
+        if (!window) return;
         if (auto* stop = button("stopButton"); stop->isEnabled()) stop->click();
     }
     void choose(Watch watch) const
@@ -117,6 +121,17 @@ struct Night
         if (!measure->isChecked()) measure->click();
         panel->openTab(MeasurePanel::Tab::Focus);
     }
+    void openMeter() const
+    {
+        auto* measure = window->findChild<QToolButton*>("previewMeasure");
+        if (!measure->isChecked()) measure->click();
+        panel->openTab(MeasurePanel::Tab::Telescope);
+    }
+    bool released() const
+    {
+        return !preview->pointEditing() && !preview->starMark() && preview->limbPlaces().empty();
+    }
+    QString reading(const char* name) const { return panel->findChild<QLabel*>(name)->text(); }
     [[nodiscard]] QPushButton* button(const char* name) const { return window->findChild<QPushButton*>(name); }
     [[nodiscard]] QString text(const char* name) const { return tab->findChild<QLabel*>(name)->text(); }
     [[nodiscard]] double exposureMs() const
@@ -151,6 +166,12 @@ private slots:
     void monitoringGetsTheObserversExposure();
     void previewEndsMeanwhile();
     void theFollowerPauses();
+    void oneFocusTab();
+    void telescopeStars();
+    void telescopeEdge();
+    void telescopeResize();
+    void slowMeter();
+    void telescopePictures();
 };
 
 void FocusUiTests::onlyInTheWatchesOfTheSky()
@@ -320,6 +341,197 @@ void FocusUiTests::theFollowerPauses()
     QVERIFY(readout);
     QTRY_VERIFY2_WITH_TIMEOUT(readout->text().startsWith("Paused while Measure"), qPrintable(readout->text()), 8000);
     QCOMPARE(night.exposureMs(), 30.0);
+}
+
+void FocusUiTests::oneFocusTab()
+{
+    Night night(Watch::MoonFlashes);
+    auto* tabs = night.panel->findChild<QTabWidget*>("measureTabs");
+    for (const char* name : {"workspaceFlashesButton", "workspaceShadowsButton", "workspaceTimelapseButton"})
+    {
+        night.window->findChild<QToolButton*>(name)->click();
+        QVERIFY(tabs->isTabVisible(3));
+        QVERIFY(!tabs->isTabVisible(2));
+    }
+    night.window->findChild<QToolButton*>("workspaceAtlasButton")->click();
+    QVERIFY(!tabs->isTabVisible(2) && !tabs->isTabVisible(3));
+    night.window->findChild<QToolButton*>("workspaceSkyButton")->click();
+    for (auto watch : {Watch::Sky, Watch::SkySlow})
+    {
+        night.choose(watch);
+        QVERIFY(tabs->isTabVisible(2));
+        QVERIFY(!tabs->isTabVisible(3));
+    }
+}
+
+void FocusUiTests::telescopeStars()
+{
+    Night night(Watch::MoonFlashes, 100);
+    night.openMeter();
+    QCOMPARE(night.reading("meterHeadline"), QString("Not now"));
+    QVERIFY(night.released());
+    night.panel->openTab(MeasurePanel::Tab::Area);
+    night.start();
+    const auto requests = night.api->calls;
+    const auto before = night.api->caps;
+    night.openMeter();
+    QTRY_VERIFY_WITH_TIMEOUT(night.preview->starMark(), 8000);
+    QVERIFY(night.preview->pointEditing());
+    const auto at = [&](double x) { return night.preview->starMark() && std::abs(night.preview->starMark()->place.x() - x) < 2; };
+    QVERIFY(at(150));
+    QTRY_VERIFY(night.reading("meterBest").contains("px"));
+    emit night.preview->pointClicked({60, 60}, 8);
+    QTRY_VERIFY(at(60));
+    QVERIFY(night.reading("meterBest").contains("px"));
+    if (const QString folder = qEnvironmentVariable("SELENEWATCH_FOCUS_PICTURES"); !folder.isEmpty())
+    {
+        night.window->findChild<QAction*>("themeNightRedAction")->trigger();
+        QVERIFY(night.window->findChild<QDialog*>("measureWindow")->grab().save(QDir(folder).filePath("telescope-red.png")));
+        night.window->findChild<QAction*>("themeDarkAction")->trigger();
+    }
+    emit night.preview->pointClicked({20, 20}, 8);
+    QTRY_COMPARE(night.reading("meterHeadline"), QString("No star here"));
+    QVERIFY(at(60));
+    night.button("meterRestart")->click();
+    QVERIFY(!night.preview->starMark());
+    QVERIFY(!night.reading("meterBest").contains("px"));
+    QTRY_VERIFY(at(150));
+    night.window->findChild<QDialog*>("measureWindow")->close();
+    QTRY_VERIFY(night.released());
+    QVERIFY(requests == night.api->calls);
+    for (size_t i = 0; i < before.size(); ++i) QCOMPARE(night.api->caps[i].value, before[i].value);
+    QCOMPARE(night.formMs(), 100.);
+    night.openMeter();
+    QTRY_VERIFY(at(150));
+    auto* record = night.button("recordButton");
+    record->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!QDir(night.output.path() + "/recordings").entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot).isEmpty(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(record->isEnabled(), 10000);
+    QTRY_VERIFY(night.reading("meterNow").contains("px"));
+    QVERIFY(at(150));
+    record->click();
+    night.panel->openTab(MeasurePanel::Tab::Area);
+    QTRY_VERIFY(night.released());
+    night.openMeter();
+    QTRY_VERIFY(at(150));
+    night.choose(Watch::MoonShadows);
+    QTRY_VERIFY(night.released());
+    night.openMeter();
+    QTRY_VERIFY(at(150));
+    night.choose(Watch::Sky);
+    QTRY_VERIFY(night.released());
+}
+
+void FocusUiTests::telescopeEdge()
+{
+    Night night(Watch::MoonFlashes);
+    night.api->customFrame = [](std::span<uint8_t> bytes, int width, int height, PixelFormat format) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x)
+            {
+                const double r = std::hypot(x - 160., y - 120.);
+                const double d = std::hypot(x - 40., y - 40.);
+                const uint8_t level = uint8_t(10 + 70 * (1 + std::erf((85 - r) / 2)) + 65 * std::exp(-d * d / 6));
+                const int i = y * width + x;
+                if (format == PixelFormat::Mono8) bytes[i] = level;
+                else { bytes[2*i] = 0; bytes[2*i+1] = level; }
+            }
+    };
+    night.start();
+    night.openMeter();
+    QTRY_VERIFY(!night.preview->limbPlaces().empty());
+    QCOMPARE(night.reading("meterHeadline"), QString("Measuring the edge"));
+    QVERIFY(!night.window->currentPointWidth().known());
+    night.panel->openTab(MeasurePanel::Tab::Seeing);
+    night.button("measureLimb")->click();
+    night.openMeter();
+    QTRY_VERIFY_WITH_TIMEOUT(night.window->currentPointWidth().known(), 20000);
+    const auto seeing = night.window->currentPointWidth().fwhmPixels;
+    QTRY_VERIFY(!night.preview->limbPlaces().empty());
+    emit night.preview->pointClicked({40, 40}, 8);
+    QTRY_VERIFY(night.preview->starMark());
+    QVERIFY(night.preview->limbPlaces().empty());
+    QCOMPARE(night.window->currentPointWidth().fwhmPixels, seeing);
+    night.button("meterEdge")->click();
+    QVERIFY(!night.preview->starMark());
+    QTRY_VERIFY(!night.preview->limbPlaces().empty());
+    night.button("monitoringButton")->click();
+    QTRY_COMPARE_WITH_TIMEOUT(night.button("monitoringButton")->text(), QString("Stop monitoring"), 10000);
+    QTRY_VERIFY(night.released());
+    QCOMPARE(night.reading("meterHeadline"), QString("Not now"));
+    night.button("monitoringButton")->click();
+    QTRY_COMPARE_WITH_TIMEOUT(night.button("monitoringButton")->text(), QString("Start monitoring"), 20000);
+}
+
+void FocusUiTests::telescopeResize()
+{
+    Night night(Watch::MoonFlashes, 100);
+    night.start();
+    night.openMeter();
+    QTRY_VERIFY_WITH_TIMEOUT(night.reading("meterBest").contains("px"), 8000);
+    const int starts = night.api->starts;
+    night.camera->findChild<QToolButton*>("cameraDrawRoi")->click();
+    emit night.preview->regionSelected(QRect(0, 0, 256, 192));
+    QTRY_COMPARE(night.api->starts.load(), starts + 1);
+    QCOMPARE(night.camera->profile().current.width, 256);
+    QVERIFY(!night.reading("meterBest").contains("px"));
+    QTRY_VERIFY(night.preview->starMark());
+}
+
+void FocusUiTests::slowMeter()
+{
+    Night night(Watch::MoonFlashes, 100);
+    night.start();
+    // Hold the only worker until the window is gone. Bound even a failing test.
+    auto* pool = QThreadPool::globalInstance();
+    const int count = pool->maxThreadCount();
+    pool->setMaxThreadCount(1);
+    auto gate = std::make_shared<QSemaphore>();
+    auto resume = qScopeGuard([&] { gate->release(); pool->setMaxThreadCount(count); });
+    pool->start([gate] { gate->tryAcquire(1, 6000); });
+    night.openMeter();
+    QTRY_VERIFY(night.preview->pointEditing());
+    QTest::qWait(400);
+    QCOMPARE(night.reading("meterHeadline"), QString("Looking…"));
+    QElapsedTimer elapsed;
+    elapsed.start();
+    night.window->findChild<QDialog*>("measureWindow")->close();
+    QVERIFY(night.released());
+    night.window.reset();
+    QVERIFY(elapsed.elapsed() < 1500);
+}
+
+void FocusUiTests::telescopePictures()
+{
+    const QString folder = qEnvironmentVariable("SELENEWATCH_FOCUS_PICTURES");
+    if (folder.isEmpty()) return;
+    for (const QString name : {"copernicus.ser", "Mars_222831.avi"})
+    {
+        const QString path = QStringLiteral(SELENEWATCH_SOURCE_DIR "/test_data/") + name;
+        if (!QFileInfo::exists(path)) continue;
+        QSettings().clear();
+        QTemporaryDir output;
+        MainWindow window(nullptr, output.path());
+        window.selectRecording(path);
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QLabel*>("fileLabel")->text().contains("frames"), 8000);
+        window.findChild<QToolButton*>("workspaceFlashesButton")->click();
+        window.findChild<QCheckBox*>("loopCheckBox")->setChecked(true);
+        window.findChild<QPushButton*>("startButton")->click();
+        window.findChild<QToolButton*>("previewMeasure")->click();
+        window.findChild<MeasurePanel*>()->openTab(MeasurePanel::Tab::Telescope);
+        auto* now = window.findChild<QLabel*>("meterNow");
+        QTRY_VERIFY_WITH_TIMEOUT(now->text().contains("px"), 15000);
+        for (int i = 0; i < 6; ++i)
+        {
+            QTest::qWait(4500);
+            qInfo() << name << now->text() << window.findChild<QLabel*>("meterBest")->text();
+        }
+        QCOMPARE(window.findChild<QLabel*>("meterHeadline")->text(), QString("Measuring the edge"));
+        QVERIFY(window.findChild<QDialog*>("measureWindow")->grab().save(QDir(folder).filePath(name + ".png")));
+        window.findChild<QPushButton*>("stopButton")->click();
+    }
 }
 
 int main(int argc, char** argv)

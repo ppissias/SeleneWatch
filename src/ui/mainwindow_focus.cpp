@@ -19,6 +19,7 @@
 void MainWindow::setupLensFocus()
 {
     focusRun_ = new FocusRun(*session_, this);
+    setupFocusMeter();
     // The answers stop when the frames do; the tab must say so.
     focusTimer_ = new QTimer(this);
     focusTimer_->setInterval(250);
@@ -30,6 +31,12 @@ void MainWindow::setupLensFocus()
     });
     connect(tab, &FocusTab::doneRequested, this, [this] { measureWindow_->close(); });
     connect(ui_->previewWidget, &PreviewWidget::pointClicked, this, [this](QPoint place, int reach) {
+        if (meter_.active && meterProblem().isEmpty())
+        {
+            meter_.stale = true;
+            meter_.readings.click(QPointF(place) + QPointF(0.5, 0.5), reach);
+            return;
+        }
         if (!lensFocusOpen() || !lensFocusProblem().isEmpty() || cameraBusy()) return;
         focusRun_->choose(QPointF(place) + QPointF(0.5, 0.5), std::max(reach, 6), exposureRange());
     });
@@ -71,11 +78,13 @@ QString MainWindow::lensFocusProblem() const
 void MainWindow::updateLensFocus()
 {
     if (!focusRun_ || !occultation_) return;
-    measurePanel_->setFocusOffered(target() == Target::Sky);
+    const bool telescope = workspace_ == Workspace::Flashes || workspace_ == Workspace::Shadows || workspace_ == Workspace::TimeLapse;
+    measurePanel_->setFocusOffered(workspace_ == Workspace::Sky, telescope);
     const bool open = lensFocusOpen();
     if (open && !focusTimer_->isActive()) focusTimer_->start();
     if (focusRun_->active() && (!open || !lensFocusProblem().isEmpty())) focusRun_->stop();
-    ui_->previewWidget->setPointEditing(open && lensFocusProblem().isEmpty());
+    updateFocusMeter();
+    ui_->previewWidget->setPointEditing(meter_.active || (open && lensFocusProblem().isEmpty()));
     if (!open && focusTimer_->isActive())
     {
         focusTimer_->stop();

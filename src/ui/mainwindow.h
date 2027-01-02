@@ -7,6 +7,7 @@
 #include "core/frame.h"
 #include "session/session_end.h"
 #include "sky/point_spread.h"
+#include "sky/focus_meter.h"
 #include "sky/sky_exposure.h"
 #include "sky/target_aim.h"
 #include "settings/plate_solve_settings.h"
@@ -538,6 +539,12 @@ private:
     void setupLensFocus();
     void updateLensFocus();
     void showLensFocus();
+    // Feature-149: the telescope tab shares the preview marks and clicks.
+    void setupFocusMeter();
+    void updateFocusMeter();
+    void showFocusMeter();
+    void meterFrame(bool settling, bool newLayout);
+    [[nodiscard]] QString meterProblem() const;
     [[nodiscard]] bool lensFocusOpen() const;
     // Why the lens cannot be focused now. Empty when it can.
     [[nodiscard]] QString lensFocusProblem() const;
@@ -635,6 +642,18 @@ private:
     QToolButton* measureButton_{nullptr};
     FocusRun* focusRun_{nullptr};
     QTimer* focusTimer_{nullptr};
+    // One outstanding task, including while stale. The task owns no window objects.
+    struct MeterRun
+    {
+        FocusMeter readings;
+        QTimer* timer{nullptr};
+        std::future<FocusMeter::Result> job;
+        std::weak_ptr<const Frame> sampled;
+        FocusMeter::Time next{};
+        bool active{false}, stale{false}, settling{false};
+        uint64_t run{0};
+        Workspace workspace{Workspace::Flashes};
+    } meter_;
     bool drawingArea_{false};
     MaskShape measureShape_;
     std::shared_ptr<const TuneArea> measureArea_;

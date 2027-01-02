@@ -171,6 +171,12 @@ void MainWindow::openOccultation()
 void MainWindow::showStarMark()
 {
     const QColor colour(currentUiTheme() == UiTheme::NightRed ? "#ff8176" : "#65e5ff");
+    const auto& meter = meter_.readings.view();
+    if (meter_.active && meter.star && !meter.missing)
+    {
+        ui_->previewWidget->setStarMark(PreviewWidget::StarMarkShown{meter.star->place, "Focus", true, colour});
+        return;
+    }
     if (const auto star = focusRun_->view().guide.star; star && focusRun_->active())
     {
         ui_->previewWidget->setStarMark(PreviewWidget::StarMarkShown{*star, "Focus", true, colour});

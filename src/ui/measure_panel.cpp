@@ -1,5 +1,6 @@
 #include "ui/measure_panel.h"
 #include "ui/focus_tab.h"
+#include "ui/focus_meter_tab.h"
 #include "ui/histogram_plot.h"
 
 #include <QtCore/QSignalBlocker>
@@ -192,14 +193,21 @@ MeasurePanel::MeasurePanel(QWidget* parent) : QWidget(parent)
 
     focus_ = new FocusTab(tabs_);
     tabs_->addTab(focus_, "Focus");
-    setFocusOffered(false);
+    meter_ = new FocusMeterTab(tabs_);
+    tabs_->addTab(meter_, "Focus");
+    setFocusOffered(false, false);
 }
 
 MeasurePanel::Tab MeasurePanel::tab() const { return static_cast<Tab>(tabs_->currentIndex()); }
 
 void MeasurePanel::openTab(Tab tab) { tabs_->setCurrentIndex(static_cast<int>(tab)); }
 
-void MeasurePanel::setFocusOffered(bool offered) { tabs_->setTabVisible(static_cast<int>(Tab::Focus), offered); }
+void MeasurePanel::setFocusOffered(bool lens, bool telescope)
+{
+    if (!lens) tabs_->setTabVisible(static_cast<int>(Tab::Focus), false);
+    tabs_->setTabVisible(static_cast<int>(Tab::Telescope), telescope);
+    if (lens) tabs_->setTabVisible(static_cast<int>(Tab::Focus), true);
+}
 
 void MeasurePanel::setDrawing(bool on)
 {
