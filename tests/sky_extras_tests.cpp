@@ -152,9 +152,11 @@ private slots:
     void aFastPathIsKeptBesideAFixedStar();
     void aFaintStreakIsTracedBeyondTheDetector_data();
     void aFaintStreakIsTracedBeyondTheDetector();
+    void aStreakThatNearlyGoesOutIsFollowedOn();
     void onlyWhatMovesIsTraced();
     void tracedLightsKeepTheirNumbers();
     void aTracedStreakReachesTheReport();
+    void thePicturesShowWhatMoves();
     void aClipKnowsWhereThePictureStood();
     void tracingStaysWithinTheRamCeiling();
     void theLimbAndStarsGiveTheWidthOfAPoint();
@@ -1340,7 +1342,7 @@ void SkyExtrasTest::meteorRetention_data()
     for (const QString name : {"off", "isolated", "faint", "manual", "test", "gap", "partial",
              "mixed", "noisy", "twinkle", "edge", "unrelated", "continued",
              "faint beside others", "jumps beside others", "faint at the edge", "blinking beside others",
-             "aircraft beside others"})
+             "aircraft beside others", "lit all the time"})
         QTest::newRow(qPrintable(name)) << name;
 }
 
@@ -1402,6 +1404,7 @@ void SkyExtrasTest::meteorRetention()
                     else if (scenario != "faint at the edge" && i >= 94 && i <= 101 && i % 2 == 0 && inSquare(x, y, 30, 140)) signal = 100;
                 }
                 else if (i == 90 && x >= 84 && x <= 96 && std::abs(y - 80) <= 1) signal = 100;
+                if (scenario == "lit all the time" && std::abs(x - 150) <= 6 && std::abs(y - 40) <= 1) signal = 10;
                 // Single bright pixels near the hit: the overview counts them, the detector does not.
                 if (scenario == "noisy" && (i == 94 || i == 95) && std::abs(x - 90) <= 8 && std::abs(y - 80) <= 8
                     && (x - 90) % 8 == 0 && (y - 80) % 8 == 0) signal = 100;
@@ -1427,6 +1430,19 @@ void SkyExtrasTest::meteorRetention()
         clip.continuesClipTriggeredAt = clip.triggers.front().triggerTime - seconds{20};
         std::erase_if(clip.patches, [&](const auto& patch) { return patch.frameIndex < clip.frames.front()->frameIndex; });
     }
+    if (scenario == "lit all the time")
+    {
+        // What the detector passed is put on a light that is there on every frame.
+        const auto move = [](auto& seen) { seen.peakX += 60; seen.boxX += 60; seen.peakY -= 40; seen.boxY -= 40; };
+        for (ClipTrigger& trigger : clip.triggers) move(trigger);
+        for (FramePatches& entry : clip.patches)
+            for (PatchRecord& patch : entry.patches)
+            {
+                move(patch);
+                patch.centreX += 60;
+                patch.centreY -= 40;
+            }
+    }
     if (scenario == "faint") QCOMPARE(clip.triggers.size(), size_t{1});
     QObject context;
     std::vector<ClipWriteResult> results;
@@ -1448,7 +1464,8 @@ void SkyExtrasTest::meteorRetention()
     const QMap<QString, QString> removed{{"isolated", "Isolated single-frame hit"}, {"noisy", "Isolated single-frame hit"},
         {"mixed", "No fast motion found"}, {"unrelated", "No fast motion found"}, {"continued", "No fast motion found"},
         {"twinkle", "Possible adjacent signal"}, {"edge", "Single hit at the edge of the picture"},
-        {"blinking beside others", "No fast motion found"}, {"aircraft beside others", "No fast motion found"}};
+        {"blinking beside others", "No fast motion found"}, {"aircraft beside others", "No fast motion found"},
+        {"lit all the time", "Light that was there three frames away"}};
     QVERIFY2(dir.exists("event.ser") != removed.contains(scenario), qPrintable(note));
     if (removed.contains(scenario))
     {
@@ -1747,6 +1764,28 @@ void SkyExtrasTest::tracedLightsKeepTheirNumbers()
     QVERIFY2(few.facts.contains("(1 detected, 2 traced)") && few.facts.contains(" at about 270 px/s (7.5°/s)"), qPrintable(few.facts));
 }
 
+// The night of 1 January 2027: a slow meteor was too faint on every one of three frames and
+// went on after them. Where no light is left on them, the path ends before them.
+void SkyExtrasTest::aStreakThatNearlyGoesOutIsFollowedOn()
+{
+    for (const double left : {2.0, 0.0})
+    {
+        DrawnSky sky;
+        sky.light = [left](int i, int x, int y) {
+            if (i < 50 || i > 64 || !inStreak(i, x, y)) return 0.0;
+            return i >= 55 && i <= 57 ? left : i == 54 ? 14.0 : 8.0;
+        };
+        const std::vector<FramePtr> frames = framesOf(sky);
+        StreakTraceRequest request;
+        request.patches = {seenAt(frames[54], 76, 60.5, 1)};
+        const StreakTraces found = traceStreaks(frames, request);
+        QCOMPARE(found.paths.size(), size_t{1});
+        const auto& points = found.paths.front().points;
+        QCOMPARE(points.front().frameIndex, uint64_t{50});
+        QCOMPARE(points.back().frameIndex, left > 0 ? uint64_t{64} : uint64_t{54});
+    }
+}
+
 // From the detector to event.txt, the pictures, the meteor filter and the report.
 void SkyExtrasTest::aTracedStreakReachesTheReport()
 {
@@ -1829,6 +1868,57 @@ void SkyExtrasTest::aTracedStreakReachesTheReport()
     }
     QCOMPARE(traces[false], traces[true]);
     QCOMPARE(groups[false], groups[true]);
+}
+
+// The same night: a particle hit the sensor a second after a meteor and was brighter.
+// The pictures, the numbers and the text are about the meteor.
+void SkyExtrasTest::thePicturesShowWhatMoves()
+{
+    for (const bool hit : {true, false})
+    {
+        DrawnSky sky;
+        sky.light = [hit](int i, int x, int y) {
+            if (hit && i == 84 && std::abs(x - 30) <= 1 && std::abs(y - 20) <= 1) return 150.0;
+            return i >= 52 && i < 60 && inStreak(i, x, y) ? i == 54 ? 40.0 : 7.0 : 0.0;
+        };
+        DetectionSettings detection;
+        detection.sigma = 6;
+        detection.minPixels = 4;
+        detection.oneFrame = true;
+        CaptureSettings capture;
+        capture.target = Target::Sky;
+        capture.historySeconds = 1.5;
+        capture.postSeconds = 1.5;
+        std::vector<EventClip> clips;
+        EventCapture events(capture, {}, [&](EventClip clip) { clips.push_back(std::move(clip)); }, detection);
+        for (const FramePtr& f : framesOf(sky)) events.onFrame(f);
+        events.finishPartial();
+        QCOMPARE(clips.size(), size_t{1});
+        QCOMPARE(clips.front().triggers.size(), hit ? size_t{2} : size_t{1});
+        QCOMPARE(clips.front().peak.frameIndex, hit ? uint64_t{84} : uint64_t{54});
+        const double meteor = clips.front().triggers.front().peakSigma;
+        QTemporaryDir root;
+        QObject context;
+        std::vector<ClipWriteResult> results;
+        {
+            EventWriter writer(&context, root.path(), 256 * 1024 * 1024, [&](const auto& result) { results.push_back(result); });
+            writer.submit(std::move(clips.front()));
+            QTRY_COMPARE_WITH_TIMEOUT(results.size(), size_t{1}, 10000);
+        }
+        const QDir dir(results.front().folder);
+        const QString text = textOf(dir.filePath("event.txt"));
+        QVERIFY2(text.contains("\npeak_preview_frame_index: 54\n"), qPrintable(text));
+        QCOMPARE(text.contains("\npeak_preview_role: strongest patch of the light that moves"), hit);
+        QCOMPARE(text.contains("\npeak_preview_role: selected automatic passing patch"), !hit);
+        QVERIFY2(QRegularExpression(QString(R"(\ngroup: moving \(.*strongest %1 σ\); measured)").arg(meteor, 0, 'f', 1)).match(text).hasMatch(),
+            qPrintable(text));
+        // The light in the difference is where the streak was.
+        const auto at = QRegularExpression(R"(\npeak_patch: pixels=\d+ peak=\((\d+),(\d+)\))").match(text);
+        QVERIFY2(at.hasMatch() && std::abs(at.captured(1).toInt() - 76) <= 6 && std::abs(at.captured(2).toInt() - 60) <= 2, qPrintable(text));
+        const auto rise = QRegularExpression(R"(\npeak_delta_adu: (\S+))").match(text);
+        QVERIFY2(rise.hasMatch() && rise.captured(1).toDouble() > 30, qPrintable(text));
+        QVERIFY(dir.exists("02_event_peak.png") && dir.exists("03_diff_annotated.png"));
+    }
 }
 
 // While SeleneWatch compensates star drift, the detector knows how far the

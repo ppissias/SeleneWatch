@@ -5,6 +5,7 @@
 #include <QtCore/QSaveFile>
 #include "recording/flash_photometry.h"
 #include "recording/frame_comparison.h"
+#include "core/frame_intensity.h"
 #include "display/local_lunar_solver.h"
 #include "display/preview_image.h"
 #include "detection/flash_detector.h"
@@ -285,6 +286,17 @@ const ClipTrigger& featuredTrigger(const EventClip& clip)
     return *featured;
 }
 
+// The same with a light that moves through a sky clip: the strongest trigger on its path, also
+// when something else was brighter, for example a particle that hit the sensor.
+const ClipTrigger& shownTrigger(const EventClip& clip, const ClipDescription& description)
+{
+    const ClipTrigger* shown = nullptr;
+    if (description.movingPeak)
+        for (size_t i = 0; i < clip.triggers.size(); ++i)
+            if (description.onMovingTrack(i) && (!shown || clip.triggers[i].peakSigma > shown->peakSigma)) shown = &clip.triggers[i];
+    return shown ? *shown : featuredTrigger(clip);
+}
+
 // Which find it is, and on which frames its score rests.
 QString faintFactsLine(const ClipTrigger& trigger)
 {
@@ -300,10 +312,10 @@ QString faintFactsLine(const ClipTrigger& trigger)
 }
 
 // The overview's lines about the clip: when and how it was triggered, the
-// strongest trigger's measurement, the clip's extent, and its flags.
-QStringList overviewCaption(const EventClip& clip, bool duringCorrection)
+// measurement of the trigger that it is about, the clip's extent, and its flags.
+QStringList overviewCaption(const EventClip& clip, const ClipTrigger& shown, bool duringCorrection)
 {
-    const ClipTrigger* featured = &featuredTrigger(clip);
+    const ClipTrigger* featured = &shown;
     // A find of the faint search is named with its own time and frame, which the pictures show.
     const ClipTrigger& first = featured->kind == TriggerKind::Faint ? *featured : clip.triggers.front();
     QStringList lines;
@@ -357,10 +369,12 @@ QStringList overviewCaption(const EventClip& clip, bool duringCorrection)
     for (size_t i = 1; i < clip.frames.size(); ++i)
         if (clip.frames[i]->frameIndex > clip.frames[i - 1]->frameIndex + 1)
             dropped += clip.frames[i]->frameIndex - clip.frames[i - 1]->frameIndex - 1;
-    lines << QString("Clip: %1 frames, %2 s, from %3 s before the %4 · ended: %5")
+    const QString event = first.kind == TriggerKind::Faint ? "flash" : "trigger";
+    const double before = std::chrono::duration<double>(first.intervalTime - start).count();
+    lines << QString("Clip: %1 frames, %2 s, from %3 · ended: %4")
         .arg(clip.frames.size()).arg(std::chrono::duration<double>(clip.frames.back()->intervalTime() - start).count(), 0, 'f', 2)
-        .arg(std::chrono::duration<double>(first.intervalTime - start).count(), 0, 'f', 2)
-        .arg(first.kind == TriggerKind::Faint ? "flash" : "trigger", QString::fromStdString(clip.endReason));
+        .arg(before < 0 ? "the frame after the " + event : QString("%1 s before the %2").arg(before, 0, 'f', 2).arg(event),
+            QString::fromStdString(clip.endReason));
     QStringList flags;
     if (duringCorrection) flags << "during mount correction";
     if (dropped) flags << QString("%1 dropped frames").arg(dropped);
@@ -413,7 +427,7 @@ void writeGuidingLines(QTextStream& out, const EventClip& clip, const std::deque
 }
 
 std::vector<QImage> preparePreviewGifFrames(const EventClip& clip, const ClipOverview* overview,
-    int maxLongEdge, QString& failureNote)
+    const ClipDescription& description, int maxLongEdge, QString& failureNote)
 {
     const auto& frames = clip.frames;
     if (frames.empty())
@@ -446,10 +460,12 @@ std::vector<QImage> preparePreviewGifFrames(const EventClip& clip, const ClipOve
     }
     // Include all automatic triggers in the preview span so fast-moving
     // transits (where frames jump further than the overview's link radius)
-    // still show the full crossing in the animated preview.
-    for (const ClipTrigger& trigger : clip.triggers)
+    // still show the full crossing in the animated preview. Beside a light that
+    // moves through the sky, only the triggers on its path.
+    for (size_t t = 0; t < clip.triggers.size(); ++t)
     {
-        if (trigger.kind != TriggerKind::Automatic) continue;
+        const ClipTrigger& trigger = clip.triggers[t];
+        if (trigger.kind != TriggerKind::Automatic || (description.movingPeak && !description.onMovingTrack(t))) continue;
         for (size_t i = 0; i < frames.size(); ++i)
         {
             if (frames[i]->frameIndex == trigger.triggerFrameIndex)
@@ -585,6 +601,59 @@ std::optional<StreakTraces> tracesIn(const EventClip& clip, const OverviewReques
         nothing.notLookedFor = QString("it failed: %1").arg(QString::fromUtf8(ex.what()));
         return nothing;
     }
+}
+
+// Makes the clip's peak the strongest patch of the light that moves. False when it is that
+// already. The detector kept its difference for the strongest patch of the clip only, so the
+// one for the picture is taken from the clip's own frames.
+bool showMovingLight(EventClip& clip, const PatchPoint& light, const ClipTrigger& trigger)
+{
+    DetectionSummary& peak = clip.peak;
+    if (peak.ready && peak.frameIndex == light.frameIndex && peak.peakX == light.peak.x() && peak.peakY == light.peak.y()) return false;
+    const auto at = std::find_if(clip.frames.begin(), clip.frames.end(), [&](const FramePtr& f) { return f->frameIndex == light.frameIndex; });
+    if (at == clip.frames.end()) return false;
+    const Frame& frame = **at;
+    peak = {};
+    peak.ready = peak.passed = true;
+    peak.settings = trigger.settings;
+    peak.change = trigger.settings.darkening ? ChangeKind::Fall : ChangeKind::Rise;
+    peak.noiseFloor = trigger.noiseFloor;
+    peak.frameIndex = light.frameIndex;
+    peak.time = light.time;
+    peak.timestampKnown = frame.timestampKnown;
+    peak.testFlash = hasTestFlash(frame);
+    peak.track = light.track;
+    peak.peakSigma = light.sigma;
+    peak.peakX = light.peak.x();
+    peak.peakY = light.peak.y();
+    peak.brightPixels = light.pixels;
+    peak.boxX = light.box.x();
+    peak.boxY = light.box.y();
+    peak.boxWidth = light.box.width();
+    peak.boxHeight = light.box.height();
+
+    BudgetVector<float>& change = clip.peakDifference;
+    change.clear();
+    const std::vector<size_t> sky = framesOfSky(clip.frames.size(), static_cast<size_t>(at - clip.frames.begin()));
+    if (sky.empty()) return true;
+    try
+    {
+        change.assign(static_cast<size_t>(frame.width) * frame.height, 0.0f);
+        const auto add = [&](const Frame& from, float share) {
+            for (int y = 0; y < frame.height; ++y)
+                for (int x = 0; x < frame.width; ++x)
+                    change[static_cast<size_t>(y) * frame.width + x] += share * static_cast<float>(frameIntensity(from, x, y));
+        };
+        add(frame, 1);
+        for (size_t position : sky) add(*clip.frames[position], -1.0f / static_cast<float>(sky.size()));
+        peak.peakAdu = change[static_cast<size_t>(peak.peakY) * frame.width + peak.peakX];
+    }
+    catch (const MemoryLimitError&)
+    {
+        change.clear();
+        clip.previewLimited = true;
+    }
+    return true;
 }
 
 void writeStreakTraces(QTextStream& out, const StreakTraces& traces, std::chrono::system_clock::time_point origin)
@@ -1395,6 +1464,15 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
     if (traces) overviewInput.traces = traces->paths;
     ClipDescription description = describeClip(overviewInput.triggers, {}, overviewInput.arcsecPerPixel,
         overviewInput.trackRules, overviewInput.patches, overviewInput.traces);
+    const ClipTrigger& shown = shownTrigger(clip, description);
+    const bool peakOfPath = description.movingPeak && showMovingLight(clip, *description.movingPeak, shown);
+    if (peakOfPath)
+    {
+        overviewInput.peakFrameIndex = clip.peak.frameIndex;
+        overviewInput.peakPoint = description.movingPeak->peak;
+    }
+    overviewInput.caption = overviewCaption(clip, shown, std::any_of(clip.triggers.begin(), clip.triggers.end(),
+        [this](const ClipTrigger& t) { return t.timestampKnown && duringMountCorrection(t.triggerTime); }));
     {
         QTextStream out(&note);
         out << "software: SeleneWatch " << SELENEWATCH_VERSION << "\n";
@@ -1617,7 +1695,7 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
 
     QString previewGifNote;
     std::vector<QImage> previewGifFrames = preparePreviewGifFrames(
-        clip, hasOverviewData ? &overviewData : nullptr, 512, previewGifNote);
+        clip, hasOverviewData ? &overviewData : nullptr, description, 512, previewGifNote);
 
     // A find of the faint search has its brightest frame as its trigger, and may be lit before it.
     const ClipTrigger& featured = featuredTrigger(clip);
@@ -1705,7 +1783,8 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
             QPainter painter(&difference);
             painter.setPen(QPen(Qt::red, 1));
             painter.drawRect(QRect(clip.peak.boxX, clip.peak.boxY, clip.peak.boxWidth, clip.peak.boxHeight));
-            painter.drawText(8, 18, QString(peakFall
+            painter.drawText(8, 18, QString(peakOfPath
+                ? "Difference from frames before and after; peak %1 sigma; display scaled" : peakFall
                 ? "Pre-update reference fall; peak %1 sigma; display scaled"
                 : "Pre-update reference difference; peak %1 sigma; display scaled")
                 .arg(clip.peak.peakSigma, 0, 'f', 1));
@@ -1763,7 +1842,8 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         if (!baselinePreviewNote.isEmpty()) out << "baseline_preview: " << baselinePreviewNote << "\n";
         out << "peak_preview_frame_index: " << peak->frameIndex << "\n";
         if (!peakPreviewNote.isEmpty()) out << "peak_preview: " << peakPreviewNote << "\n";
-        out << "peak_preview_role: " << (clip.peak.ready ? "selected automatic passing patch"
+        out << "peak_preview_role: " << (peakOfPath ? "strongest patch of the light that moves; the difference is from frames before and after it"
+            : clip.peak.ready ? "selected automatic passing patch"
             : peakTrigger.kind == TriggerKind::Faint ? "frame of the flash that the faint search found"
             : "capture request frame; no measured passing peak") << "\n";
         if (clip.peak.ready)
@@ -1881,14 +1961,8 @@ OverviewRequest EventWriter::overviewRequest(const EventClip& clip) const
     }
     request.arcsecPerPixel = clip.site.arcsecPerPixel();
     request.trackRules = clip.captureSettings.target == Target::Moon ? TrackRules::Moon : TrackRules::Sky;
-    bool duringCorrection = false;
-    for (const ClipTrigger& trigger : clip.triggers)
-    {
-        request.triggers.push_back(triggerPointOf(trigger));
-        duringCorrection = duringCorrection || (trigger.timestampKnown && duringMountCorrection(trigger.triggerTime));
-    }
+    for (const ClipTrigger& trigger : clip.triggers) request.triggers.push_back(triggerPointOf(trigger));
     request.mask = settingsTrigger.settings.mask;
-    request.caption = overviewCaption(clip, duringCorrection);
     if (clip.patchesRecorded) request.patches = patchPointsOf(clip);
     return request;
 }

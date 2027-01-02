@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <span>
 
 namespace {
 
@@ -25,6 +26,11 @@ constexpr double kMaxAcross = 3.5, kMaxAlong = 5, kMaxAlongShare = 0.45;
 constexpr int kNearestSky = 12, kFarthestSky = 42, kMinSkyFrames = 8;
 // Beyond each end of what the detector saw, at most this many frames.
 constexpr int kMaxFramesBeyond = 30;
+// A meteor can nearly go out for a moment. When this many frames in a row hold no light that
+// counts, a path that is long enough goes on only if they show some when they are laid over each
+// other along it, in sigma. Empty sky beside 50 such places reached 3.3 at most.
+constexpr size_t kMissedTogether = 3;
+constexpr double kStillLit = 4;
 // A light followed for longer is an aircraft or a satellite, and its path is known.
 constexpr double kMaxFollowedSeconds = 2;
 // A path of single spots passes this far and stays this close to a steady motion.
@@ -165,13 +171,8 @@ private:
 
     std::optional<Tile> lightAround(size_t f, QPointF centre, int radius) const
     {
-        std::vector<size_t> sky;
-        for (int away = kNearestSky; away <= kFarthestSky; away += 2)
-        {
-            if (f >= static_cast<size_t>(away)) sky.push_back(f - away);
-            if (f + away < frames_.size()) sky.push_back(f + away);
-        }
-        if (sky.size() < kMinSkyFrames) return std::nullopt;
+        const std::vector<size_t> sky = framesOfSky(frames_.size(), f);
+        if (sky.empty()) return std::nullopt;
         const QPoint middle = centre.toPoint();
         QRect area(middle.x() - radius, middle.y() - radius, 2 * radius + 1, 2 * radius + 1);
         area &= picture_.translated(-offsets_[f]);
@@ -366,19 +367,47 @@ private:
         return best;
     }
 
+    // Whether these frames together show light where the motion puts it, too faint to count
+    // on any one of them. No single pixel can make it.
+    bool isLitTogether(std::span<const size_t> positions, const Motion& motion) const
+    {
+        const double speed = length(motion.perSecond), reach = speed * frameSeconds_ / 2 + 1.5;
+        const QPointF direction = motion.perSecond / speed;
+        double light = 0;
+        int pixels = 0;
+        for (size_t f : positions)
+        {
+            const QPointF expected = motion.at(secondsAt(f));
+            const auto tile = lightAround(f, expected, static_cast<int>(reach) + 3);
+            if (!tile) return false;
+            for (int y = tile->area.top(); y <= tile->area.bottom(); ++y)
+                for (int x = tile->area.left(); x <= tile->area.right(); ++x)
+                {
+                    const QPointF off = QPointF(x, y) - expected;
+                    if (std::abs(dot(off, direction)) > reach || std::abs(cross(off, direction)) > 2) continue;
+                    light += std::clamp(tile->at({x, y}), -3.0f, 5.0f);
+                    ++pixels;
+                }
+        }
+        return pixels > 0 && light / std::sqrt(static_cast<double>(pixels)) >= kStillLit;
+    }
+
     // Goes on from one end of the path, frame by frame, until the light is gone.
     void follow(Path& path, int direction) const
     {
         size_t f = direction > 0 ? path.rbegin()->first : path.begin()->first;
-        int missing = 0;
+        std::vector<size_t> missed;
         for (int step = 0; step < kMaxFramesBeyond; ++step)
         {
             const auto next = beside(f, direction);
             if (!next) return;
             f = *next;
-            const auto spot = expectedAt(f, motionOf(path, direction > 0 ? path.rbegin()->first : path.begin()->first, 8));
-            if (spot && !wasThereBefore(f, spot->centre)) { path[f] = *spot; missing = 0; }
-            else if (++missing >= (path.size() > kMinFrames ? 2 : 1)) return;
+            const Motion motion = motionOf(path, direction > 0 ? path.rbegin()->first : path.begin()->first, 8);
+            const auto spot = expectedAt(f, motion);
+            if (spot && !wasThereBefore(f, spot->centre)) { path[f] = *spot; missed.clear(); continue; }
+            if (path.size() <= kMinFrames) return;
+            missed.push_back(f);
+            if (missed.size() >= kMissedTogether && !isLitTogether(std::span(missed).last(kMissedTogether), motion)) return;
         }
     }
 
@@ -447,6 +476,7 @@ private:
                 Path path{{*f, *seed}, {*neighbour, spot}};
                 follow(path, direction);
                 follow(path, -direction);
+                follow(path, direction); // A longer path may pass over frames that stopped a short one.
                 if (path.size() >= kMinFrames && isSteady(path) && (!best || path.size() > best->size())) best = std::move(path);
             }
         }
@@ -512,6 +542,18 @@ private:
 };
 
 } // namespace
+
+std::vector<size_t> framesOfSky(size_t frames, size_t position)
+{
+    std::vector<size_t> sky;
+    for (int away = kNearestSky; away <= kFarthestSky; away += 2)
+    {
+        if (position >= static_cast<size_t>(away)) sky.push_back(position - away);
+        if (position + away < frames) sky.push_back(position + away);
+    }
+    if (sky.size() < kMinSkyFrames) sky.clear();
+    return sky;
+}
 
 StreakTraces traceStreaks(const std::vector<FramePtr>& frames, const StreakTraceRequest& request)
 {

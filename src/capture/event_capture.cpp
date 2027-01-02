@@ -409,13 +409,15 @@ bool EventCapture::inHistory(const Frame& frame, const ClipTrigger& trigger) con
     return std::chrono::duration<double>(trigger.intervalTime - frame.intervalTime()).count() <= captureSettings_.historySeconds;
 }
 
-// Counts the clip's frames before and after its first trigger.
+// Counts the clip's frames before and after its first trigger. A clip that goes on from another
+// one does not hold that frame: it is the last one of the clip before.
 void EventCapture::countFrames()
 {
     const uint64_t first = clip_.triggers.front().triggerFrameIndex;
     clip_.framesAfter = static_cast<int>(std::count_if(clip_.frames.begin(), clip_.frames.end(),
         [first](const FramePtr& frame) { return frame->frameIndex > first; }));
-    clip_.framesBefore = clip_.frames.empty() ? 0 : static_cast<int>(clip_.frames.size()) - 1 - clip_.framesAfter;
+    clip_.framesBefore = static_cast<int>(std::count_if(clip_.frames.begin(), clip_.frames.end(),
+        [first](const FramePtr& frame) { return frame->frameIndex < first; }));
 }
 
 void EventCapture::beginClip(const ClipTrigger& trigger, bool withHistory)

@@ -169,6 +169,9 @@ struct ClipDescription
     // Feature-145: what else moved in a sky clip, beside the light seen longest.
     // An event of several clips names it, because its line is the crossing's.
     QString otherPaths{};
+    // Feature-145: what the pictures of a sky clip are about when something moves steadily in
+    // it: the strongest patch of that light. Something else can have been brighter.
+    std::optional<PatchPoint> movingPeak{};
     [[nodiscard]] bool onMovingTrack(size_t i) const
     {
         return i < movingTriggers.size() && movingTriggers[i];

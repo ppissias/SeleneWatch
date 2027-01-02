@@ -2234,7 +2234,7 @@ All four findings are right. The maintainer agreed to fix them on the same day.
 
 ## Feature-145 — Velocity-consistent sky track fitting and faint streak continuation
 
-**Proposed on 1 January 2027.** [Part 1](#what-was-built-for-part-1-of-feature-145-1-january-2027) and [Part 2](#what-was-built-for-part-2-of-feature-145-1-january-2027) are built. Motivated by three real Fast sky cases from the 30–31 December 2026 observing session (`session-20261230-222544-843`, 1,112 clips recorded with **Only keep meteors** on, 19 clips kept with `event.ser`).
+**Proposed on 1 January 2027.** [Part 1](#what-was-built-for-part-1-of-feature-145-1-january-2027) and [Part 2](#what-was-built-for-part-2-of-feature-145-1-january-2027) are built, with [three changes after the night of 1–2 January](#after-the-night-of-12-january-2027). Motivated by three real Fast sky cases from the 30–31 December 2026 observing session (`session-20261230-222544-843`, 1,112 clips recorded with **Only keep meteors** on, 19 clips kept with `event.ser`).
 
 ### How it fits
 
@@ -2629,6 +2629,35 @@ Ending, group watch, settings and privacy are not affected.
 **Checks.** Five new tests draw faint streaks in 8 and 16 bits and in colour, with holes and with drifting stars; lights that must not be traced, such as a particle hit beside a twinkling star, noise, light under the mask or beside glare, and a path across a gap; two meteors in one clip; the way from the frames to the report, with and without the video; and a damaged file. The groups, texts and joined events of 1,512 saved sky clips and 240 saved Moon clips are the same as after Part 1, because they have no trace lines.
 
 **Not checked.** A live night with a camera, and star drift with a real telescope.
+
+### After the night of 1–2 January 2027
+
+*By Claude Code. The maintainer asked for a review of the night and agreed to the three changes on 2 January 2027.*
+
+The watch ran for almost seven hours, for a large part under clouds: 739,671 frames, none lost, 596 clips. **Only keep meteors** kept six videos. Two of them are meteors, one is probably a slow meteor, and one is a particle hit that is too long to check. The other two, an aircraft and a clip of clouds and twinkling stars, were kept because of small faults. In the previews of the 590 clips without a video there is no sign of a lost meteor. They show stars that twinkle between clouds (70% of the checked triggers), and lights on a single frame.
+
+| What was wrong | What is built |
+| --- | --- |
+| In one meteor's clip the pictures showed a particle hit. It came a second later and was almost seven times as strong. | **The pictures are about the light that moves.** This holds for the overview, `02_event_peak.png`, the difference and the animation of a sky clip that is **Moving**, and for the σ at the end of its text. `event.txt` says so under `peak_preview_role`. |
+| The slow meteor is on 14 frames and was followed on four. It nearly went out for three frames. | **A path goes on over frames on which the light nearly goes out.** After three such frames in a row they are laid over each other along the path. If that shows no light, the path ends. |
+| An aircraft's video was kept as *Trigger not found in video*: one of its blinks hardly stood out, because the light was already there three frames away. | The filter now gives the reason *Light that was there three frames away* and does not count it as a light that could not be checked. |
+| A clip that goes on from the one before said `frames_before: -1`, and the filter took that for missing frames. | The frames are counted, and the overview says that the clip starts on the frame after the trigger. |
+
+**How the limit was found.** On the 25 clips with a video of 30–31 December and 1–2 January, the three frames were also laid over each other 14 to 28 pixels beside the path, where nothing should be. Of 303 such places none reached 3.5 σ. On the paths themselves, faint light gave 4 to 10 σ. The limit is 4.
+
+**Measured.** The old and the new code read all 296 saved videos: 271 of 14–15 December, 19 of 30–31 December and the six of this night.
+
+- All 72 likely meteors stay. The aircraft is removed. The clip of clouds is removed too, once its count is right; this was tried with a corrected copy of its `event.txt`.
+- There are 67 paths before and after. Four are longer: the slow meteor's now reaches its last frame, and three meteors of 14–15 December begin one faint frame earlier. None is lost and none is new.
+- The meteor's clip was written again with the new code. All its pictures show the streak, and its text ends with *strongest 7.5 σ* instead of 50.5 σ.
+
+**Kept as it is.** The filter is not stricter for meteors. The detector's own lines and the choice of what is saved do not change. In a clip of the Moon nothing changes.
+
+**Limits.** In this clip of the meteor, SeleneWatch traces five of its eight frames: the first three are too faint on each single frame. The difference picture of such a clip is made from the clip's own frames before and after the light, because the detector keeps its difference only for the strongest light of a clip.
+
+**Checks.** New tests draw a streak that nearly goes out for three frames, and one that ends there; a meteor with a brighter particle hit a second later, from the detector to the pictures and `event.txt`; and a light that is there on every frame. The test of clips that go on from one another now also counts their frames. All 62 Release suites passed.
+
+**Not checked.** A live night with the new version.
 
 ## Feature-146 — Design review (1 January 2027)
 

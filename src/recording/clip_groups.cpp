@@ -794,12 +794,13 @@ std::vector<SkyPath> skyPaths(const std::vector<PatchPoint>& patches)
 namespace {
 
 // Feature-145: a sky clip in which something moves steadily, or none. count
-// and ending are the first and the last words of its description. With the
+// and remark stand before and after what moves. The sigma at the end is that
+// of the moving light, not of something brighter beside it. With the
 // detector's record every patch counts, also when the light's track broke into
 // several.
 std::optional<ClipDescription> describePaths(const std::vector<TriggerPoint>& triggers,
     const std::optional<std::vector<PatchPoint>>& patchRecords, const std::vector<StreakTrace>& traces,
-    std::optional<double> arcsecPerPixel, const QString& count, const QString& ending)
+    std::optional<double> arcsecPerPixel, const QString& count, const QString& remark)
 {
     std::vector<ShownPath> paths;
     if (patchRecords) paths = shownPaths(*patchRecords, traces);
@@ -809,7 +810,14 @@ std::optional<ClipDescription> describePaths(const std::vector<TriggerPoint>& tr
     const SkyPath& path = paths.front().path;
     ClipDescription moving{ClipGroup::Moving, count + ", ", std::vector<bool>(triggers.size(), false)};
     std::vector<const TriggerPoint*> onPath;
+    double strongest = 0;
     for (const size_t point : path.points)
+    {
+        if (patchRecords)
+        {
+            const PatchPoint& patch = (*patchRecords)[point];
+            if (!moving.movingPeak || patch.sigma > moving.movingPeak->sigma) moving.movingPeak = patch;
+        }
         for (size_t i = 0; i < triggers.size(); ++i)
         {
             if (moving.movingTriggers[i] || !isPatch(triggers[i])) continue;
@@ -823,13 +831,17 @@ std::optional<ClipDescription> describePaths(const std::vector<TriggerPoint>& tr
             else if (point != i) continue;
             moving.movingTriggers[i] = true;
             onPath.push_back(&triggers[i]);
+            strongest = std::max(strongest, triggers[i].sigma);
         }
+    }
+    if (onPath.empty() && moving.movingPeak) strongest = moving.movingPeak->sigma;
     const auto of = static_cast<size_t>(std::count_if(triggers.begin(), triggers.end(), isPatch));
     if (path.frames > framesOf(onPath)) moving.facts += "followed " + paths.front().lasting();
     moving.facts += "along a straight line " + paths.front().course(arcsecPerPixel);
     if (onPath.empty()) moving.facts += " (no trigger on it)";
     else if (onPath.size() < of) moving.facts += QString(" (%1 of the %2 triggers)").arg(onPath.size()).arg(of);
-    moving.facts += ending;
+    moving.facts += remark;
+    if (strongest > 0) moving.facts += QString(", strongest %1 σ").arg(strongest, 0, 'f', 1);
     const auto longest = std::max_element(paths.begin(), paths.end(),
         [](const ShownPath& l, const ShownPath& r) { return l.path.seconds < r.path.seconds; });
     for (auto other = paths.begin(); other != paths.end(); ++other)
@@ -910,7 +922,7 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
         }
     const QString unavailable = missingTrack ? "; detector track unavailable" : QString();
     if (rules == TrackRules::Sky)
-        if (auto moving = describePaths(triggers, patchRecords, traces, arcsecPerPixel, count, unavailable + strongestText)) return *moving;
+        if (auto moving = describePaths(triggers, patchRecords, traces, arcsecPerPixel, count, unavailable)) return *moving;
     const Followed* longest = nullptr;
     for (const Followed& f : followed)
         if (!longest || f.seconds > longest->seconds) longest = &f;

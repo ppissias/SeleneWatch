@@ -858,6 +858,9 @@ void SkyTest::linkedSkyClipsDoNotRepeatTheirHistory()
                 QCOMPARE(clip.frames.front()->frameIndex, previous.frames.back()->frameIndex + 1);
             else
                 QVERIFY(clip.frames.front()->frameIndex <= previous.frames.back()->frameIndex);
+            // The frame of its trigger can be in the clip before.
+            QCOMPARE(clip.framesBefore, static_cast<int>(std::count_if(clip.frames.begin(), clip.frames.end(),
+                [&](const FramePtr& f) { return f->frameIndex < clip.triggers.front().triggerFrameIndex; })));
         }
         if (target == Target::Sky)
         {

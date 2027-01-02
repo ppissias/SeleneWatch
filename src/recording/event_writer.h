@@ -238,6 +238,7 @@ private:
     // Writer thread. Writes the clip's frames to event.ser. undatedAnchor times
     // the frames of a recording without dates.
     bool writeVideo(const EventClip& clip, const QDir& folder, std::chrono::system_clock::time_point undatedAnchor, QString& error);
+    // Without the caption, which depends on what the clip shows.
     OverviewRequest overviewRequest(const EventClip& clip) const;
     // Writer thread. Saves the clip's overview (Feature-12) in its folder and
     // returns its metadata line, or why it was not written. Gives the clip's

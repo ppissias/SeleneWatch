@@ -48,6 +48,10 @@ struct StreakTraces
     QString notLookedFor;
 };
 
+// The frames that show the sky without the light at this position in a clip of so many frames:
+// some before and some after it, not the nearest ones. Empty when there are too few.
+[[nodiscard]] std::vector<size_t> framesOfSky(size_t frames, size_t position);
+
 // frames: the clip's, oldest first, all of one layout. The work counts towards
 // their memory budget, and MemoryLimitError says that it had no room.
 [[nodiscard]] StreakTraces traceStreaks(const std::vector<FramePtr>& frames, const StreakTraceRequest& request);

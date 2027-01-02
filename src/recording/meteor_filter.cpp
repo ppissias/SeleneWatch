@@ -292,10 +292,12 @@ MeteorReview checkNeighbours(SerReader& reader, const std::vector<uint64_t>& led
     }
     const QRect box = patch.box.translated(-centre);
     const auto axis = streakAxis(samples[1], box);
-    if (axis.isNull()) return uncertain("Trigger not found in video");
     const int start = std::max({3, static_cast<int>(std::ceil(limits.fast * dt)), static_cast<int>(patch.length / 2) + 1});
     const int end = std::clamp(static_cast<int>(3 * patch.length + 8), 36, 58);
     const bool occupied = litThreeFramesAway(background, noise, inPicture);
+    // Hardly brighter than three frames away, because it was there then too.
+    if (axis.isNull() && occupied) return {Decision::Reject, "Light that was there three frames away", true};
+    if (axis.isNull()) return uncertain("Trigger not found in video");
     bool weak = false;
     for (const int which : {0, 2})
     {
