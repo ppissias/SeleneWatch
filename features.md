@@ -19,6 +19,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Built, both parts.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. [First review](#review-of-feature-145-1-january-2027), [second review](#second-review-of-feature-145-1-january-2027). What was built: [Part 1](#what-was-built-for-part-1-of-feature-145-1-january-2027), [Part 2](#what-was-built-for-part-2-of-feature-145-1-january-2027). A night under the sky with the new program is open. |
 | Future enhancements | [Feature-147 — Focus a wide lens with a star](#feature-147--focus-a-wide-lens-with-a-star) | **Built, and used on one evening with a real lens.** The fixed exposure and the better search that came [out of it](#after-the-first-evening-with-a-real-lens-2-january-2027) wait for the next one. A **Focus** tab in **Measure**: SeleneWatch finds a star and a fitting exposure, you turn the lens by hand and see whether the star gets sharper or wider. [What was built](#what-was-built-for-feature-147-1-january-2027), [the design](#the-design-to-build-1-january-2027), [design review](#review-of-feature-147-1-january-2027). |
 | Future enhancements | [Feature-148 — A live search for faint meteors](#feature-148--a-live-search-for-faint-meteors) | **Built, and waiting for its first night.** The box **Faint meteors (experimental)** in **Fast sky events** is [off at first](#what-was-built-in-step-3-2-january-2027). [Counted on saved clips](#what-was-built-and-measured-in-step-1-2-january-2027): all 65 known paths, 18 unnoticed meteors and one false find in 51 minutes. A second look at every frame of **Fast sky events**, for meteors whose light is drawn out into a faint line. It fits itself to the camera's frame rate and to the computer. [Design review](#review-of-feature-148-2-january-2027), [what was decided](#what-was-decided-after-the-review-of-feature-148-2-january-2027). |
+| Future enhancements | [Feature-149 — A focus meter for the telescope](#feature-149--a-focus-meter-for-the-telescope) | **Designed, ready to be built by another agent.** In the watches of the Moon and in **Time-lapse**, **Measure → Focus** shows how wide the Moon's edge or a star is, the best width so far and a graph. It changes no setting and gives no advice. The tab of the sky watches stays as it is. |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -3605,6 +3606,233 @@ Ten of them are almost certainly Geminids. The other three came from somewhere e
 
 ---
 
+## Feature-149 — A focus meter for the telescope
+
+**Designed on 2 January 2027, not built.** The idea and [the decisions](#decisions-of-the-maintainer-on-feature-149) are the maintainer's. Another agent builds it from this section, and then it is reviewed. The numbers were [measured on the maintainer's recordings](#what-was-measured-for-feature-149-2-january-2027).
+
+**In short:** in the watches of the Moon and in **Time-lapse**, **Measure** gets a **Focus** tab that only reports. It shows how wide the Moon's edge or a star is now, the smallest width so far, and a graph. The observer turns the focuser and judges. The **Focus** tab of the sky watches (Feature-147) stays exactly as it is.
+
+### How it fits
+
+**1. What the observer gets.** You open **Measure → Focus** in Preview and turn the focuser. Without any choice of yours, SeleneWatch measures the Moon's edge or a star and draws the width as a graph, so that you see where it was smallest.
+
+**2. Where it joins.** In the window only. It reads the newest preview frame in a worker, as **Area** does. `Session`, the detector and the camera know nothing about it.
+
+| Part | New or existing |
+| --- | --- |
+| Width of the edge of the Moon or a planet | Existing: [`measureLimbWidth`](src/sky/point_spread.h), for the whole picture |
+| Finding stars, and the width of one | Existing: [`starsToFocus` and `starsNear`](src/sky/star_focus.h) |
+| Is a star on plain sky? | New: one small function in `star_focus` |
+| What to measure next, median, best, graph, gaps and marks | New: `FocusMeter` in `src/sky/`, without thread, window or camera |
+| The tab with the graph | New: `FocusMeterTab` in `src/ui/` |
+| Circles on the edge, mark on the star, clicks in the preview | Existing: `setLimbMarks`, `setStarMark`, `setPointEditing` and `pointClicked` of [`PreviewWidget`](src/ui/preview_widget.h) |
+
+**3. Checks against the project rules**
+
+| Row | Answer |
+| --- | --- |
+| Evidence | Nothing is saved and no frame is changed. The width is shown in this tab only. It does not enter a report and does not change the width chosen under **Seeing**. |
+| Test flashes | A frame with `hasTestFlash` is left out. |
+| Time | Only the computer's clock at which a reading came counts. So it works with a live camera, with dated and undated recordings and in a loop. |
+| Modes and watches | Preview, in **Flashes**, **Shadows / crossings** and **Time-lapse**. Not in the sky watches, which have their own tab, and not in **Lunar Atlas**, where a click has another meaning. Not in Monitoring, in a running time-lapse or in `SeleneWatchCli`. An ordinary recording and guiding may go on. |
+| Place | Places are on the camera. Another part of the Moon's edge can read differently, so a large move of the picture is marked in the graph. |
+| Colour | Stars: mono, RGB and raw Bayer, 8 to 16 bits. The edge: mono only, and the tab says so. |
+| Frame path, window | The camera never waits. One worker takes the newest frame, and the window never waits for the worker. |
+| Memory and disk | One preview frame that exists anyway, and at most three minutes of numbers. Nothing is written. |
+| Ending | When Preview ends, the source or the size of the frame changes, Monitoring starts or the tab is left, the readings are forgotten. A late reading is dropped. |
+| Settings | None are saved. Exposure, gain and everything else in the camera stay as they are. |
+| Output | Nothing in reports. MANUAL: a part in [1.7](MANUAL.md#17-measure). |
+
+The other rows do not apply: there are no flashes, clips, partners or personal data here.
+
+**4. What is left out to keep it simple.** No advice such as "sharper" or "turn back", no exposure set by the program, no enlarged picture of the star, no sound, no width in arcseconds, no box around a part of the edge (the one under **Seeing** is not used), no measurement of the dim earthlit edge, and no motor focuser. The last one could use the same number [later](#later-ideas-for-feature-149).
+
+### Decisions of the maintainer on Feature-149
+
+2 January 2027:
+
+- The **Focus** tab of the sky watches is not changed in any way.
+- The new tab reports the present width, the best one and the history. The observer judges.
+- It never changes the exposure or any other setting.
+- It starts by itself when the tab is opened. It looks for the Moon's edge first, then for a star. The observer can click another star.
+- Touching the focuser of a telescope shakes the picture much more than turning a small lens. So a lost star is looked for in the whole picture, and it is enough to report when it may be another one.
+
+### One evening with the focus meter
+
+1. Start Preview in **Flashes**, **Shadows / crossings** or **Time-lapse**, and bring the Moon's edge or a star into the picture.
+2. Open **Measure → Focus**. It begins by itself. Green circles show where the edge is measured, or a mark shows the star.
+3. Turn the focuser a little, let go, and watch the graph. The line falls while the picture gets sharper.
+4. Go on until the line rises again, then turn back to the smallest width.
+5. To measure a star instead of the edge, click it. **Moon's edge** goes back.
+6. Close **Measure** or choose another tab. Nothing has to be put back.
+
+### What the tab shows
+
+From top to bottom: a headline, a line of details, **Now** and **Best** in large figures, the graph, and the buttons **Moon's edge** and **Start again**. It must be readable from two steps away, like the sky's tab, and in the red night theme too.
+
+| Headline | When | Details |
+| --- | --- | --- |
+| **Not now** | It cannot be used. | The reason, for example "Start Preview first." |
+| **Looking…** | Neither edge nor star is chosen yet. | "For the Moon's edge, then for a star." |
+| **Nothing to measure** | A whole round found neither. It goes on trying. | "Click a star, or move the Moon's edge into the picture." If the edge is overexposed: "The Moon's edge is overexposed. Shorten the exposure, or click a star." With a colour camera: "The Moon's edge needs a mono camera. Click a star." |
+| **Measuring the edge** | The edge gives readings. | "Of the Moon or a planet. Keep the same part of it in the picture." |
+| **Measuring a star** | The star gives readings. | If it is overexposed: "The star is overexposed and looks wider than it is. Shorten the exposure." If it is `tiny()`: "Very small: a very sharp star, or a hot pixel." |
+| **No reading** | There was none for more than a second. | Edge: overexposed, or "The edge is out of the picture, or too far out of focus." Star: "The star is gone, or too far out of focus. Looking for it…" |
+| **No star here** | The observer clicked where there is none. | "Click the middle of a star. Far out of focus it cannot be measured." What was measured before goes on. |
+
+**The graph** shows the last three minutes:
+
+- a small dot for each reading, and a line for the median of the last 2.5 seconds;
+- a thin line at **Best**, and a shaded band from there to 20% above it, explained in one line below: "Inside the band, a difference means little: the air alone does that.";
+- a gap where there was no reading;
+- a thin upright line with a short word where the comparison changes: **other star**, **picture moved** or **camera changed**.
+
+The scale begins at 0.7 times the best width and ends at the largest reading shown, at least at twice the best. Numbers stand at the ends and at the best line. "px" means pixels of the frame.
+
+### How the focus meter measures
+
+Constants have a name and a comment in the code. The reasons for the numbers are in [the measurements](#what-was-measured-for-feature-149-2-january-2027). Those marked "chosen" were not measured and may be changed if a test shows a better one.
+
+**1. Choosing by itself.** It happens when the tab opens, and after **Start again**.
+
+1. Mono frames only: measure the edge in up to five frames. Three widths are enough (chosen): the edge is taken.
+2. Otherwise search one frame with `starsToFocus` and an empty mask. Leave out those that are `tiny()` first: they may be hot pixels and say nothing about the sky. If more than half of the others are on plain sky (see 2.), take the clearest of these. It is chosen when it is found again at its place in the next frame.
+3. Otherwise show **Nothing to measure**, wait a second (chosen) and begin again.
+
+What was chosen stays. The meter never goes from the edge to a star or back by itself, because the two widths cannot be compared. Only a click, **Moon's edge** and **Start again** do that.
+
+**2. Plain sky.** Small bright craters look like stars to the search, so the ground around a star must show nothing but noise. Take the ring from 22 to 44 pixels around it, in means of 4 × 4 pixels, at least 20 of them. Their spread is half the distance from the 16th to the 84th percentile. The noise of one pixel is 0.886 times the mean difference of neighbours, at least 0.3 units. Plain sky has a spread of at most twice a quarter of this noise. For raw Bayer frames take neighbours of the same colour, two pixels apart. A star that the observer clicks needs no such check.
+
+**3. The edge.** Each reading is `measureLimbWidth(frame)` for the whole picture. It looks for the edge anew each time, so nothing has to be followed. The places it used are the green circles.
+
+**4. The star.**
+
+- Each reading takes `starsNear(frame, place, kFocusReach)`. It is the nearest one whose light is 0.35 to 3 times the star's usual light, as in `FocusGuide`. An overexposed star may have any light. A `tiny()` one is taken only if the star was `tiny()` before, because a hot pixel stays where it is when the picture shakes.
+- **A star wider than 16 blocks gives no reading.** Far out of focus a star becomes a ring, and the measured width is then wrong and can be too small.
+- After three frames without it (chosen), every further frame is searched as a whole with `starsToFocus`. A star of like light is taken at once. After three seconds without one (chosen), the star that step 1 would choose is taken, and the graph gets the mark **other star**.
+- A click takes the nearest star within the reach that `pointClicked` gives, at least 6 pixels. If a star was measured before, the graph goes on, with the mark **other star** when it is another one.
+
+**5. Now and Best.**
+
+- **Now** is the median of the readings of the last 2.5 seconds: at least three, over at least two seconds.
+- **Best** is the smallest **Now** since the start.
+- After more than a second without a reading, the median begins anew.
+- From the edge to a star or back, everything begins anew. So it does after **Start again** and when the size of the frame changes.
+
+**6. Marks.**
+
+- **picture moved**, for the edge only: the middle of the places used, as a median over the same 2.5 seconds, is more than an eighth of the picture's short side away from where it was at the last mark or at the start.
+- **camera changed**: frames were `settling`, and there were readings before. Those frames are left out. The star's usual light is learned anew.
+- A mark changes nothing else. **Best** stays, and the observer judges.
+
+**7. Pace.** One worker, always with the newest frame. A reading begins at least 100 ms after the one before (chosen).
+
+### Where the code of the focus meter goes
+
+| File | What |
+| --- | --- |
+| `src/sky/star_focus.h/.cpp` | Add `onPlainSky(frame, star)`. Nothing else changes there. |
+| `src/sky/focus_meter.h/.cpp` | New: class `FocusMeter`. The owner asks `work()` (nothing, edge, star search, star near a place), does it in the worker and brings the answer with its time. `view()` gives all that the tab shows. Built like [`FocusGuide`](src/sky/focus_guide.h), so that every rule is tested without a window. |
+| `src/ui/focus_meter_tab.h/.cpp` | New: the tab and its graph. It only shows a state and says which button was pressed, like `FocusTab`. |
+| `src/ui/measure_panel.h/.cpp` | A fourth tab, also named **Focus**. At most one of the two is visible. |
+| `src/ui/mainwindow_focus.cpp` | When it may be used, the worker, the marks in the preview, the clicks. If this file gets hard to read, put the new part into `mainwindow_focus_meter.cpp`. |
+| `CMakeLists.txt`, `tests/` | The files, and a new test `focus_meter`. |
+
+**Not to be changed:** `focus_guide`, `focus_run`, `focus_tab`, `measureLimbWidth`, `starsNear` and `starsToFocus`, and the behaviour of the sky's tab. The existing tests in `tests/focus_ui_tests.cpp` and `tests/star_focus_tests.cpp` must pass as they are.
+
+**Traps**
+
+- **The window must not wait.** A future of `std::async` waits in its destructor. With 26 megapixels a search takes more than a second. Keep the job until it is ready and mark it as stale, as `FocusRun` does.
+- **The two places count differently.** `StarWidth::place` has the middle of the first pixel at 0.5, `FrameWidth::places` at 0. `PreviewWidget` draws each correctly. Do not mix them.
+- **Shared marks.** `updateLimbMarks` clears the circles on every tab except **Seeing**, and `showStarMark` serves the sky's tab and the occultation too. Each needs one owner at a time, and no mark may stay behind when the tab is left.
+- **Shared clicks.** `updateLensFocus` sets `setPointEditing`. Both tabs must go through one place that decides it, and the sky's handler of `pointClicked` must not answer for the new tab.
+- **When it cannot be used:** no Preview or no frame yet, the recording has ended, another mode than Preview or a change of mode under way, the preview shows a saved time-lapse or an atlas picture, a star-field setup or mount window is open, the helper for the planet's exposures is open, or the window of the occultation is open. `lensFocusProblem` has the texts for most of these. An ordinary recording, a planned one and **Measure noise level** are no reasons here.
+- **Seeing may measure at the same time.** Its run goes on when the tab is changed. Neither may take the other's result.
+- **Headers and structs need a comment,** and folders depend on each other in one direction only: the test `dependency_rules` checks both.
+
+### Tests for the focus meter
+
+**`focus_meter`, without a window:**
+
+1. Three widths in five frames choose the edge. Two do not, and a star search follows. Colour frames go to the star search at once.
+2. Half of the stars, or fewer, on plain sky: none is taken. More than half: the clearest of these. Hot pixels among them change nothing.
+3. A star that is not there in the second frame is not chosen.
+4. It never changes between edge and star by itself, also when the edge is gone for a minute.
+5. A star 30 pixels away is followed. One 300 pixels away is found in the whole picture. One of like light comes without a mark, another one only after three seconds and with a mark.
+6. A star wider than 16 blocks gives no reading and no **Best**.
+7. One wrong, very small reading does not become **Best**. Neither do the first two seconds.
+8. A gap of more than a second begins the median anew, and the graph has a gap.
+9. Each of the three marks comes once, and **Best** stays. A small wander of the edge's places gives none.
+10. Three minutes of readings stay, older ones go.
+
+**`star_focus`:** `onPlainSky` on drawn sky with noise, with 8 and 16 bits, on a black background without noise, in raw Bayer, near the border of the picture, and on drawn uneven ground.
+
+**`focus_ui`, in the real window:**
+
+1. The new tab is there in **Flashes**, **Shadows / crossings** and **Time-lapse**, and not in the sky watches or **Lunar Atlas**. Never are both there.
+2. It starts by itself when it is opened, with a drawn disk and with drawn stars.
+3. The camera gets no request at all while it is open. Compare the controls and the requests of the pretended camera before and after.
+4. A click takes another star, **Moon's edge** goes back, and **Start again** clears the graph.
+5. After closing **Measure**, after another tab, after another watch and after the start of Monitoring: no mark is left in the preview, and a click there does what it did before.
+6. Changing the size of the frame begins anew.
+7. Closing the window during a slow search does not wait for it.
+
+Then run the whole `ctest` in the main folder, and say in the commit what was skipped.
+
+**By hand,** if the local files are there (`test_data/` is not in the repository): open `copernicus.ser` in **Flashes** and start Preview. The edge gives about 5.5 px. `Mars_222831.avi` gives about 11 px. Save a picture of the tab for the MANUAL with the environment variable that `focus_ui` has for the sky's tab.
+
+### Documents for the focus meter
+
+- **MANUAL 1.7:** a part **Focusing a telescope** after [Focus](MANUAL.md#focus), with the steps above, the table of words, a labelled picture and what was measured. Say that differences under about 20% mean little, that the same part of the edge must stay in view, and that **Best** is the best of the places tried. Correct the first paragraph of 1.7, which says that only the sky watches have a third tab.
+- **DEVELOPER.md:** a paragraph after "Focusing a wide lens", and the new test.
+- **AGENTS.md:** the row "Focusing a wide lens" of the table under **What to read** names the new files. The decision is already there.
+- **README.md** only if it names the sky's **Focus** tab in a list of functions, and `ReleaseNotes.md` in the draft for 2027.01-01.
+- **This section:** add "What was built", with every place where the code differs from the design, and why. Change the row in the table at the top.
+
+Commit in steps that each build and pass: first `onPlainSky` and `FocusMeter` with their tests, then the tab and the window, then the documents.
+
+### What was measured for Feature-149 (2 January 2027)
+
+Small programs outside the repository called the existing functions on the maintainer's recordings, which were only read. "Added blur" was calculated, a Gaussian of 1, 2 or 3 pixels. **Nobody turned a focuser in any of them,** and none shows a real star through a telescope.
+
+**The edge**
+
+| Question | Result |
+| --- | --- |
+| How often is there a width? | In 99 of 229 old recordings, 88 of them of the Moon. Nearly all others show too little clean edge. |
+| Saved clips of flash watches | None in those looked at: the bright edge is overexposed, or not in the picture. |
+| Added blur, restless air | 7.41 px became 7.99, 9.29 with 1 and 2 pixels of blur. |
+| Added blur, calm air | 4.93 px became 5.74, 7.23. |
+| Largest width with a reading | About 12 to 16 px. |
+| Medians of 2.5 s at the same focus, 44 in four recordings | 64% are within 10% of the smallest, 77% within 15% and 98% within 20%. The largest was 26% above it. |
+| How far the middle of the places wanders meanwhile | At most 0.042 of the short side. |
+| Another part of the same picture | 7.4 to 10.6 px in one recording, 4.1 to 6.7 px in another. |
+| Planets | Mars 10.8 px, and 12.9 with 3 pixels of blur. Saturn 9.6 to 12.6. Jupiter mostly gives no reading. |
+| Time for one frame, one thread | 25 to 170 ms for 1.2 to 1.3 megapixels, 270 ms for 9 and 680 ms for 26. |
+
+So the band is 20% wide. An earlier estimate in the discussion was 10%. It did not take into account that **Best** is the smallest of many readings.
+
+**Stars**
+
+| Question | Result |
+| --- | --- |
+| Moons of Jupiter as stand-ins | Medians of 2.5 s of 4.97 to 5.34 px in one recording, 5.47 to 6.30 and 7.60 to 10.73 px in two others. |
+| Drawn stars out of focus, with a width of at most 16 px as the limit | The width follows the blur up to a disk of 15 to 20 pixels. Beyond it there was no reading, except for one faint star whose ring of 30 pixels read as 14.6 px. |
+| The same without this limit | Rings of 45 to 60 pixels read as 15 to 21 px. |
+| Small craters taken for stars by the search | 59 spots in 13 of 40 recordings of the Moon, where no edge could be measured. |
+| Which of them lie on plain sky? | 2 of the 59, one of them a sunlit peak in the dark. They are never more than half of the spots in their picture, so no crater is chosen. |
+| Real stars on plain sky | All 26 in 7 clips of the night sky, and all 6 moons of Jupiter in 4 recordings. In two of these clips a hot pixel would have spoiled the count. That is why `tiny()` spots are left out first. |
+| Time for the whole picture | 17 to 79 ms up to 1.2 megapixels, 0.4 s for 9 and 1.1 s for 26. Near a known place: 1 ms. |
+
+### Still open for Feature-149
+
+- **Real focusing.** One or two minutes of recording while the focuser is turned slowly through the focus and back, once on the Moon's edge and once on a star. Does the smallest width lie where the picture looks best, is the star found again after a touch, and is the graph fast enough?
+- **Raw Bayer and RGB** were not measured on real stars through a telescope.
+
+### Later ideas for Feature-149
+
+Not part of this work: a motor focuser through ASCOM that uses the same number, the width in arcseconds, and a box around a part of the edge.
+
 ## Ideas not yet proposed
 
 Work that earlier features set aside. None is designed yet; each would become a numbered feature when the observer asks for it or the data shows the need.
@@ -3655,6 +3883,7 @@ What each implemented feature still needs outside the tests. Grouped by the kind
 | Moon, any phase | Feature-40 | Guided lunar run with rough polar alignment and real Dec backlash: verify drift compensation, backlash take-up, and no false fruitless stops. |
 | Night sky | Feature-148 | A whole night with **Faint meteors (experimental)** on, best with many meteors. From the section **Faint meteors** of the report and `faint_meteors.txt`: how many false finds in an hour, under a clear sky, under clouds and at dawn, and how many frames were left out? Is there a meteor in **Moving** that only this search found? If clouds or insects bring many finds, build the pause. |
 | Night sky | Feature-147 | Used once, on 1 January 2027. Again with the fixed exposure and the new search: focus the 8 mm lens with **Measure → Focus**, from well out of focus. Does **Find a star** take a real star, does the exposure stay, do the words follow the hand fast enough, does the camera move less than 40 pixels when the lens is turned and tightened, and is the exposure back afterwards? Then look at the stars in the corners. Also once with a raw colour camera. |
+| Moon / star | Feature-149 | When it is built: a recording of one or two minutes while the focuser is turned slowly through the focus and back, on the Moon's edge and on a star. [What to look at](#still-open-for-feature-149). |
 | Night sky | Feature-80 | Use **Only keep meteors** on independent nights with different lenses, frame rates and image scales. Since 31 December 2026 only likely meteors keep their video, so look for lost ones. In each report, inspect **Filtered clips and reasons** and the kept previews of removed clips for faint continuations, edge crossings and simultaneous meteors. |
 | Night sky, fixed tripod | Feature-54 | Record a raw sequence at 400–800 mm on a tripod, with a mono and a raw colour camera. Replay the same span with **Compensate for star drift** off and on (`SeleneWatchProbe star-drift INPUT OUTPUT.json` counts both), count candidates and known trails, and check lock recovery through clouds and at slow-watch exposures. Include a bright masked foreground and compare the saved frame pixels to the source. Synthetic stars on capped-camera dark frames from both cameras already gave 0 false candidates with compensation on. |
 | Moon, any phase | Feature-119 | Two evenings with your own agent at the telescope: does it set up **Flashes** and a **Time-lapse** as well as you do, does guiding hold afterwards, and where did it guess or ask? Feature-118 on the same evenings: compare the simulated picture with the real one at another phase than those of 13 and 16 December. |
