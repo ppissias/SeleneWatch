@@ -386,3 +386,39 @@ std::vector<StarWidth> starsToFocus(const Frame& frame, const DetectionMask& mas
     std::ranges::sort(stars, std::ranges::greater{}, &StarWidth::clear);
     return stars;
 }
+
+bool onPlainSky(const Frame& frame, const StarWidth& star)
+{
+    if (!frameIsWhole(frame)) return false;
+    // Outside the star, compare the scatter of squares with the noise expected in a mean.
+    constexpr int inner = 22, outer = 44, side = 4; // All in native pixels.
+    constexpr size_t leastSquares = 20; // Also allow a star near the edge of the frame.
+    constexpr double toSigma = 0.886, floor = 0.3; // From absolute differences, in camera units.
+    const int step = isRawBayer(frame) ? 2 : 1; // Compare only samples of the same colour.
+    const int cx = static_cast<int>(std::lround(star.place.x()));
+    const int cy = static_cast<int>(std::lround(star.place.y()));
+    std::vector<double> means;
+    double differences = 0;
+    int pairs = 0;
+    for (int y = cy - outer; y + side <= cy + outer; y += side)
+        for (int x = cx - outer; x + side <= cx + outer; x += side)
+        {
+            if (x < 0 || y < 0 || x + side > frame.width || y + side > frame.height) continue;
+            const double r = std::hypot(x + side / 2 - star.place.x(), y + side / 2 - star.place.y());
+            if (r < inner || r > outer) continue;
+            double sum = 0;
+            for (int j = y; j < y + side; ++j)
+                for (int i = x; i < x + side; ++i)
+                {
+                    const double v = frameIntensity(frame, i, j);
+                    sum += v;
+                    if (i >= x + step) { differences += std::abs(v - frameIntensity(frame, i - step, j)); ++pairs; }
+                    if (j >= y + step) { differences += std::abs(v - frameIntensity(frame, i, j - step)); ++pairs; }
+                }
+            means.push_back(sum / (side * side));
+        }
+    if (means.size() < leastSquares) return false;
+    std::ranges::sort(means);
+    const double spread = (means[84 * means.size() / 100] - means[16 * means.size() / 100]) / 2;
+    return spread <= 2 * std::max(floor, toSigma * differences / pairs) / side;
+}

@@ -196,6 +196,7 @@ class StarFocusTests : public QObject
 {
     Q_OBJECT
 private slots:
+    void plainSkyAroundAStar();
     void theWidthOfAStar_data();
     void theWidthOfAStar();
     void anOverexposedStarIsNamed();
@@ -779,5 +780,36 @@ void StarFocusTests::savedClips()
 }
 
 Q_DECLARE_METATYPE(Kind)
+void StarFocusTests::plainSkyAroundAStar()
+{
+    for (const auto kind : {Kind{}, Kind{PixelFormat::Mono16, 16}, Kind{PixelFormat::Mono8, 8, BayerPattern::RGGB},
+                            Kind{PixelFormat::Mono16, 16, BayerPattern::BGGR}, Kind{PixelFormat::RGB888, 8}})
+    {
+        Frame frame;
+        frame.width = frame.height = 140;
+        frame.format = kind.format;
+        frame.significantBits = kind.bits;
+        frame.bayer = kind.bayer;
+        const int bytes = bytesPerPixel(frame.format);
+        frame.data.resize(frame.width * frame.height * bytes);
+        QVERIFY(onPlainSky(frame, StarWidth{{70, 70}})); // No noise at all.
+        for (bool ground : {false, true})
+        {
+            std::mt19937 random(17);
+            std::normal_distribution<double> noise(0, 3);
+            for (int y = 0; y < frame.height; ++y)
+                for (int x = 0; x < frame.width; ++x)
+                {
+                    const int colour = kind.bayer == BayerPattern::None ? 0 : (x % 2 + y % 2) * 55;
+                    const int v = 30 + colour + int(std::lround(noise(random))) + (ground ? x / 2 : 0);
+                    auto* pixel = frame.data.data() + (y * frame.width + x) * bytes;
+                    std::fill_n(pixel, bytes, uint8_t(v)); // 16-bit samples are 257 times the 8-bit ones.
+                }
+            QCOMPARE(onPlainSky(frame, StarWidth{{70, 70}}), !ground);
+            QCOMPARE(onPlainSky(frame, StarWidth{{2, 60}}), !ground);
+        }
+    }
+}
+
 QTEST_GUILESS_MAIN(StarFocusTests)
 #include "star_focus_tests.moc"

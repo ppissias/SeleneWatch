@@ -72,6 +72,7 @@ add_library(selenewatch_core STATIC
     src/sky/plate_solve.cpp src/sky/horizon.cpp src/sky/polar_alignment.cpp src/sky/point_spread.cpp
     src/sky/star_catalogue.cpp src/sky/star_lookup.cpp src/sky/star_finder.cpp
     src/sky/star_light.cpp src/sky/star_focus.cpp src/sky/focus_guide.cpp
+    src/sky/focus_meter.cpp src/sky/focus_meter.h
     src/autotune/auto_tune.cpp src/autotune/auto_tune_watch.cpp src/autotune/planet_exposure.cpp
     src/mounts/simulated_mount.cpp src/mounts/ascom_mount.cpp src/mounts/polar_turn.cpp src/mounts/slew_watch.cpp
     src/simulation/simulated_sky.cpp src/simulation/simulated_camera.cpp src/simulation/telescope_follower.cpp
@@ -530,6 +531,11 @@ add_executable(SeleneWatchStarFocusTests tests/star_focus_tests.cpp)
 target_link_libraries(SeleneWatchStarFocusTests PRIVATE selenewatch_core Qt6::Test)
 selenewatch_compile_options(SeleneWatchStarFocusTests)
 add_test(NAME star_focus COMMAND SeleneWatchStarFocusTests -o -,tap)
+
+add_executable(SeleneWatchFocusMeterTests tests/focus_meter_tests.cpp)
+target_link_libraries(SeleneWatchFocusMeterTests PRIVATE selenewatch_core Qt6::Test)
+selenewatch_compile_options(SeleneWatchFocusMeterTests)
+add_test(NAME focus_meter COMMAND SeleneWatchFocusMeterTests -o -,tap)
 
 add_executable(SeleneWatchFocusUiTests tests/focus_ui_tests.cpp tests/fake_zwo_api.h)
 target_link_libraries(SeleneWatchFocusUiTests PRIVATE selenewatch_ui Qt6::Test)

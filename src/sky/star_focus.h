@@ -37,3 +37,6 @@ struct StarWidth
 // How far around a star nothing else may stand out, in native pixels. So far it is looked
 // for again when the camera has moved.
 inline constexpr double kFocusReach = 40;
+
+// Feature-149: is the ground around the spot as even as empty sky?
+[[nodiscard]] bool onPlainSky(const Frame& frame, const StarWidth& star);
