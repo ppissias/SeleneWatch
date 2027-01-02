@@ -266,7 +266,8 @@ void runDetectionPass(const DiscoveredRecording& rec, const std::shared_ptr<Reco
         session.setFlashSolveEnabled(!opts.noLunarSolve);
         if (sharedSolver) session.setLocalLunarSolver(sharedSolver);
         if (!autoTuneLogText.isEmpty()) session.logAutoTune(autoTuneLogText);
-        session.setFaintSearch(opts.faintSearch);
+        session.setFaintSearch(opts.faintSearch);   // Only with a watch for flashes,
+        session.setFaintMeteors(opts.faintSearch);  // and this one only with a watch for fast sky events.
         if (opts.pointWidthPixels) session.setPointWidth({*opts.pointWidthPixels, "typed", "given for the batch scan"});
     }
 
@@ -299,6 +300,12 @@ void runDetectionPass(const DiscoveredRecording& rec, const std::shared_ptr<Reco
         const FaintFlashWatch::Status faint = session.faintSearchStatus();
         result.faintCount = static_cast<int>(faint.possible);
         result.faintNote = QStringList{faint.problem, faint.advice}.join(' ').trimmed();
+        if (opts.faintSearch && opts.watch == Watch::Sky)
+        {
+            const FaintMeteorWatch::Status meteors = session.faintMeteorStatus();
+            result.faintCount = meteors.finds;
+            result.faintNote = meteors.problem.isEmpty() && meteors.framesTogether ? QString() : faintMeteorLine(meteors);
+        }
     }
 
     const QString watchFolder = session.lastWatchFolder();
@@ -785,7 +792,7 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
             << okCount << " ok, "
             << totalCandidates << " candidate(s)";
         if (!isTuneCommand && !opts.scanOnly) out << ", " << totalClips << " clip(s) saved";
-        if (opts.faintSearch) out << ", " << totalFaint << " possible faint flash(es)";
+        if (opts.faintSearch) out << ", " << totalFaint << (batch.watch == Watch::Sky ? " possible faint meteor(s)" : " possible faint flash(es)");
         if (errorCount > 0) out << ", " << errorCount << " error(s)";
         out << ".\n";
         if (!outputDir.isEmpty())

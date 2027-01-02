@@ -101,6 +101,16 @@ TriggerPoint pointOf(const QString& trigger)
         point.change = TriggerPoint::Change::Faint;
         point.faintId = field(line, "faint_id").toInt();
     }
+    else if (kind == "streak")
+    {
+        point.change = TriggerPoint::Change::Streak;
+        point.faintId = field(line, "streak_id").toInt();
+        point.path.from = placeOf(field(line, "streak_from"));
+        point.path.to = placeOf(field(line, "streak_to"));
+        point.path.pixelsPerSecond = field(line, "streak_px_s").toDouble();
+        point.path.seconds = field(line, "streak_seconds").toDouble();
+        point.path.frames = field(line, "streak_pictures").toULongLong();
+    }
     else if (kind == "darkening") point.change = TriggerPoint::Change::Fall;
     else if (kind == "brightening") point.change = TriggerPoint::Change::WideRise;
     else if (kind == "large_darkening") point.change = TriggerPoint::Change::WideFall;
@@ -108,7 +118,7 @@ TriggerPoint pointOf(const QString& trigger)
     if (const QList<int> box = numbers(field(line, "box")); box.size() == 4 && box[2] > 0 && box[3] > 0)
         point.box = QRect(box[0], box[1], box[2], box[3]);
     point.pixels = field(line, "bright_pixel_count").toInt();
-    point.sigma = field(line, "peak_sigma").toDouble();
+    point.sigma = field(line, kind == "streak" ? "streak_sigma" : "peak_sigma").toDouble();
     point.share = field(line, "share").toDouble();
     point.track = field(line, "patch_track").toUInt();
     point.continuation = line.contains(" continues_previous_clip");

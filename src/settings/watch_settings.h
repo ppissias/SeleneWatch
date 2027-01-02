@@ -65,6 +65,9 @@ void saveWatchTimelapse(const WatchTimelapse& timelapse);
 // Feature-100: the search for faint flashes, on until the observer turns it off.
 [[nodiscard]] bool savedFaintSearch();
 void saveFaintSearch(bool on);
+// Feature-148: the search for faint meteors of the fast sky watch, off until the observer turns it on.
+[[nodiscard]] bool savedFaintMeteors();
+void saveFaintMeteors(bool on);
 
 // The solver of Determine Lunar Coordinates in Flashes. Anything but a saved,
 // valid choice stays on this computer. The Lunar Atlas keeps its own.

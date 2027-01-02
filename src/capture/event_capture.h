@@ -31,6 +31,9 @@
 // frames the search needs, and a clip that has ended waits as long before it is
 // handed over: a flash found in its last frames lets it go on.
 //
+// The search for faint meteors (Feature-148) uses the same way. Its finds ask on
+// their third picture and are renewed while the light moves on.
+//
 // The Session calls onFrame, reset, and finishPartial: on the source thread
 // while the source runs, and on the window thread only while the source
 // thread is joined or has not started. The buffer queries take the ring lock
@@ -63,8 +66,8 @@ public:
     void onFrame(const FramePtr& frame, DetectionDisplayRequest display = {}, FrameShift shift = {});
     void setDetectionSettings(const DetectionSettings& settings);
     void setDetectorWarmupEnabled(bool enabled);
-    // Source thread. How many frames after a flash the faint search may still
-    // ask for it. 0 when it does not run.
+    // Source thread. How many frames after a flash or the start of a streak a
+    // faint search may still ask for it. 0 when none runs.
     void setLookBack(size_t frames);
     [[nodiscard]] const DetectionSummary& detectionSummary() const;
     [[nodiscard]] const std::vector<DetectionSummary>& detectionCandidates() const;
@@ -77,6 +80,10 @@ public:
     // found: the one that has it already, the open one, or a new one. No pixels
     // are copied and no candidate is announced.
     [[nodiscard]] FaintClipAnswer saveFaint(const FaintFind& find);
+    // Feature-148, source thread. The same for a faint streak. One that went on
+    // brings its clip up to date. It is kept beside what the detector saw of the
+    // same light, because it says more about the path.
+    [[nodiscard]] FaintClipAnswer saveStreak(const FaintStreak& streak);
     [[nodiscard]] DetectionView detectionView() const;
     // Feature-26: the live detector, copied by auto-tune's K rows so they all
     // start from the same learned background.
@@ -117,7 +124,14 @@ private:
     [[nodiscard]] bool manualTailOpen(const Frame& frame) const;
     // That save, carried into the next clip at this frame.
     [[nodiscard]] ClipTrigger manualContinuation(const Frame& frame) const;
+    // A trigger on a frame that is over already, with the picture's place then.
+    [[nodiscard]] ClipTrigger pastTrigger(TriggerKind kind, const Frame& frame) const;
     [[nodiscard]] ClipTrigger faintTrigger(const FaintFind& find, const Frame& frame) const;
+    [[nodiscard]] ClipTrigger streakTrigger(const FaintStreak& streak, const Frame& frame) const;
+    // Adds the trigger that make returns for this frame to the clip that has the
+    // frame, or begins a clip with it. Gone when no frame in memory is the one.
+    [[nodiscard]] FaintClipAnswer saveAt(uint64_t frameIndex, std::chrono::system_clock::time_point time,
+        const std::function<ClipTrigger(const Frame&)>& make);
     // The answer for a find that is the open clip's last trigger now.
     [[nodiscard]] FaintClipAnswer joined() const;
 

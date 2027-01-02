@@ -7,6 +7,7 @@
 #include <cmath>
 #include <map>
 #include <numbers>
+#include <numeric>
 
 namespace {
 
@@ -22,6 +23,7 @@ constexpr float kExcessUnit = 128, kLightUnit = 16; // Steps in one multiple of 
 constexpr float kSmoothing = 8;         // The smoothed excess has the weights of its neighbours over this.
 // From the smoothed excess of one cell to its light. Its noise is the root of 36, over kSmoothing.
 constexpr int kSpotScale = static_cast<int>(65536 * kLightUnit / (6 / kSmoothing * kExcessUnit));
+constexpr double kSkyLitUp = 0.5;       // In multiples of the noise, on average over the whole picture.
 constexpr float kLeastLight = 4;        // A place on one picture, in multiples of the noise.
 constexpr int kBorder = 4;              // Half a line, and one more for the neighbours.
 constexpr int kApart = 3;               // Cells between two places on one picture.
@@ -151,7 +153,9 @@ std::vector<FaintStreak> FaintStreakSearch::add(const Frame& frame)
         now_.firstFrame = frame.frameIndex;
         now_.firstTime = frame.timestamp;
         now_.begin = time;
+        now_.timestampKnown = frame.timestampKnown;
     }
+    now_.testFrames = now_.testFrames || isTestFrame(frame);
     now_.lastFrame = frame.frameIndex;
     now_.lastTime = frame.timestamp;
     addToSum(frame);
@@ -209,11 +213,18 @@ void FaintStreakSearch::searchPicture(std::vector<FaintStreak>& finds)
     const bool learning = picture_ <= kFirstPictures || seconds(learned_) < kFirstSkySeconds;
     // The first pictures count alike, later ones less the older they are.
     const double weight = std::max(std::min(seconds(passed), kMostAtOnce) / (2 * kSkySeconds), 1.0 / static_cast<double>(picture_));
-    compareWithSky(static_cast<float>(weight), learning);
+    const double brighter = compareWithSky(static_cast<float>(weight), learning);
     smoothExcess();
     // Also while learning: the first finds need to know which places were dark before them.
     addUpAlongLines();
     if (learning) return;
+    // Lightning, a lamp or a new exposure. Light is everywhere then, and the steps between its
+    // brightest places mean nothing.
+    if (brighter > kSkyLitUp)
+    {
+        row_.clear();
+        return;
+    }
     ++counts_.pictures;
     now_.peaks = findPeaks();
     if (row_.size() == 3) row_.erase(row_.begin());
@@ -224,7 +235,7 @@ void FaintStreakSearch::searchPicture(std::vector<FaintStreak>& finds)
     for (const Triple& triple : triplesInARow()) follow(triple, finds);
 }
 
-void FaintStreakSearch::compareWithSky(float weight, bool learning)
+double FaintStreakSearch::compareWithSky(float weight, bool learning)
 {
     const int channels = last_->format == PixelFormat::RGB888 ? 3 : 1;
     const float pixels = static_cast<float>(settings_.cellPixels * settings_.cellPixels * settings_.framesTogether);
@@ -233,8 +244,9 @@ void FaintStreakSearch::compareWithSky(float weight, bool learning)
     const float leastVariance = 0.35F / pixels;
     // What lights up for a moment teaches little about the sky.
     const float mostStep = learning ? 1e9F : 10.0F, mostSquare = learning ? 1e18F : 16.0F;
+    std::array<int64_t, kMostRowBands> sums{};
     forEachRowBand(rowBands(last_->width, last_->height, BandShare::Quarter), kBorder, rows_ + kBorder,
-        [this, weight, scale, leastVariance, mostStep, mostSquare](int, int firstRow, int endRow) {
+        [this, weight, scale, leastVariance, mostStep, mostSquare, &sums](int band, int firstRow, int endRow) {
         std::vector<float> excess(static_cast<size_t>(columns_));
         for (int row = firstRow; row < endRow; ++row)
         {
@@ -261,9 +273,19 @@ void FaintStreakSearch::compareWithSky(float weight, bool learning)
                 variance[x] = noise2 + weight * (lower(difference * difference, mostSquare * noise2) - noise2);
             }
             for (size_t x = 0; x < count; ++x) out[x] = static_cast<int16_t>(static_cast<int>(more[x]));
+            int ofRow = 0;
+            for (size_t x = 0; x < count; ++x) ofRow += out[x];
+            sums[static_cast<size_t>(band)] += ofRow;
         }
     });
-    for (const size_t place : hidden_) excess_[place] = 0;
+    int64_t all = std::accumulate(sums.begin(), sums.end(), int64_t{0});
+    for (const size_t place : hidden_)
+    {
+        all -= excess_[place];
+        excess_[place] = 0;
+    }
+    const double seen = static_cast<double>(columns_) * rows_ - static_cast<double>(hidden_.size());
+    return static_cast<double>(all) / (std::max(1.0, seen) * kExcessUnit);
 }
 
 // The light of a streak is a little wider than one cell and seldom in the middle of it. So each
@@ -472,7 +494,10 @@ void FaintStreakSearch::follow(const Triple& triple, std::vector<FaintStreak>& f
     auto open = std::find_if(open_.begin(), open_.end(), [&](const Open& other) { return goesOn(other, triple); });
     if (open == open_.end())
     {
-        open = open_.insert(open_.end(), Open{{++found_, {}, 0, 0}, row_[0].begin, {}});
+        open = open_.insert(open_.end(), Open{{}, row_[0].begin, {}});
+        open->streak.id = ++found_;
+        open->streak.cellPixels = settings_.cellPixels;
+        open->streak.timestampKnown = row_[0].timestampKnown;
         for (size_t i = 0; i < 2; ++i) open->streak.places.push_back(placeOf(*triple.peaks[i], row_[i]));
     }
     // The strongest place of each picture comes first and stays.
@@ -481,6 +506,7 @@ void FaintStreakSearch::follow(const Triple& triple, std::vector<FaintStreak>& f
     streak.places.push_back(placeOf(*triple.peaks[2], row_[2]));
     open->last = row_[2].begin;
     streak.sigma = std::max(streak.sigma, static_cast<double>(triple.sigma));
+    streak.testFrames = std::any_of(row_.begin(), row_.end(), [](const Picture& picture) { return picture.testFrames; }) || streak.testFrames;
     const StreakPlace &first = streak.places.front(), &last = streak.places.back();
     streak.pixelsPerSecond = std::hypot(last.x - first.x, last.y - first.y) / seconds(open->last - open->first);
     finds.push_back(streak);

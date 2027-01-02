@@ -11,18 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <new>
 #include <utility>
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#endif
 
 namespace {
 
@@ -83,15 +72,12 @@ std::vector<FaintFind::Reading> readingsAround(const FaintFlash& flash)
 
 } // namespace
 
-FaintFlashWatch::FaintFlashWatch() : thread_([this](std::stop_token stop) { run(stop); }) {}
+FaintFlashWatch::FaintFlashWatch() : thread_([this] { stopSearching("Not enough memory for the faint search."); }) {}
 
 FaintFlashWatch::~FaintFlashWatch()
 {
     finish("the program closed");
     waitIdle();
-    thread_.request_stop();
-    wake_.notify_all();
-    thread_.join();
 }
 
 void FaintFlashWatch::start(const QString& watchFolder, const FaintSearchSettings& settings, uint64_t diskReserveBytes)
@@ -106,7 +92,7 @@ void FaintFlashWatch::start(const QString& watchFolder, const FaintSearchSetting
     clipRequests_.clear();
     moonX_ = moonY_ = referenceX_ = referenceY_ = 0;
     asked_ = settings;
-    enqueue(Begin{status_.folder, settings, diskReserveBytes});
+    thread_.add([this, folder = status_.folder, settings, diskReserveBytes] { begin(folder, settings, diskReserveBytes); });
 }
 
 void FaintFlashWatch::leaveOut(const DetectionSettings& settings)
@@ -117,7 +103,7 @@ void FaintFlashWatch::leaveOut(const DetectionSettings& settings)
     asked_.mask = settings.mask;
     asked_.ignoreAboveShare = settings.ignoreAboveShare;
     asked_.ignoreMarginPixels = settings.ignoreMarginPixels;
-    enqueue(LeftOut{asked_});
+    thread_.add([this, asked = asked_] { changeLeftOut(asked); });
 }
 
 void FaintFlashWatch::offer(const FramePtr& frame, const FrameShift& shift)
@@ -137,25 +123,17 @@ void FaintFlashWatch::offer(const FramePtr& frame, const FrameShift& shift)
         moonX_ = referenceX_ + shift.dx;
         moonY_ = referenceY_ + shift.dy;
     }
-    if (frame->replayed)
-    {
-        idle_.wait(lock, [this] { return framesWaiting_ < kWaiting || !searching_; });
-        if (!searching_) return;
-    }
-    if (framesWaiting_ >= kWaiting)
-    {
-        ++status_.skipped;
-        return;
-    }
-    ++framesWaiting_;
-    enqueue(Offered{frame, moonX_, moonY_});
+    auto job = [this, moonX = moonX_, moonY = moonY_](const FramePtr& f) { search(f, moonX, moonY); };
+    lock.unlock(); // The search takes it, and a played recording waits for the search.
+    if (thread_.offer(frame, kWaiting, std::move(job))) return;
+    lock.lock();
+    ++status_.skipped;
 }
 
 void FaintFlashWatch::interrupted()
 {
     std::lock_guard lock(mutex_);
-    if (!searching_ || (!queue_.empty() && std::holds_alternative<Interrupted>(queue_.back().item))) return;
-    enqueue(Interrupted{});
+    if (searching_) thread_.addInterruption([this] { decideAndRestart(); });
 }
 
 std::vector<FaintFind> FaintFlashWatch::takeClipRequests()
@@ -164,10 +142,9 @@ std::vector<FaintFind> FaintFlashWatch::takeClipRequests()
     return finishQueued_ ? std::vector<FaintFind>{} : std::exchange(clipRequests_, {});
 }
 
-void FaintFlashWatch::clipAnswered(int id, const FaintClipAnswer& answer)
+void FaintFlashWatch::clipAnswered(int id, const FaintClipAnswer& given)
 {
-    std::lock_guard lock(mutex_);
-    enqueue(Answered{id, answer});
+    thread_.add([this, id, clip = given] { answer(id, clip); });
 }
 
 void FaintFlashWatch::finish(const QString& reason)
@@ -176,17 +153,7 @@ void FaintFlashWatch::finish(const QString& reason)
     if (!status_.active || finishQueued_) return;
     searching_ = false;
     finishQueued_ = true;
-    enqueue(Finish{reason});
-}
-
-bool FaintFlashWatch::waitIdle(std::optional<std::chrono::milliseconds> limit)
-{
-    std::unique_lock lock(mutex_);
-    // The next watch may queue its frames meanwhile, without a pause.
-    const auto idle = [this, last = queued_] { return done_ >= last || (queue_.empty() && !busy_); };
-    if (limit) return idle_.wait_for(lock, *limit, idle);
-    idle_.wait(lock, idle);
-    return true;
+    thread_.add([this, reason] { end(reason); });
 }
 
 bool FaintFlashWatch::searching() const
@@ -201,110 +168,61 @@ void FaintFlashWatch::advise(const QString& advice)
     status_.advice = QStringList{status_.advice, advice}.join(' ').trimmed();
 }
 
-void FaintFlashWatch::enqueue(Item item)
-{
-    queue_.push_back({++queued_, std::move(item)});
-    wake_.notify_all();
-}
-
 FaintFlashWatch::Status FaintFlashWatch::status() const
 {
     std::lock_guard lock(mutex_);
     return status_;
 }
 
-void FaintFlashWatch::run(std::stop_token stop)
+void FaintFlashWatch::begin(const QString& folder, const FaintSearchSettings& settings, uint64_t diskReserveBytes)
 {
-#ifdef _WIN32
-    // The camera, the live detection and the disk come first.
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
-#endif
-    for (;;)
-    {
-        Item item;
-        uint64_t number = 0;
-        {
-            std::unique_lock lock(mutex_);
-            if (!wake_.wait(lock, stop, [this] { return !queue_.empty(); })) return;
-            number = queue_.front().number;
-            item = std::move(queue_.front().item);
-            queue_.pop_front();
-            if (std::holds_alternative<Offered>(item)) --framesWaiting_;
-            busy_ = true;
-        }
-        try
-        {
-            if (const auto* job = std::get_if<Begin>(&item)) begin(*job);
-            else if (auto* offered = std::get_if<Offered>(&item))
-            {
-                search(*offered);
-                offered->frame.reset(); // Return the source buffer before signalling idle.
-            }
-            else if (std::holds_alternative<Interrupted>(item))
-            {
-                if (search_)
-                {
-                    take(search_->finish());
-                    search_->restart();
-                }
-            }
-            else if (const auto* change = std::get_if<LeftOut>(&item))
-            {
-                settings_ = change->settings;
-                leftOutChanged_ = true;
-                if (search_) search_->leaveOut(settings_.mask, settings_.ignoreAboveShare, settings_.ignoreMarginPixels);
-            }
-            else if (const auto* answered = std::get_if<Answered>(&item)) answer(*answered);
-            else end(std::get<Finish>(item).reason);
-        }
-        catch (const std::bad_alloc&)
-        {
-            stopSearching("Not enough memory for the faint search.");
-        }
-        {
-            std::lock_guard lock(mutex_);
-            busy_ = false;
-            done_ = number;
-        }
-        idle_.notify_all();
-    }
-}
-
-void FaintFlashWatch::begin(const Begin& job)
-{
-    folder_ = job.folder;
-    diskReserveBytes_ = job.diskReserveBytes;
-    settings_ = job.settings;
-    leftOutChanged_ = false;
+    folder_ = folder;
+    diskReserveBytes_ = diskReserveBytes;
+    settings_ = settings;
+    stopped_ = leftOutChanged_ = false;
     found_ = 0;
     unanswered_.clear();
-    search_.emplace(job.settings);
+    search_.emplace(settings);
     if (!ensureOutputFolder(folder_)) { stopSearching("Could not create " + folder_); return; }
     const QString head = QString("# SeleneWatch faint search (Feature-100): possible flashes, also those too faint for the live detection.\n"
         "# Each find has a clip of the whole picture, like every other flash. Most finds are noise until a second telescope confirms one.\n"
         "software: SeleneWatch %1\nmin_score: %2\npoint_width_px: %3\nignore_above: %4\nignore_margin_px: %5\n")
-        .arg(QStringLiteral(SELENEWATCH_VERSION)).arg(job.settings.minScore, 0, 'g', 4).arg(job.settings.pointWidthPixels, 0, 'f', 2)
-        .arg(job.settings.ignoreAboveShare, 0, 'g', 4).arg(job.settings.ignoreMarginPixels);
+        .arg(QStringLiteral(SELENEWATCH_VERSION)).arg(settings.minScore, 0, 'g', 4).arg(settings.pointWidthPixels, 0, 'f', 2)
+        .arg(settings.ignoreAboveShare, 0, 'g', 4).arg(settings.ignoreMarginPixels);
     if (!appendLine(QDir(folder_).filePath("faint.txt"), head)) stopSearching("Could not write faint.txt.");
 }
 
-void FaintFlashWatch::search(const Offered& offered)
+void FaintFlashWatch::changeLeftOut(const FaintSearchSettings& settings)
+{
+    settings_ = settings;
+    leftOutChanged_ = true;
+    if (search_) search_->leaveOut(settings_.mask, settings_.ignoreAboveShare, settings_.ignoreMarginPixels);
+}
+
+void FaintFlashWatch::decideAndRestart()
 {
     if (!search_) return;
-    if (!FaintFlashSearch::supports(*offered.frame))
+    take(search_->finish());
+    search_->restart();
+}
+
+void FaintFlashWatch::search(const FramePtr& frame, double moonX, double moonY)
+{
+    if (!search_ || stopped_) return;
+    if (!FaintFlashSearch::supports(*frame))
     {
         stopSearching("The faint search needs a mono camera and a picture of at least 192 x 192 pixels.");
         return;
     }
     if (std::exchange(leftOutChanged_, false)
         && !appendLine(QDir(folder_).filePath("faint.txt"), QString("%1 left_out_changed first_frame=%2 ignore_above=%3 ignore_margin_px=%4 mask_shapes=%5\n")
-            .arg(captureUtcText(offered.frame->timestamp, offered.frame->timestampKnown)).arg(offered.frame->frameIndex)
+            .arg(captureUtcText(frame->timestamp, frame->timestampKnown)).arg(frame->frameIndex)
             .arg(settings_.ignoreAboveShare, 0, 'g', 4).arg(settings_.ignoreMarginPixels).arg(settings_.mask.count())))
     {
         stopSearching("Could not write faint.txt.");
         return;
     }
-    const std::vector<FaintFlash> decided = search_->add(offered.frame, offered.moonX, offered.moonY);
+    const std::vector<FaintFlash> decided = search_->add(frame, moonX, moonY);
     {
         std::lock_guard lock(mutex_);
         status_.searched = search_->counts().searched;
@@ -366,14 +284,13 @@ void FaintFlashWatch::write(const std::vector<std::pair<int, const FaintFlash*>>
     }
 }
 
-void FaintFlashWatch::answer(const Answered& answered)
+void FaintFlashWatch::answer(int id, const FaintClipAnswer& clip)
 {
-    if (std::erase(unanswered_, answered.id) == 0) return;
+    if (std::erase(unanswered_, id) == 0) return;
     using Result = FaintClipAnswer::Result;
-    const FaintClipAnswer& clip = answered.answer;
     if (clip.result == Result::Gone)
     {
-        withoutClip(answered.id, "left_memory");
+        withoutClip(id, "left_memory");
         return;
     }
     if (clip.result == Result::Own)
@@ -382,7 +299,7 @@ void FaintFlashWatch::answer(const Answered& answered)
         ++status_.clips;
     }
     appendLine(QDir(folder_).filePath("faint.txt"), QString("%1 clip id=%2 result=%3 clip_frame=%4 clip_time=%5\n")
-        .arg(utcText(std::chrono::system_clock::now()), idText(answered.id),
+        .arg(utcText(std::chrono::system_clock::now()), idText(id),
             clip.result == Result::Own ? "own" : clip.result == Result::Joined ? "joined" : "held")
         .arg(clip.clipFrame).arg(captureUtcText(clip.clipTime, clip.clipTimeKnown)));
 }
@@ -426,9 +343,11 @@ void FaintFlashWatch::end(const QString& reason)
 
 void FaintFlashWatch::stopSearching(const QString& problem)
 {
-    std::lock_guard lock(mutex_);
-    searching_ = false;
-    framesWaiting_ = 0;
-    std::erase_if(queue_, [](const Queued& queued) { return std::holds_alternative<Offered>(queued.item); });
-    if (status_.problem.isEmpty()) status_.problem = problem;
+    stopped_ = true;
+    {
+        std::lock_guard lock(mutex_);
+        searching_ = false;
+        if (status_.problem.isEmpty()) status_.problem = problem;
+    }
+    thread_.dropFrames();
 }

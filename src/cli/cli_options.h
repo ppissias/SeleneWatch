@@ -43,7 +43,7 @@ struct CliOptions
     bool keepEmpty{false};
     bool resume{false};
     bool noLunarSolve{false};
-    bool faintSearch{false}; // Feature-105: list flashes too faint for the detector.
+    bool faintSearch{false}; // Feature-105, Feature-148: list flashes or meteors too faint for the detector.
     std::optional<double> pointWidthPixels; // Feature-105: width of a point of light in the recordings.
     bool noWarmup{false};
     double fallbackFps{30.0};

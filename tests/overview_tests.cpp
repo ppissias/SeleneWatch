@@ -505,6 +505,23 @@ void OverviewTest::mixedClipDrawsSecondaryFaintMarks()
     QCOMPARE(names({live, wide, second}), QStringList({"1", "3"}));
     QCOMPARE(names({faintFind, otherFind}), QStringList({"F016", "F017"}));
 
+    // Feature-148: a find of the search for faint meteors, with a mark at each end of its way.
+    TriggerPoint meteor = faintFind;
+    meteor.change = TriggerPoint::Change::Streak;
+    meteor.faintId = 3;
+    meteor.path.from = QPointF(95, 65);
+    meteor.path.to = QPointF(40, 80);
+    OverviewRequest withMeteor = request;
+    withMeteor.triggers = {live, meteor};
+    const ClipOverview both = makeClipOverview(frames, withMeteor);
+    QCOMPARE(both.markNames, QStringList({"", "M003"}));
+    QVERIFY(faintMarkNear(both.image, QPoint(40 * 5, 80 * 5), 30));
+    // The detector's own path of the same light is marked already.
+    StreakTrace trace;
+    trace.points = {{.frameIndex = 39, .place = QPoint(90, 66), .detected = true}, {.frameIndex = 41, .place = QPoint(45, 79), .detected = true}};
+    withMeteor.traces = {trace};
+    QCOMPARE(makeClipOverview(frames, withMeteor).markNames, QStringList({""}));
+
     // Faint-only clip keeps the standard yellow mark.
     request.triggers.resize(1);
     const ClipOverview faintOnly = makeClipOverview(frames, request);

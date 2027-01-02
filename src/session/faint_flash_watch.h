@@ -3,19 +3,16 @@
 #include "capture/event_clip.h"
 #include "detection/faint_flash_search.h"
 #include "detection/flash_detector.h"
+#include "session/search_thread.h"
 
 #include <QtCore/QString>
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <mutex>
 #include <optional>
-#include <thread>
 #include <utility>
-#include <variant>
 #include <vector>
 
 // Feature-100: the faint search beside the watch for flashes.
@@ -33,11 +30,9 @@
 // writes, so that a slow disk does not cost the clip. faint.txt says what
 // became of each request.
 //
-// A camera's thread offers frames and never waits: at most kWaiting shared
-// frames wait. A frame that finds them all taken is skipped and counted. The
-// playback of a recording does wait, so that every frame is searched. One
-// search per watch folder: it spans the watch's automatic restarts and ends
-// when the folder closes.
+// At most kWaiting shared frames wait for the search (SearchThread). A frame
+// that finds them all taken is skipped and counted. One search per watch folder:
+// it spans the watch's automatic restarts and ends when the folder closes.
 class FaintFlashWatch
 {
 public:
@@ -76,9 +71,8 @@ public:
     void clipAnswered(int id, const FaintClipAnswer& answer);
     // Any thread. No more frames; the worker decides about the last spots and writes the counts.
     void finish(const QString& reason);
-    // Waits until everything offered so far is searched and written. Only while
-    // no camera frame can wait for it, or with a limit. False when that has passed.
-    bool waitIdle(std::optional<std::chrono::milliseconds> limit = std::nullopt);
+    // Waits until everything offered so far is searched and written, as SearchThread does.
+    bool waitIdle(std::optional<std::chrono::milliseconds> limit = std::nullopt) { return thread_.waitIdle(limit); }
     [[nodiscard]] Status status() const;
     // Whether frames are searched now: not after a problem, for example a colour camera.
     [[nodiscard]] bool searching() const;
@@ -95,44 +89,20 @@ public:
     static constexpr size_t kLookBack = FaintFlashSearch::kDecisionFrames + kWaiting + 2;
 
 private:
-    struct Begin
-    {
-        QString folder;
-        FaintSearchSettings settings;
-        uint64_t diskReserveBytes;
-    };
-    // A frame, and how far the Moon has moved in it since the watch began, in sensor pixels.
-    struct Offered
-    {
-        FramePtr frame;
-        double moonX, moonY;
-    };
-    struct Interrupted {};
-    struct LeftOut { FaintSearchSettings settings; };
-    struct Answered { int id; FaintClipAnswer answer; };
-    struct Finish { QString reason; };
-    using Item = std::variant<Begin, Offered, Interrupted, LeftOut, Answered, Finish>;
-
-    void run(std::stop_token stop);
-    // Worker thread.
-    void begin(const Begin& job);
-    void search(const Offered& offered);
+    // All of these on the search's thread.
+    void begin(const QString& folder, const FaintSearchSettings& settings, uint64_t diskReserveBytes);
+    void changeLeftOut(const FaintSearchSettings& settings);
+    // moonX, moonY: how far the Moon has moved in the frame since the watch began, in sensor pixels.
+    void search(const FramePtr& frame, double moonX, double moonY);
+    void decideAndRestart();
     void take(const std::vector<FaintFlash>& decided);
     void write(const std::vector<std::pair<int, const FaintFlash*>>& finds);
-    void answer(const Answered& answered);
+    void answer(int id, const FaintClipAnswer& clip);
     void withoutClip(int id, const QString& reason);
     void end(const QString& reason);
     void stopSearching(const QString& problem);
 
     mutable std::mutex mutex_;
-    std::condition_variable_any wake_;
-    std::condition_variable idle_;
-    void enqueue(Item item); // With mutex_ held.
-    struct Queued { uint64_t number; Item item; };
-    std::deque<Queued> queue_;
-    uint64_t queued_{0}, done_{0}; // The numbers of the last item queued and of the last one done.
-    size_t framesWaiting_{0};
-    bool busy_{false};
     bool searching_{false};
     bool finishQueued_{false};
     FaintSearchSettings asked_;            // With what is left out now.
@@ -142,8 +112,9 @@ private:
     Status status_;
     std::atomic<std::chrono::milliseconds> writeDelay_{};
 
-    // Worker thread only.
+    // The search's thread only.
     std::optional<FaintFlashSearch> search_;
+    bool stopped_{false};        // By a problem. Nothing more is searched.
     FaintSearchSettings settings_;
     bool leftOutChanged_{false}; // The next frame searched is the first with it.
     QString folder_;
@@ -151,5 +122,5 @@ private:
     int found_{0};
     std::vector<int> unanswered_; // The finds whose request has no answer yet.
 
-    std::jthread thread_;
+    SearchThread thread_; // Last, so that it ends before what it works on.
 };

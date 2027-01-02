@@ -640,6 +640,7 @@ What both share:
    - **Change…** beside **Ends**: tick **At dawn**.
    - Tick **Follow the sky's brightness** and set its exposure and gain limits.
    - For a meteor watch, consider **Only keep meteors**. Read [what the filter removes](#only-keep-meteors) before switching it on.
+   - To catch fainter meteors too, tick [Faint meteors (experimental)](#faint-meteors-experimental).
    - In full darkness, open [Measure](#17-measure) and draw around clear sky. Aim for a median of 8–30%. The brightness follower uses the whole unmasked sky independently.
    - **Time-lapse while monitoring** (slow and faint watch only): keeps one frame every 30 seconds (or what you choose) as a lossless image, and builds a video of the night as it goes, ready when Monitoring stops.
 6. Press **Start monitoring**. It runs until dawn, then stops by itself.
@@ -654,6 +655,32 @@ SeleneWatch saves the clip first. It checks for rapid motion in at least two con
 **The filter permanently removes the clip's original SER video unless it finds a likely meteor.** Hits on a single frame, twinkling stars, lights that were already there, slow crossings such as aircraft, and everything else without fast motion lose their video. The nightly report lists these clips and the reasons under **Filtered clips and reasons**. You still have the previews, measurements and candidate log. The previews cannot restore the original video.
 
 Clips that could not be checked keep their video: those with missing frames, a clip cut off when Monitoring stops, and a brightening of a large part of the sky, which can be a fireball or lightning. Manual saves, marked tests and continuous recordings are protected. A fast object can be an insect or aircraft. A real meteor can be lost if it appears on only one frame, is very faint, or moves slowly across your view. After your first nights with the filter, check **Filtered clips and reasons** in the report to see how it handles your camera.
+
+A clip of the [search for faint meteors](#faint-meteors-experimental) always keeps its video.
+
+### Faint meteors (experimental)
+
+A meteor draws its light out into a thin line. When the meteor is faint, no single pixel of the line is bright enough for the detector. This search adds up the light along short lines in every direction, and looks for a light that moves on by the same step on three pictures in a row. So it finds meteors that the detector does not see at all.
+
+**It is off at first.** In **Fast sky events**, tick **Faint meteors (experimental)** before you start monitoring. SeleneWatch remembers the choice. The detector goes on exactly as before, and a meteor that both of them see is saved once.
+
+**What you get.** Each find gets a clip like every other event. Its event is in the group **Moving** and says *found only by the search for faint meteors*, or, when the detector saw something too, what each of them saw. The overview marks where the light was first seen and where it was last seen (**end**), unless the detector's own path of it is marked there already. In `03_diff_annotated.png` you see its whole path at once: the brightest that each pixel was while the light passed. `event.txt` lists every place with its frames. The nightly report has a section **Faint meteors**: how many lights were found, for how long the search was able to find one, and how many frames it had to leave out. All finds are also in `faint_meteors.txt`.
+
+**While it runs,** one line under the box says how it is going:
+
+| It says | What it means |
+| --- | --- |
+| **Every frame is searched** | All is well. |
+| **At 60 frames a second, 2 are added together** | Your camera is faster than the search needs. It works, but one longer exposure shows more than two short ones added together. 33 ms gives about 30 frames a second. |
+| **It looks less finely** | The computer needs the time. The faintest and fastest meteors may be missed. |
+| **12% of the frames are not searched** | The computer is too slow for this picture size. Use a smaller camera area or a longer exposure. No frame is lost for the clips or the detector: only this search leaves frames out. |
+| **Not searched. The camera gives 5 frames a second** | With fewer than 15 frames a second, a short meteor is not on three pictures. Use a shorter exposure. |
+
+**What it does not find:** a meteor that is on one or two frames only, and very slow ones. The detector is better for both.
+
+**Expect something else now and then.** An insect, a bird or an aircraft moves evenly too, and light near the ground can flicker in a row. Mask the roofs and lamps. When the whole sky lights up at once, as with lightning, the search waits until it is over.
+
+**What was measured.** On 296 clips saved with one 8 mm lens, the search found all 65 lights with a path that SeleneWatch already knew, and 18 meteors that nobody had noticed before. There was one false find in 51 minutes. How many false ones a whole night brings is not known yet.
 
 ### What it looks like
 
@@ -691,6 +718,7 @@ Clips that could not be checked keep their video: those with missing frames, a c
 | --- | --- | --- |
 | **Watching** | The fast or the slow sky watch | — |
 | **Only keep meteors** | Fast sky only. Remove the SER of every clip that was checked and shows no likely meteor | Off |
+| **Faint meteors (experimental)** | Fast sky only. Also [look for meteors too faint for the detector](#faint-meteors-experimental), and save a clip of each | Off |
 | **Sensitivity K** | How far above its own noise a pixel must rise | 6 |
 | **Minimum / Maximum patch**, **Maximum box / patch** | How large a group of pixels may be, and how long and thin | 8 to 3000 pixels, 30 times |
 | **Large brightening** | The share of the sky that, brightening at once, triggers | 2% |
@@ -1856,6 +1884,7 @@ Light from the Moon passes through moving air and the telescope, so a point of l
             clips/<UTC>/             one clip: see below
             recordings/<UTC>/        recordings made while monitoring
             timelapse/               the slow sky watch's time-lapse
+            faint_meteors.txt        what the search for faint meteors found, and how long it searched (when used)
             faint/                   possible faint flashes: faint.txt with all values and the clip of each, and a picture for each (when used)
     collab/                          collaborative watching logs & offline reports (no videos copied)
         host/host-<UTC>/             Host runs (server.sqlite, server_audit.jsonl, host_session.jsonl, group_report.html, CSV/JSON)
@@ -2182,7 +2211,7 @@ For a JSON config, use numbers for numeric fields and `true` or `false` for swit
 | `--stabilize` / `--no-stabilize` | Moon watches only: turn shift stabilization on or off. It starts on for `flashes` and off for `crossings`. |
 | `--brightening-share`, `--release-seconds`, `--star-drift` | Sky watches only. |
 | `--mask <text-or-file>` | Any watch: camera pixels left out, as shapes of `x,y` corners separated by spaces, shapes separated by `;` (for example `40,20 46,20 46,26 40,26`). |
-| `--faint-search` | `flashes` in full mode only: also list [possible faint flashes](#possible-faint-flashes-experimental) in each recording's report. |
+| `--faint-search` | `flashes` and `sky` in full mode only: also list [possible faint flashes](#possible-faint-flashes-experimental) or [faint meteors](#faint-meteors-experimental) in each recording's report, and save a clip of each. |
 | `--point-width <px>` | `flashes` only, in full mode or with `--auto-tune-patch`: how wide a point of light is in the recording, at half its height, 1 to 50. Used by `--faint-search` and `--auto-tune-patch` (which otherwise assume 5.5) and by the check for sensor hits. |
 | `--no-clip-video` / `--clip-video` | Full mode: leave out, or save (default), the `.ser` video of each clip. See [Evidence without videos](#evidence-without-videos). |
 | `--auto-tune-k` | Measure the noise of each recording first, and scan with a `K` just above it. See [How auto-tune chooses K](#how-auto-tune-chooses-k). |

@@ -336,6 +336,10 @@ MeteorReview classify(const QDir& dir, MemoryBudget budget)
     if (info.value("mode") != "sky" || info.value("complete") != "yes"
         || info.value("contains_test_signal") != "no" || !QFileInfo(dir.filePath("event.ser")).isFile())
         return uncertain("Not a complete, unmarked sky recording");
+    // Feature-148: three pictures in a row show such a light. It may be too faint on any
+    // single frame, so the frames are not asked again.
+    if (std::any_of(clip.triggers.begin(), clip.triggers.end(), [](const QString& t) { return field(" " + t, "kind") == "streak"; }))
+        return {Decision::Likely, "Fast light found by the search for faint meteors"};
     // A clip that goes on from the one before it can start on the frame after
     // its trigger, which is then the last frame of that clip. Nothing is missing.
     const auto framesAfter = info.value("frames_after").toULongLong();

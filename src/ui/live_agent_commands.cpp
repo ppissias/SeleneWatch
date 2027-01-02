@@ -574,20 +574,23 @@ QJsonObject LiveAgent::detect(const QStringList& args)
     QVariantMap fields = detectionFields(before, window_.watch_);
     // What the watch itself decides cannot be chosen.
     for (const char* fixed : {"darkening", "oneFrameSinceFeature49"}) fields.remove(fixed);
-    const bool flashes = window_.watch_ == Watch::MoonFlashes;
+    // Two boxes of the panel that are not the detector's.
+    const bool flashes = window_.watch_ == Watch::MoonFlashes, sky = window_.watch_ == Watch::Sky;
+    const auto isBox = [](const QString& name) { return name == "faintSearch" || name == "faintMeteors"; };
     if (flashes) fields["faintSearch"] = panel.faintSearch();
+    if (sky) fields["faintMeteors"] = panel.faintMeteors();
     const QVariantMap changed = changedFields(args, fields);
 
     QVariantMap all = detectionFields(before, window_.watch_);
     for (auto it = changed.begin(); it != changed.end(); ++it)
-        if (it.key() != "faintSearch") all[it.key()] = it.value();
+        if (!isBox(it.key())) all[it.key()] = it.value();
     DetectionSettings wanted = readDetectionFields(all, window_.watch_);
     wanted.mask = before.mask;
     if (const char* problem = wanted.invalidSetting()) throw Refusal{QString("Nothing was changed: %1.").arg(problem)};
     applyDetection(wanted);
     const QVariantMap now = detectionFields(panel.settings(), window_.watch_);
     for (auto it = changed.begin(); it != changed.end(); ++it)
-        if (it.key() != "faintSearch" && !sameValue(it.value(), now[it.key()]))
+        if (!isBox(it.key()) && !sameValue(it.value(), now[it.key()]))
         {
             const QString limit = shown(now[it.key()]);
             applyDetection(before);
@@ -598,10 +601,16 @@ QJsonObject LiveAgent::detect(const QStringList& args)
         panel.setFaintSearch(changed["faintSearch"].toBool());
         emit panel.faintSearchChanged();
     }
+    if (changed.contains("faintMeteors") && panel.faintMeteors() != changed["faintMeteors"].toBool())
+    {
+        panel.setFaintMeteors(changed["faintMeteors"].toBool());
+        emit panel.faintMeteorsChanged();
+    }
     for (auto it = changed.begin(); it != changed.end(); ++it) record(it.key(), shown(fields[it.key()]), shown(it.value()));
     QJsonObject detection = QJsonObject::fromVariantMap(now);
     for (const char* fixed : {"darkening", "oneFrameSinceFeature49"}) detection.remove(fixed);
     if (flashes) detection["faintSearch"] = panel.faintSearch();
+    if (sky) detection["faintMeteors"] = panel.faintMeteors();
     return {{"detection", detection}};
 }
 

@@ -297,6 +297,8 @@ Session::~Session()
     skyTimelapse_.waitIdle();
     faintWatch_.finish("the program closed");
     faintWatch_.waitIdle();
+    meteorWatch_.finish("the program closed");
+    meteorWatch_.waitIdle();
     recorder_.stop("the program closed");
     recorder_.waitIdle();
     if (clockThread_.joinable()) clockThread_.join();
@@ -347,6 +349,7 @@ void Session::openWatch(QString preparedFolder)
     Watch watch;
     double timelapseSeconds = 0;
     std::optional<FaintSearchSettings> faintSearch;
+    bool faintMeteors = false;
     DetectionSettings initialDetection;
     QString pendingAutoTune;
     {
@@ -361,6 +364,7 @@ void Session::openWatch(QString preparedFolder)
             faintSearch->ignoreMarginPixels = detectionSettings_.ignoreMarginPixels;
             faintSearch->mask = detectionSettings_.mask;
         }
+        faintMeteors = faintMeteors_ && watch_ == Watch::Sky;
         initialDetection = detectionSettings_;
         if (pendingAutoTuneTarget_ == captureSettings_.target && !pendingAutoTune_.isEmpty())
         {
@@ -392,6 +396,11 @@ void Session::openWatch(QString preparedFolder)
         faintWatch_.start(watchFolder_, *faintSearch, captureSettings_.diskReserveBytes);
         writer_.logRecord(utcText(std::chrono::system_clock::now()) + QString(" faint_search_start min_score=%1 point_width_px=%2 folder=faint\n")
             .arg(faintSearch->minScore, 0, 'g', 4).arg(faintSearch->pointWidthPixels, 0, 'f', 2), watchFolder_, "session.txt");
+    }
+    if (newFolder && faintMeteors)
+    {
+        meteorWatch_.start(watchFolder_, initialDetection.mask);
+        writer_.logRecord(utcText(std::chrono::system_clock::now()) + " faint_meteors_start file=faint_meteors.txt\n", watchFolder_, "session.txt");
     }
     recordingKnown_ = false;
 }
@@ -435,6 +444,7 @@ void Session::closeWatch(const QString& reason, bool resume)
     finishing_.store(true);
     skyTimelapse_.finish(reason);
     faintWatch_.finish(reason);
+    meteorWatch_.finish(reason);
     const QString folder = std::exchange(watchFolder_, QString{});
     {
         std::lock_guard lock(lastWatchMutex_);
@@ -445,6 +455,7 @@ void Session::closeWatch(const QString& reason, bool resume)
     // earlier clip outcomes must reach the event writer before finalization.
     recorder_.afterQueued([this, folder, done = notifications_.reportReady] {
         faintWatch_.waitIdle(); // At most a few waiting frames.
+        meteorWatch_.waitIdle();
         const QPointer<QObject> alive(&timeLapseCallbacks_);
         writer_.finishReport(folder, [this, alive, done](QString path, QString error) {
             if (!alive) return;
@@ -548,6 +559,12 @@ void Session::setFaintSearch(bool enabled)
 {
     std::lock_guard lock(requestMutex_);
     faintSearch_ = enabled;
+}
+
+void Session::setFaintMeteors(bool enabled)
+{
+    std::lock_guard lock(requestMutex_);
+    faintMeteors_ = enabled;
 }
 
 void Session::setOutputRoot(const QString& outputRoot)
@@ -1350,6 +1367,8 @@ void Session::applySaveRequests()
                 found(trigger, {clip, trigger.momentFrame}, ago);
             });
     }
+    for (const FaintStreak& streak : meteorWatch_.takeFinds())
+        meteorWatch_.clipAnswered(streak.id, capture_.saveStreak(streak));
 }
 
 void Session::finishClips(const std::string& reason, std::optional<std::chrono::milliseconds> limit)
@@ -1360,6 +1379,7 @@ void Session::finishClips(const std::string& reason, std::optional<std::chrono::
         // Only a few frames wait. When Monitoring ends, the camera still delivers.
         (void)faintWatch_.waitIdle(limit);
     }
+    if (meteorWatch_.searching()) (void)meteorWatch_.waitIdle(limit);
     applySaveRequests();
     capture_.finishPartial(reason);
 }
@@ -1746,6 +1766,7 @@ void Session::resetCapture(bool releaseDetectorBuffers, bool clearLocked)
     capture_.reset(releaseDetectorBuffers);
     resetStabilizer(clearLocked);
     faintWatch_.interrupted();
+    meteorWatch_.interrupted();
 }
 
 void Session::resetStabilizer(bool clearLocked)
@@ -1818,9 +1839,10 @@ void Session::prepareCaptureBudget(const Frame& frame)
         // incoming/spare frames, and bounded sparse work before sharing the
         // rest between the open clip and all writer-held clips.
         const size_t pixels = static_cast<size_t>(frame.width) * frame.height;
-        // Sky can opt in to a second mask and a map of visible reference pixels.
+        // Sky can opt in to a second mask and a map of visible reference pixels, and to the
+        // search for faint meteors, whose cells take 7 bytes a pixel.
         // Moon crossings also track the age of newly exposed reference pixels.
-        const size_t bytesPerPixel = captureSettings_.target == Target::Sky ? 34
+        const size_t bytesPerPixel = captureSettings_.target == Target::Sky ? 41
             : captureSettings_.target == Target::Moon ? 33 : 32;
         const size_t sized = pixels * bytesPerPixel + frame.data.capacity() * 5 + size_t{4} * 1024 * 1024;
         const size_t working = std::max(captureSettings_.memoryBytes / 5, sized);
@@ -1976,9 +1998,14 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
     if (monitoring)
     {
         faintWatch_.leaveOut(settings);
-        if (!settling) faintWatch_.offer(published, shift);
+        meteorWatch_.leaveOut(settings.mask);
+        if (!settling)
+        {
+            faintWatch_.offer(published, shift);
+            meteorWatch_.offer(published);
+        }
     }
-    capture_.setLookBack(monitoring ? faintSearchLookBack() : 0);
+    capture_.setLookBack(monitoring ? std::max(faintSearchLookBack(), meteorWatch_.lookBack()) : 0);
     lastFrameTime_ = published->intervalTime();
     if (monitoring && stabilizeNow)
     {

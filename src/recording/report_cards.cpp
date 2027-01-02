@@ -192,7 +192,10 @@ QString viewOf(const Clip& clip, qsizetype i, bool movingEvent)
     return movingEvent ? "moving" : "other";
 }
 
-bool isFaint(const QString& trigger) { return field(" " + trigger, "kind") == "faint"; }
+// A find of the faint search for flashes, or of the search for faint meteors (Feature-148).
+bool isStreak(const QString& trigger) { return field(" " + trigger, "kind") == "streak"; }
+bool isFaint(const QString& trigger) { return field(" " + trigger, "kind") == "faint" || isStreak(trigger); }
+QString findId(const QString& trigger) { return field(" " + trigger, isStreak(trigger) ? "streak_id" : "faint_id"); }
 
 // An event is in every view one of its flash triggers is in, and in the faint
 // search's when it holds one of its finds (Feature-104).
@@ -260,7 +263,7 @@ QStringList verdictLines(const QList<Clip>& clips, const Event& event)
     return lines;
 }
 
-// The clip's triggers without the finds of the faint search.
+// The clip's triggers without the finds of the faint searches.
 qsizetype triggersOf(const Clip& clip)
 {
     return clip.triggers.size() - std::count_if(clip.triggers.begin(), clip.triggers.end(), isFaint);
@@ -275,9 +278,9 @@ void linkFaintFinds(const QDir& root, Gallery& gallery)
     QSet<QString> directIds;
     for (qsizetype c = 0; c < gallery.clips.size(); ++c)
         for (const QString& trigger : gallery.clips[c].triggers)
-            if (isFaint(trigger))
+            if (isFaint(trigger) && !isStreak(trigger))
             {
-                const QString id = field(" " + trigger, "faint_id");
+                const QString id = findId(trigger);
                 clipOf[id] = c;
                 directIds.insert(id);
             }
@@ -309,6 +312,11 @@ void linkFaintFinds(const QDir& root, Gallery& gallery)
             if (!directIds.contains(find.key())) event.heldFaintIds.insert(find.key());
             if (event.description.group != ClipGroup::Faint && !event.tags.contains("faint search")) event.tags << "faint search";
         }
+    for (Event& event : gallery.events)
+        if (std::any_of(event.clips.begin(), event.clips.end(), [&](size_t c) {
+                const QStringList& triggers = gallery.clips[static_cast<qsizetype>(c)].triggers;
+                return std::any_of(triggers.begin(), triggers.end(), isStreak);
+            })) event.tags << "faint meteor search";
 }
 
 // Feature-92: lines of triggers across the watch. Each trigger on one takes
@@ -1066,7 +1074,7 @@ QString triggerSummary(const Assets& assets, const Clip& clip)
     {
         const QString line = " " + t;
         strongest = std::max(strongest, field(line, "peak_sigma").toDouble());
-        bestScore = std::max(bestScore, field(line, "faint_score").toDouble());
+        bestScore = std::max(bestScore, field(line, isStreak(t) ? "streak_sigma" : "faint_score").toDouble());
         if (isFaint(t)) ++faintCount;
         else
         {
@@ -1089,7 +1097,9 @@ QString triggerSummary(const Assets& assets, const Clip& clip)
         const QString label = liveCount > 0
             ? plural(faintCount, "separate faint find", "separate faint finds")
             : plural(faintCount, "faint find", "faint finds");
-        parts << label + (faintCount > 1 ? ", best score " : ", score ") + QString::number(bestScore, 'f', 1);
+        if (std::any_of(clip.triggers.begin(), clip.triggers.end(), isStreak))
+            parts << label + (faintCount > 1 ? ", best " : ", ") + QString::number(bestScore, 'f', 1) + " σ in three pictures together";
+        else parts << label + (faintCount > 1 ? ", best score " : ", score ") + QString::number(bestScore, 'f', 1);
     }
     return parts.join(" · ");
 }
@@ -1120,6 +1130,14 @@ QString triggerText(const Clip& clip, qsizetype i)
     }
     if (const auto offset = field(line, "relative_s"); !offset.isEmpty()) out += h(" (+" + offset + " s)");
     if (field(line, "timing_estimated") == "yes") out += " (estimated)";
+    if (isStreak(clip.triggers[i]))
+    {
+        const int together = field(line, "streak_frames_together").toInt();
+        return out + " · found by the search for faint meteors · " + h(field(line, "streak_sigma")) + " σ in three pictures together · on "
+            + h(field(line, "streak_pictures")) + " pictures" + (together > 1 ? QString(" of %1 frames each").arg(together) : QString()) + " over "
+            + QString::number(field(line, "streak_seconds").toDouble(), 'f', 3) + " s · from " + h(field(line, "streak_from")) + " to "
+            + h(field(line, "streak_to")) + " at " + QString::number(field(line, "streak_px_s").toDouble(), 'f', 0) + " px/s";
+    }
     if (isFaint(clip.triggers[i]))
         return out + " · found by the faint search · score " + h(field(line, "faint_score")) + " · " + h(field(line, "faint_height_adu"))
             + " ADU above a background of " + h(field(line, "faint_background_adu")) + " · " + h(field(line, "faint_width_px"))
@@ -1305,12 +1323,13 @@ void writeFrameBlocks(QTextStream& out, const Assets& assets, const Clip& clip,
         for (const qsizetype i : members)
         {
             const bool faint = isFaint(clip.triggers[i]);
-            const QString faintId = faint ? field(" " + clip.triggers[i], "faint_id") : QString();
+            const bool streak = isStreak(clip.triggers[i]);
+            const QString faintId = faint ? findId(clip.triggers[i]) : QString();
             out << "<div class='trig'><div class='tnum'>" << (faint
-                    ? "Faint find " + faintId : "Trigger " + QString::number(i + 1))
+                    ? (streak ? "Faint meteor " : "Faint find ") + faintId : "Trigger " + QString::number(i + 1))
                 << "</div><div class='ttext'>"
                 << triggerText(clip, i) << "</div>"
-                << (faint ? faintStripHtml(assets, faintId) : QString())
+                << (faint && !streak ? faintStripHtml(assets, faintId) : QString())
                 << analysisPanel(assets, clip, i) << "</div>";
         }
         out << "</div></div>";
@@ -1369,9 +1388,10 @@ void writeClipSections(QTextStream& out, const Assets& assets, const Clip& clip,
         out << "</details>";
 
         QStringList ids;
-        for (const qsizetype i : faintIndices) ids << field(" " + clip.triggers[i], "faint_id");
+        for (const qsizetype i : faintIndices) ids << findId(clip.triggers[i]);
         ids.removeAll(QString());
-        out << "<details class='sec'><summary>Also found in this clip by the faint search (" << faintIndices.size() << ")"
+        out << "<details class='sec'><summary>Also found in this clip by the "
+            << (isStreak(clip.triggers[faintIndices.front()]) ? "search for faint meteors" : "faint search") << " (" << faintIndices.size() << ")"
             << (ids.isEmpty() ? QString() : ": " + h(ids.join(", "))) << "</summary>";
         QList<QPair<QString, QList<qsizetype>>> faintOnlyFrames;
         for (const auto& entry : faintFrames)

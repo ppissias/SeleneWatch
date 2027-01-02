@@ -17,7 +17,7 @@ int framesFollowed(const std::vector<FramePatches>& patches, const ClipTrigger& 
 bool fromFaintSearchOnly(const EventClip& clip)
 {
     return !clip.triggers.empty() && std::all_of(clip.triggers.begin(), clip.triggers.end(),
-        [](const ClipTrigger& trigger) { return trigger.kind == TriggerKind::Faint; });
+        [](const ClipTrigger& trigger) { return trigger.kind == TriggerKind::Faint || trigger.kind == TriggerKind::Streak; });
 }
 
 namespace {
@@ -36,6 +36,19 @@ bool caughtAsWell(const ClipTrigger& trigger, const FaintFind& find)
     return trigger.kind == TriggerKind::Automatic && sameMoment(trigger.triggerTime - find.timestamp, find)
         && find.x >= trigger.boxX - beside && find.x < trigger.boxX + trigger.boxWidth + beside
         && find.y >= trigger.boxY - beside && find.y < trigger.boxY + trigger.boxHeight + beside;
+}
+
+// A find's place as the trigger's peak, in the middle of its box.
+void setSquare(ClipTrigger& trigger, std::pair<long, long> place, long half, const Frame& frame)
+{
+    const auto [x, y] = place;
+    half = std::max(1L, half);
+    trigger.peakX = static_cast<int>(x);
+    trigger.peakY = static_cast<int>(y);
+    trigger.boxX = static_cast<int>(std::max(0L, x - half));
+    trigger.boxY = static_cast<int>(std::max(0L, y - half));
+    trigger.boxWidth = static_cast<int>(std::min<long>(frame.width - 1, x + half)) - trigger.boxX + 1;
+    trigger.boxHeight = static_cast<int>(std::min<long>(frame.height - 1, y + half)) - trigger.boxY + 1;
 }
 
 } // namespace
@@ -311,10 +324,39 @@ FaintClipAnswer EventCapture::saveFaint(const FaintFind& find)
     for (const EndedClip& ended : endedClips_)
         if (std::any_of(ended.triggers.begin(), ended.triggers.end(), caught))
             return faintClipAnswer(FaintClipAnswer::Result::Held, ended.triggers.front(), ended.number);
+    return saveAt(find.frameIndex, find.timestamp, [&](const Frame& frame) { return faintTrigger(find, frame); });
+}
 
-    const auto itsFrame = [&find](const FramePtr& frame) {
-        return frame->frameIndex == find.frameIndex && frame->timestamp == find.timestamp;
+FaintClipAnswer EventCapture::saveStreak(const FaintStreak& streak)
+{
+    if (!monitoring_) return {};
+    const auto isSame = [&streak](const ClipTrigger& trigger) { return trigger.kind == TriggerKind::Streak && trigger.streak.id == streak.id; };
+    // The clip goes on as long as the light does, as with a light that the detector follows.
+    const auto goOn = [&] {
+        if (endOfClip()) return;
+        for (const FramePtr& frame : clip_.frames)
+            if (frame->frameIndex == streak.places.back().lastFrame) lastFiringTime_ = std::max(lastFiringTime_, frame->intervalTime());
     };
+    if (collecting_)
+        if (const auto known = std::find_if(clip_.triggers.begin(), clip_.triggers.end(), isSame); known != clip_.triggers.end())
+        {
+            known->streak = streak;
+            goOn();
+            return faintClipAnswer(FaintClipAnswer::Result::Joined, clip_.triggers.front(), clip_.number);
+        }
+    for (const EndedClip& ended : endedClips_)
+        if (std::any_of(ended.triggers.begin(), ended.triggers.end(), isSame))
+            return faintClipAnswer(FaintClipAnswer::Result::Held, ended.triggers.front(), ended.number);
+    const StreakPlace& first = streak.places.front();
+    const FaintClipAnswer answer = saveAt(first.firstFrame, first.firstTime, [&](const Frame& frame) { return streakTrigger(streak, frame); });
+    if (answer.result != FaintClipAnswer::Result::Gone) goOn();
+    return answer;
+}
+
+FaintClipAnswer EventCapture::saveAt(uint64_t frameIndex, std::chrono::system_clock::time_point time,
+    const std::function<ClipTrigger(const Frame&)>& make)
+{
+    const auto itsFrame = [&](const FramePtr& frame) { return frame->frameIndex == frameIndex && frame->timestamp == time; };
     const auto inClip = std::find_if(clip_.frames.begin(), clip_.frames.end(), itsFrame);
     if (collecting_ && inClip != clip_.frames.end())
     {
@@ -322,7 +364,7 @@ FaintClipAnswer EventCapture::saveFaint(const FaintFind& find)
         if (static_cast<size_t>(inClip - clip_.frames.begin()) >= endOfClip().value_or(clip_.frames.size())) endQuietClip();
         else
         {
-            clip_.triggers.push_back(faintTrigger(find, **inClip));
+            clip_.triggers.push_back(make(**inClip));
             lastFiringTime_ = std::max(lastFiringTime_, clip_.triggers.back().intervalTime);
             return joined();
         }
@@ -330,14 +372,15 @@ FaintClipAnswer EventCapture::saveFaint(const FaintFind& find)
     const std::vector<FramePtr> history = ring_.stored();
     const auto inRing = std::find_if(history.begin(), history.end(), itsFrame);
     if (inRing == history.end()) return {};
-    const ClipTrigger trigger = faintTrigger(find, **inRing);
+    const ClipTrigger trigger = make(**inRing);
     if (collecting_)
     {
-        // With a very short history the open clip began after the flash.
+        // With a very short history the open clip began after the flash. In the sky, a
+        // clip that goes on from a full one begins without any history.
         size_t bytes = 0;
         std::vector<FramePtr> older;
         for (const FramePtr& frame : history)
-            if (frame->frameIndex < clip_.frames.front()->frameIndex && inHistory(*frame, trigger))
+            if ((clip_.frames.empty() || frame->frameIndex < clip_.frames.front()->frameIndex) && inHistory(*frame, trigger))
             {
                 older.push_back(frame);
                 bytes += frame->data.capacity();
@@ -363,31 +406,17 @@ FaintClipAnswer EventCapture::joined() const
     return answer;
 }
 
-ClipTrigger EventCapture::faintTrigger(const FaintFind& find, const Frame& frame) const
+ClipTrigger EventCapture::pastTrigger(TriggerKind kind, const Frame& frame) const
 {
     ClipTrigger trigger;
-    trigger.kind = TriggerKind::Faint;
-    trigger.faint = find;
+    trigger.kind = kind;
     trigger.settings = detector_.summary().settings;
-    trigger.onsetFrameIndex = trigger.triggerFrameIndex = trigger.momentFrame = frame.frameIndex;
+    trigger.onsetFrameIndex = trigger.triggerFrameIndex = frame.frameIndex;
     trigger.triggerTime = frame.timestamp;
     trigger.timestampKnown = frame.timestampKnown;
     trigger.intervalTime = frame.intervalTime();
     trigger.fallbackTiming = frame.fallbackTiming;
     trigger.testFlash = hasTestFlash(frame);
-    // A group is told about each moment once, whichever search saw it.
-    if (collecting_)
-        for (const ClipTrigger& other : clip_.triggers)
-            if (other.momentFrame && other.kind != TriggerKind::Manual && other.testFlash == trigger.testFlash
-                && sameMoment(other.intervalTime - trigger.intervalTime, find))
-                trigger.momentFrame = other.momentFrame;
-    trigger.peakX = find.x;
-    trigger.peakY = find.y;
-    const int half = std::max(1, static_cast<int>(std::lround(find.widthPixels / 2)));
-    trigger.boxX = std::max(0, find.x - half);
-    trigger.boxY = std::max(0, find.y - half);
-    trigger.boxWidth = std::min(frame.width - 1, find.x + half) - trigger.boxX + 1;
-    trigger.boxHeight = std::min(frame.height - 1, find.y + half) - trigger.boxY + 1;
     const auto place = std::find_if(placeHistory_.begin(), placeHistory_.end(),
         [&](const FramePlace& p) { return p.frameIndex == frame.frameIndex; });
     if (place != placeHistory_.end())
@@ -401,6 +430,31 @@ ClipTrigger EventCapture::faintTrigger(const FaintFind& find, const Frame& frame
         trigger.sensorDx = place->sensorDx;
         trigger.sensorDy = place->sensorDy;
     }
+    return trigger;
+}
+
+ClipTrigger EventCapture::faintTrigger(const FaintFind& find, const Frame& frame) const
+{
+    ClipTrigger trigger = pastTrigger(TriggerKind::Faint, frame);
+    trigger.faint = find;
+    trigger.momentFrame = frame.frameIndex;
+    // A group is told about each moment once, whichever search saw it.
+    if (collecting_)
+        for (const ClipTrigger& other : clip_.triggers)
+            if (other.momentFrame && other.kind != TriggerKind::Manual && other.testFlash == trigger.testFlash
+                && sameMoment(other.intervalTime - trigger.intervalTime, find))
+                trigger.momentFrame = other.momentFrame;
+    setSquare(trigger, {find.x, find.y}, std::lround(find.widthPixels / 2), frame);
+    return trigger;
+}
+
+ClipTrigger EventCapture::streakTrigger(const FaintStreak& streak, const Frame& frame) const
+{
+    ClipTrigger trigger = pastTrigger(TriggerKind::Streak, frame);
+    trigger.streak = streak;
+    // While the camera exposes, the light moves on by about one step.
+    const StreakPlace &first = streak.places[0], &second = streak.places[1];
+    setSquare(trigger, {std::lround(first.x), std::lround(first.y)}, std::lround(std::hypot(second.x - first.x, second.y - first.y) / 2) + 2, frame);
     return trigger;
 }
 

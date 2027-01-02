@@ -16,7 +16,8 @@
 //    more frames, in three or more separate places, follows one steady motion
 //    within a few pixels, whatever else lit up elsewhere. Or a light was
 //    traced in the clip's frames along such a path, where it was too faint for
-//    the detector. Usually an aircraft, a satellite or a meteor.
+//    the detector. Or the search for faint meteors found one (Feature-148).
+//    Usually an aircraft, a satellite or a meteor.
 //  - Moving, on the Moon: three or more triggers, on three or more frames and
 //    in three or more separate places, advance along a straight line, close to
 //    a steady motion (Feature-79) (fitted against time, leaving out at most
@@ -59,10 +60,22 @@ enum class ClipGroup { Brief, Moving, Wide, Other, Faint };
 // all the triggers (Feature-79). Clips are joined by the same rule for both.
 enum class TrackRules { Sky, Moon };
 
+// Feature-145: a light that moves steadily through a sky clip, in the
+// detector's reference pixels and seconds.
+struct SkyPath
+{
+    QPointF from, to;
+    double pixelsPerSecond{0};
+    double seconds{0};
+    size_t frames{0};
+    // Which of the triggers or patches given lie on it, in time order.
+    std::vector<size_t> points;
+};
+
 // One trigger, as event.txt records it.
 struct TriggerPoint
 {
-    enum class Change { Rise, Fall, WideRise, WideFall, Manual, Faint };
+    enum class Change { Rise, Fall, WideRise, WideFall, Manual, Faint, Streak };
     Change change{Change::Rise};
     std::chrono::system_clock::time_point time;
     uint64_t frameIndex{0};
@@ -75,7 +88,10 @@ struct TriggerPoint
     // A wide change: the share of the unmasked frame that changed.
     double share{0};
     uint32_t track{0};
-    int faintId{0};
+    int faintId{0}; // Of a Faint or a Streak: its number in the list of that search.
+    // Of a Streak: the way of the light on the camera. Its frames are the searched
+    // pictures, and sigma above is that of the best three of them together.
+    SkyPath path;
     QPoint sensorOffset; // Subtract for motion fits only. Peak and box stay on the sensor.
     bool continuation{false};
 };
@@ -128,17 +144,6 @@ struct StreakTrace
 // Whether the detector's patch is the traced light on that frame.
 [[nodiscard]] bool isSameLight(const TracePoint& traced, const PatchPoint& patch);
 
-// Feature-145: a light that moves steadily through a sky clip, in the
-// detector's reference pixels and seconds.
-struct SkyPath
-{
-    QPointF from, to;
-    double pixelsPerSecond{0};
-    double seconds{0};
-    size_t frames{0};
-    // Which of the triggers or patches given lie on it, in time order.
-    std::vector<size_t> points;
-};
 // The path with the most frames first, then others beside it. Empty when
 // nothing moves steadily through three places.
 [[nodiscard]] std::vector<SkyPath> skyPaths(const std::vector<TriggerPoint>& triggers);

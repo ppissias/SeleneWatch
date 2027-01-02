@@ -41,6 +41,7 @@ QString followKey(Watch watch) { return watchGroup(followerOwner(watch)) + "foll
 QString longestExposureKey(Watch watch) { return watchGroup(watch) + "autotune/longestExposureMs"; }
 const QString kTimelapseKey = QStringLiteral("skySlow/timelapse/");
 const QString kFaintSearchKey = QStringLiteral("moon/faintSearch");
+const QString kFaintMeteorsKey = QStringLiteral("sky/faintMeteors");
 const QString kFlashesSolverKey = QStringLiteral("flashes/lunarSolverMode");
 
 } // namespace
@@ -271,6 +272,16 @@ bool savedFaintSearch()
 void saveFaintSearch(bool on)
 {
     QSettings().setValue(kFaintSearchKey, on);
+}
+
+bool savedFaintMeteors()
+{
+    return QSettings().value(kFaintMeteorsKey, false).toBool();
+}
+
+void saveFaintMeteors(bool on)
+{
+    QSettings().setValue(kFaintMeteorsKey, on);
 }
 
 LunarAtlasSolverMode savedFlashesSolver()

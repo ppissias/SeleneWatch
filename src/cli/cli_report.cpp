@@ -474,13 +474,20 @@ QString recordingActionLinksHtml(const QString& inputPath, const QString& batchS
         + reportBatchOpenLinkHtml(inputPath, batchSummaryHref, QStringLiteral("show"), QStringLiteral("Show in folder"));
 }
 
+// What the faint search of this watch looks for.
+QString faintTitle(const CliBatchReport& report)
+{
+    return report.watch == Watch::Sky ? QStringLiteral("Possible faint meteors") : QStringLiteral("Possible faint flashes");
+}
+
 // Feature-105: the finds of the faint search, linked to their list in the evidence report.
 QString faintRowHtml(const CliBatchReport& report, const CliRecordingResult& result, const QString& base)
 {
     if (!report.faintSearch || !result.framesProcessed) return {};
-    QString row = "<tr><th>Possible faint flashes</th><td>" + QString::number(result.faintCount);
+    QString row = "<tr><th>" + faintTitle(report) + "</th><td>" + QString::number(result.faintCount);
     if (!result.reportPath.isEmpty())
-        row += " &middot; <a href=\"" + reportUrlEncode(base + result.reportPath) + "#faint\" target=\"_blank\" rel=\"noopener\">Show the list</a>";
+        row += " &middot; <a href=\"" + reportUrlEncode(base + result.reportPath)
+            + (report.watch == Watch::Sky ? "#faint-meteors" : "#faint") + "\" target=\"_blank\" rel=\"noopener\">Show the list</a>";
     if (!result.faintNote.isEmpty()) row += "<br><span class='warn'>" + h(result.faintNote) + "</span>";
     return row + "</td></tr>";
 }
@@ -564,7 +571,7 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
         << "<div>With candidates<strong>" << withCandidates << "</strong></div>"
         << "<div>Total candidates<strong>" << totalCandidates << "</strong></div>"
         << "<div>Clips saved<strong>" << totalClips << "</strong></div>"
-        << (report.faintSearch ? QString("<div>Possible faint flashes<strong>%1</strong></div>").arg(totalFaint) : QString())
+        << (report.faintSearch ? QString("<div>%1<strong>%2</strong></div>").arg(faintTitle(report)).arg(totalFaint) : QString())
         << "<div>Errors<strong>" << errorCount << "</strong></div>"
         << "</div>\n";
 

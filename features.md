@@ -18,7 +18,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **[Built](#the-design-that-is-built), waiting for a real star.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Open: a night with a real mount and star, the delay of the cameras, and a video opened in PyMovie and Tangra. |
 | Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Built, both parts.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. [First review](#review-of-feature-145-1-january-2027), [second review](#second-review-of-feature-145-1-january-2027). What was built: [Part 1](#what-was-built-for-part-1-of-feature-145-1-january-2027), [Part 2](#what-was-built-for-part-2-of-feature-145-1-january-2027). A night under the sky with the new program is open. |
 | Future enhancements | [Feature-147 — Focus a wide lens with a star](#feature-147--focus-a-wide-lens-with-a-star) | **Built, and used on one evening with a real lens.** The fixed exposure and the better search that came [out of it](#after-the-first-evening-with-a-real-lens-2-january-2027) wait for the next one. A **Focus** tab in **Measure**: SeleneWatch finds a star and a fitting exposure, you turn the lens by hand and see whether the star gets sharper or wider. [What was built](#what-was-built-for-feature-147-1-january-2027), [the design](#the-design-to-build-1-january-2027), [design review](#review-of-feature-147-1-january-2027). |
-| Future enhancements | [Feature-148 — A live search for faint meteors](#feature-148--a-live-search-for-faint-meteors) | **Step 1 is built, the live search is next.** [Counted on saved clips](#what-was-built-and-measured-in-step-1-2-january-2027): all 65 known paths, 18 unnoticed meteors and one false find in 51 minutes. A second look at every frame of **Fast sky events**, for meteors whose light is drawn out into a faint line. It fits itself to the camera's frame rate and to the computer. [Design review](#review-of-feature-148-2-january-2027), [what was decided](#what-was-decided-after-the-review-of-feature-148-2-january-2027). |
+| Future enhancements | [Feature-148 — A live search for faint meteors](#feature-148--a-live-search-for-faint-meteors) | **Built, and waiting for its first night.** The box **Faint meteors (experimental)** in **Fast sky events** is [off at first](#what-was-built-in-step-3-2-january-2027). [Counted on saved clips](#what-was-built-and-measured-in-step-1-2-january-2027): all 65 known paths, 18 unnoticed meteors and one false find in 51 minutes. A second look at every frame of **Fast sky events**, for meteors whose light is drawn out into a faint line. It fits itself to the camera's frame rate and to the computer. [Design review](#review-of-feature-148-2-january-2027), [what was decided](#what-was-decided-after-the-review-of-feature-148-2-january-2027). |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -3222,7 +3222,7 @@ All stars found in these trials were real. With eight frames added, which makes 
 
 ## Feature-148 — A live search for faint meteors
 
-**Designed, reviewed and agreed on 2 January 2027. [Step 1](#what-was-built-and-measured-in-step-1-2-january-2027) is built: the search and a tool that counts its finds.** Where the design and [what was decided after the review](#what-was-decided-after-the-review-of-feature-148-2-january-2027) differ, the decisions hold. The maintainer wants this search, and it should fit itself to the computer, so that no frames are lost, also with larger and faster cameras. A way to limit the frame rate was to be considered. This design replaces the first proposal of the same day. Its numbers come from a trial version in C++, which is not part of the program.
+**Designed, reviewed and agreed on 2 January 2027. [Step 1](#what-was-built-and-measured-in-step-1-2-january-2027), the search and a tool that counts its finds, and [step 3](#what-was-built-in-step-3-2-january-2027), the live search, are built. A first night is still to come.** Where the design and [what was decided after the review](#what-was-decided-after-the-review-of-feature-148-2-january-2027) differ, the decisions hold. The maintainer wants this search, and it should fit itself to the computer, so that no frames are lost, also with larger and faster cameras. A way to limit the frame rate was to be considered. This design replaces the first proposal of the same day. Its numbers come from a trial version in C++, which is not part of the program.
 
 **In short:** every frame takes part, also with fast cameras. These have their frames added together, so that 25 to 50 pictures a second are searched. The computer's speed decides only how finely the picture is searched. Fewer frames a second do not help the search, and under 25 they cost meteors. They help the rest of the program with very large and fast cameras, and a longer exposure is the best way to get them.
 
@@ -3559,6 +3559,50 @@ Ten of them are almost certainly Geminids. The other three came from somewhere e
 
 **How to count with it:** `SeleneWatchProbe streak-search --mask "x,y,w,h;..." RECORDING...` prints each find with its time, frames, places, speed and σ, and the finds for each hour that was searched.
 
+### What was built in step 3 (2 January 2027)
+
+*Written with the AI assistant Claude Code.*
+
+**What the observer gets.** **Fast sky events** has the box **Faint meteors (experimental)**. It is off at first. With it, every frame is also searched for a light that is too faint for the detector and moves on evenly. Each find gets a clip, is an event in the group **Moving** and has its path, speed and pictures. The report has a section **Faint meteors**, and `faint_meteors.txt` lists all finds. `SeleneWatchCli scan --watch sky --faint-search` does the same with recordings. How to use it is in the [MANUAL](MANUAL.md#faint-meteors-experimental).
+
+| Part | How it is built |
+| --- | --- |
+| A thread that never makes the camera wait | [`SearchThread`](src/session/search_thread.h). The faint search of the Flashes watch uses it now too, so there is one such part and not two. |
+| Fitting to the camera | `StreakPace` in [`faint_meteor_watch`](src/session/faint_meteor_watch.h), called `SearchPace` in the design. It measures the frame rate over half a second and then every ten seconds, and chooses how many frames are added together. It chooses again only when the number of searched pictures leaves 24 to 52 a second. With fewer than 15 frames a second nothing is searched, and the line says so. |
+| Fitting to the computer | When the search needs more than 80% of the time, its cells grow from 2 × 2 to 3 × 3 pixels for the rest of the watch. Frames that still do not fit are left out by this search only, and counted. |
+| A clip for each find | A trigger of its own kind, `streak`, placed on the first frame of the light. It is asked for at the third picture and brought up to date while the light goes on. If a clip is open, the find joins it. |
+| The history of the frames | `setLookBack` gets the longer time of the two searches, as decided for finding 3. |
+| **Only keep meteors** | A clip with such a find keeps its video, as decided for finding 1. |
+| `event.txt` | `streak_place:` lines: each picture with its first and last frame, its place and its σ. The σ is that of the whole picture. It is never given to one of its frames. |
+| Pictures | The overview marks where the light was first and last seen. Where the detector's own path of the same light is marked already, no second mark is drawn. The difference picture shows the brightest that each pixel was while the light passed, less the frames around it, and is scaled to the light and not to a hot pixel elsewhere. |
+| Memory | The **RAM ceiling** reserves 41 bytes a pixel for the sky instead of 34. |
+
+**What the tests changed.** A flash of lightning, or a longer exposure, brightens the whole picture within one frame, and the search took the edges in it for moving lights of 33 to 50 σ. Now a picture that is much brighter as a whole is not searched, and the three pictures in a row begin anew. What was learned about the sky stays.
+
+**What was checked**
+
+- **The finds are the same as in step 1.** The changed search gave the same 94 finds on the 296 saved clips, with the same places and σ.
+- **The whole path of a frame, with real clips.** The scanner went through 25 clips of the nights of 30 December and 1 January. All 16 finds above 11 σ that the counting tool had seen came out. Thirteen belong to events that the detector had as well. Three events were found by this search only.
+- **Large cameras, measured in the program** while a clip was being saved, with drawn pictures in 8 bits:
+
+| Picture | Frames a second | Lost by the camera | Left out by the search | Time of the frame path |
+| --- | --- | --- | --- | --- |
+| 1.2 megapixels | 30 | 0 of 303 | 0 | 1.6 ms |
+| 6.4 megapixels | 30 | 0 of 300 | 0 | 7.3 ms |
+| 9 megapixels | 20 | 0 of 200 | 0 | 10 ms |
+
+  This is ten seconds each on one fast computer. It is repeated with `SeleneWatchProbe camera-load OUTPUT ASI178 --sky --monitoring`. A slower laptop may have to leave frames out, and then the line says how many.
+- **Drawn meteors** at 30, 60 and 120 frames a second, a light that the detector sees too, two meteors in one clip, a long light, missing frames, a busy computer, and a slow sky watch that must not search.
+
+**What was left out**
+
+- **The pause after many finds.** As decided, it waits for a counted night.
+- **A limit for the frame rate.** As decided, there is only the line that names an exposure.
+- **The star drift.** The search does not take it off when **Compensate for star drift** is on. With a wide lens, a star moves far less in three frames than the smallest step of the search.
+- **More warnings about a short history** with very large cameras. They would belong to all clips.
+
+**What is not known yet:** how many false finds a whole night brings, and what clouds, insects and dawn do to it. No night was watched with the live search so far. That is [step 4](#work-plan-2), and the word *experimental* stays until then. See [Field validation](#field-validation).
+
 ---
 
 ## Ideas not yet proposed
@@ -3609,6 +3653,7 @@ What each implemented feature still needs outside the tests. Grouped by the kind
 | Moon, sunlit | Feature-85 | A whole **Shadows / crossings** watch with **Enhanced shadow detection** and **Filter out lunar edge artifacts** on: how many false triggers in an hour, and whether a predicted ISS or satellite crossing is found. |
 | Moon, sunlit | Feature-96 | A Moon time-lapse with **Multi-point alignment in each burst** on and, if the disk allows, **Also save raw SER bursts**: rebuild it with one shift per frame and compare. Then decide whether tiles are on by default for the Moon. Try exclusion zones and points placed by hand on a creeping shadow. |
 | Moon, any phase | Feature-40 | Guided lunar run with rough polar alignment and real Dec backlash: verify drift compensation, backlash take-up, and no false fruitless stops. |
+| Night sky | Feature-148 | A whole night with **Faint meteors (experimental)** on, best with many meteors. From the section **Faint meteors** of the report and `faint_meteors.txt`: how many false finds in an hour, under a clear sky, under clouds and at dawn, and how many frames were left out? Is there a meteor in **Moving** that only this search found? If clouds or insects bring many finds, build the pause. |
 | Night sky | Feature-147 | Used once, on 1 January 2027. Again with the fixed exposure and the new search: focus the 8 mm lens with **Measure → Focus**, from well out of focus. Does **Find a star** take a real star, does the exposure stay, do the words follow the hand fast enough, does the camera move less than 40 pixels when the lens is turned and tightened, and is the exposure back afterwards? Then look at the stars in the corners. Also once with a raw colour camera. |
 | Night sky | Feature-80 | Use **Only keep meteors** on independent nights with different lenses, frame rates and image scales. Since 31 December 2026 only likely meteors keep their video, so look for lost ones. In each report, inspect **Filtered clips and reasons** and the kept previews of removed clips for faint continuations, edge crossings and simultaneous meteors. |
 | Night sky, fixed tripod | Feature-54 | Record a raw sequence at 400–800 mm on a tripod, with a mono and a raw colour camera. Replay the same span with **Compensate for star drift** off and on (`SeleneWatchProbe star-drift INPUT OUTPUT.json` counts both), count candidates and known trails, and check lock recovery through clouds and at slow-watch exposures. Include a bright masked foreground and compare the saved frame pixels to the source. Synthetic stars on capped-camera dark frames from both cameras already gave 0 false candidates with compensation on. |

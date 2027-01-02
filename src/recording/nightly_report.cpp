@@ -81,12 +81,17 @@ Journal journal(QFile& file)
         details.append(artifactLabels(line));
         j.exceptions << details.join(" · ");
     };
-    // A find of the faint search is no trigger. Its own section says what became of it.
+    // A find of a faint search is no trigger. Its own section says what became of it.
     const auto count = [&](const QString& line, const QString& notSaved) {
         const QString kind = field(line, "kind");
         if (kind == "faint")
         {
             if (!notSaved.isEmpty()) j.faintNotSaved[field(line, "faint_id")] = notSaved;
+            return;
+        }
+        if (kind == "streak")
+        {
+            if (!notSaved.isEmpty()) addException(line, "Faint meteor " + field(line, "streak_id") + ": " + notSaved);
             return;
         }
         if (kind == "manual") ++j.manual; else ++j.automatic;
@@ -99,7 +104,7 @@ Journal journal(QFile& file)
         const QString kind = line.section(' ', 1, 1);
         if (kind == "session_start") j.starts << line;
         else if (kind == "exposure_change" || kind.startsWith("recording_")) j.changes << line;
-        else if (kind == "candidate_pending" || kind == "manual_pending" || kind == "faint_pending") j.pending << line;
+        else if (kind == "candidate_pending" || kind == "manual_pending" || kind == "faint_pending" || kind == "streak_pending") j.pending << line;
         else if (line.contains(" not_saved=") || line.contains(" clip="))
         {
             ++j.outcomes[triggerKey(line)];
@@ -632,6 +637,46 @@ void writeFaintFinds(QTextStream& out, const QDir& root, const FaintFinds& finds
     out << "<p class='hint'>" << link(root, "faint/faint.txt", "All values (faint.txt)") << "</p></section>";
 }
 
+// Feature-148: what the search for faint meteors did during the watch. Its clips are among the events.
+void writeFaintMeteors(QTextStream& out, const QDir& root)
+{
+    QFile file(root.filePath("faint_meteors.txt"));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return;
+    QStringList withoutClip;
+    int finds = 0;
+    QString end;
+    while (!file.atEnd())
+    {
+        const QString line = QString::fromUtf8(file.readLine()).trimmed();
+        if (line.contains(" end searched_s=")) end = line;
+        if (!line.contains(" find id=")) continue;
+        ++finds;
+        if (field(line, "result") == "none")
+            withoutClip << readableTime(line.section(' ', 0, 0)) + (field(line, "reason") == "left_memory"
+                ? ": its frames had left the memory. A larger RAM ceiling keeps more of them" : ": Monitoring ended before");
+    }
+    out << "<section id='faint-meteors'><h2>Faint meteors</h2><p>The search for meteors that are too faint for the detector found <b>" << finds
+        << (finds == 1 ? "</b> light" : "</b> lights") << " that moved on evenly over three pictures or more. Each one with a clip is among the "
+           "<a href='#findings'>events</a>, where the detector may have seen it too. A bird, an insect or an aircraft can look the same.</p>";
+    if (end.isEmpty()) out << "<p class='warn'>The search did not end properly, so its list may be incomplete.</p>";
+    else
+    {
+        const double frames = field(end, "frames").toDouble(), skipped = field(end, "skipped_frames").toDouble();
+        out << "<p>It was able to find one for " << h(duration(field(end, "searched_s").toDouble())) << ". "
+            << (skipped > 0 ? QString("%1 of %2 frames (%3%) were not searched, because the computer was busy.")
+                .arg(skipped, 0, 'f', 0).arg(frames, 0, 'f', 0).arg(100 * skipped / std::max(1.0, frames), 0, 'f', 1) : QString("Every frame was searched.")) << "</p>";
+        if (const QString problem = end.section(" problem=\"", 1).section('"', 0, 0); !problem.isEmpty())
+            out << "<p class='warn'>The search stopped early: " << h(problem) << "</p>";
+    }
+    if (!withoutClip.isEmpty())
+    {
+        out << "<p class='warn'>Without a clip:</p><ul>";
+        for (const QString& line : withoutClip) out << "<li>" << h(line) << "</li>";
+        out << "</ul>";
+    }
+    out << "<p class='hint'>" << link(root, "faint_meteors.txt", "All values (faint_meteors.txt)") << "</p></section>";
+}
+
 // Feature-99: where the Moon was and how large it looked during a Moon watch.
 // boundaries: the monitoring starts and stops, in host UTC.
 void writeMoon(QTextStream& out, const QString& sessionStart, const QStringList& boundaries, const QList<Clip>& clips)
@@ -928,6 +973,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
     out << "<a href='#findings'>Events</a>";
     if (guiding.present) out << "<a href='#guiding'>Guiding</a>";
     if (faint.present) out << "<a href='#faint'>Faint flashes</a>";
+    if (QFileInfo::exists(root.filePath("faint_meteors.txt"))) out << "<a href='#faint-meteors'>Faint meteors</a>";
     if (hasTimelapse) out << "<a href='#timelapse'>Time-lapse</a>";
     if (!recordings.isEmpty()) out << "<a href='#recordings'>Recordings</a>";
     out << "<a href='#conditions'>Source files</a></nav>";
@@ -1275,6 +1321,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
     }
 
     if (faint.present) writeFaintFinds(out, root, faint, gallery.faintEvents, j);
+    writeFaintMeteors(out, root);
 
     if (hasTimelapse)
     {

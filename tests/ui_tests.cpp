@@ -188,6 +188,7 @@ private slots:
     void watchesCanChangeInPreviewAndTransitControlsFollowTheMoon();
     void diskReserveStartsAtTenGiBAndIsRemembered();
     void theSlowSkyKeepsATimelapseWhileMonitoring();
+    void theSearchForFaintMeteorsIsABoxOfTheFastSkyWatch();
     void theFaintSearchWritesItsListWhileMonitoring();
     void everyControlFitsOnASmallLaptopScreen();
     void darkeningIsForTheMoonOnly();
@@ -1565,6 +1566,46 @@ void UiTest::theSlowSkyKeepsATimelapseWhileMonitoring()
     QVERIFY(text(session).contains(" timelapse_start interval_s=1 folder=timelapse"));
     QVERIFY(text(session).contains("video=timelapse/timelapse.mp4"));
     window.findChild<QPushButton*>("stopButton")->click();
+}
+
+// Feature-148: the search for faint meteors belongs to the fast sky watch, starts off, and is
+// set before Monitoring starts. Its line is there while it runs.
+void UiTest::theSearchForFaintMeteorsIsABoxOfTheFastSkyWatch()
+{
+    QTemporaryDir directory;
+    {
+        MainWindow window(nullptr, directory.path());
+        useSynthetic(window);
+        auto* panel = window.findChild<DetectionPanel*>();
+        auto* meteors = panel->findChild<QCheckBox*>("faintMeteors");
+        auto* line = panel->findChild<QLabel*>("faintMeteorReading");
+        QVERIFY(meteors && line);
+        for (const Watch watch : {Watch::MoonFlashes, Watch::MoonShadows, Watch::SkySlow})
+        {
+            chooseWatch(window, watch);
+            QVERIFY(!meteors->isVisibleTo(panel));
+        }
+        chooseWatch(window, Watch::Sky);
+        QVERIFY(meteors->isVisibleTo(panel) && !meteors->isChecked() && meteors->isEnabled());
+        QVERIFY(!line->isVisibleTo(panel));
+        meteors->click();
+        QVERIFY(QSettings().value("sky/faintMeteors").toBool());
+
+        window.findChild<QPushButton*>("startButton")->click();
+        auto* monitoring = window.findChild<QPushButton*>("monitoringButton");
+        QTRY_VERIFY_WITH_TIMEOUT(monitoring->isEnabled(), 5000);
+        monitoring->click();
+        QTRY_VERIFY_WITH_TIMEOUT(line->isVisibleTo(panel) && line->text().startsWith("Faint meteors: "), 8000);
+        QVERIFY(!meteors->isEnabled());
+        monitoring->click();
+        QTRY_VERIFY_WITH_TIMEOUT(meteors->isEnabled() && !line->isVisibleTo(panel), 8000);
+        QVERIFY(QFile::exists(latestWatch(eventsFolder(directory.path(), Target::Sky)) + "/faint_meteors.txt"));
+        window.findChild<QPushButton*>("stopButton")->click();
+    }
+    // The choice stays.
+    MainWindow again(nullptr, directory.path());
+    QVERIFY(again.findChild<DetectionPanel*>()->findChild<QCheckBox*>("faintMeteors")->isChecked());
+    QSettings().remove("sky/faintMeteors");
 }
 
 // Feature-100: with the faint search ticked, Monitoring the Moon's flashes

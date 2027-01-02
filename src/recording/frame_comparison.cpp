@@ -131,7 +131,7 @@ QImage render(const Frame* before, const Frame& trigger, const Frame* after,
         : "Capture UTC unknown · " + sourceOffsetText(trigger.timestamp) + " s from source start"
             + (trigger.fallbackTiming ? " (estimated)" : "");
     const bool faintOnly = !triggers.empty() && std::all_of(triggers.begin(), triggers.end(),
-        [](const ClipTrigger* t) { return t->kind == TriggerKind::Faint; });
+        [](const ClipTrigger* t) { return t->kind == TriggerKind::Faint || t->kind == TriggerKind::Streak; });
     const QString heading = faintOnly ? QStringLiteral("Faint search frame %1") : QStringLiteral("Trigger frame %1");
     painter.drawText(gap, 18, heading.arg(trigger.frameIndex) + QString("   %1   •   the same crop and brightness levels across frames").arg(time));
     const QRect full(0, 0, trigger.width, trigger.height);

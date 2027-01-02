@@ -660,13 +660,36 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     meteorOnly_->setIcon(QIcon(meteor));
     meteorOnly_->setToolTip("After saving each automatic clip, look for fast motion in at least two consecutive "
         "frames, including faint streaks beside the trigger. Permanently remove the clip's SER when no such motion "
-        "is found. Keep likely meteors, clips that could not be checked (such as those with missing frames), manual "
-        "saves, previews and logs. Some meteors may be lost.");
+        "is found. Keep likely meteors, finds of the search for faint meteors, clips that could not be checked (such as those "
+        "with missing frames), manual saves, previews and logs. Some meteors may be lost.");
     meteorLayout->addWidget(meteorOnly_);
     meteorLayout->addWidget(makeHelpIcon(meteorOnly_, meteorRow_));
     meteorLayout->addStretch();
     skyForm->addRow(meteorRow_);
     connect(meteorOnly_, &QCheckBox::toggled, this, &DetectionPanel::meteorOnlyChanged);
+
+    faintMeteorRow_ = new QWidget(sky_);
+    auto* faintMeteorColumn = new QVBoxLayout(faintMeteorRow_);
+    faintMeteorColumn->setContentsMargins(0, 0, 0, 0);
+    auto* faintMeteorLine = new QHBoxLayout;
+    faintMeteors_ = new QCheckBox("Faint meteors (experimental)", faintMeteorRow_);
+    faintMeteors_->setObjectName("faintMeteors");
+    faintMeteors_->setToolTip("While Monitoring, also searches for meteors that are too faint for the detection above. It looks for a "
+        "small light that moves on by the same step on three pictures in a row, and does not use K or the patch size. Each find gets "
+        "a clip like every other one. With a camera faster than about 50 frames a second it adds frames together. It works beside the "
+        "capture: if the computer is too slow, it leaves frames out and says so. Birds, insects and aircraft can be found too. Set "
+        "before Monitoring starts.");
+    faintMeteorLine->addWidget(faintMeteors_);
+    faintMeteorLine->addWidget(makeHelpIcon(faintMeteors_, faintMeteorRow_));
+    faintMeteorLine->addStretch();
+    faintMeteorColumn->addLayout(faintMeteorLine);
+    faintMeteorReading_ = new QLabel(faintMeteorRow_);
+    faintMeteorReading_->setObjectName("faintMeteorReading");
+    faintMeteorReading_->setWordWrap(true);
+    faintMeteorReading_->hide();
+    faintMeteorColumn->addWidget(faintMeteorReading_);
+    skyForm->addRow(faintMeteorRow_);
+    connect(faintMeteors_, &QCheckBox::toggled, this, [this] { if (!updating_) emit faintMeteorsChanged(); });
 
     // Feature-15: the exposure follower.
     follow_ = new QCheckBox("Follow the sky's brightness", sky_);
@@ -1319,6 +1342,7 @@ void DetectionPanel::setWatch(Watch watch)
     }
     sky_->setVisible(isSky);
     meteorRow_->setVisible(watch == Watch::Sky);
+    faintMeteorRow_->setVisible(watch == Watch::Sky);
     if (watch != Watch::Sky) meteorOnly_->setChecked(false);
     skyAdvanced_->setVisible(isSky);
     timelapseRow_->setVisible(watch == Watch::SkySlow);
@@ -1420,9 +1444,26 @@ void DetectionPanel::setFaintSearch(bool on)
     updating_ = updating;
 }
 
+bool DetectionPanel::faintMeteors() const { return faintMeteors_->isChecked(); }
+
+void DetectionPanel::setFaintMeteors(bool on)
+{
+    const bool updating = updating_;
+    updating_ = true;
+    faintMeteors_->setChecked(on);
+    updating_ = updating;
+}
+
+void DetectionPanel::showFaintMeteors(const QString& text)
+{
+    faintMeteorReading_->setText(text);
+    faintMeteorReading_->setVisible(!text.isEmpty());
+}
+
 void DetectionPanel::setFaintSearchEditable(bool editable)
 {
     faintSearch_->setEnabled(editable);
+    faintMeteors_->setEnabled(editable);
 }
 
 void DetectionPanel::showFollow(const QString& text)

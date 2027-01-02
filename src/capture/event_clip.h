@@ -5,6 +5,7 @@
 #include "core/point_width.h"
 #include "core/stream_info.h"
 #include "detection/detection_result.h"
+#include "detection/faint_streak_search.h"
 #include "core/capture_settings.h"
 
 #include <chrono>
@@ -12,8 +13,8 @@
 #include <vector>
 
 // How a trigger entered the clip: through detection, the observer's Save now
-// request, or the faint search (Feature-104).
-enum class TriggerKind { Automatic, Manual, Faint };
+// request, the faint search for flashes (Feature-104) or the one for meteors (Feature-148).
+enum class TriggerKind { Automatic, Manual, Faint, Streak };
 
 // Feature-104: a possible faint flash as the search measured it, which asks
 // for a clip. id is its number in the watch's faint.txt. The search decides
@@ -115,9 +116,10 @@ struct ClipTrigger
     uint64_t momentFrame{0}; // FlashMoment::frame, for a real flash and for a find of the faint search.
     int sensorDx{0}, sensorDy{0};
     FaintFind faint; // Of a trigger of kind Faint. Its peak and box are the spot's place and width.
+    FaintStreak streak; // Of a trigger of kind Streak, which is its first frame, with the light's place there.
 };
 
-// Feature-104: what became of a find's request for a clip.
+// Feature-104, Feature-148: what became of a find's request for a clip.
 struct FaintClipAnswer
 {
     // Own: a clip was begun for it. Joined: it was added to the clip open then.
@@ -234,7 +236,7 @@ struct EventClip
     uint64_t number{0};
 };
 
-// Feature-104: only the faint search asked for this clip, neither the live
+// Feature-104, Feature-148: only a faint search asked for this clip, neither the live
 // detection nor the observer.
 [[nodiscard]] bool fromFaintSearchOnly(const EventClip& clip);
 // The answer that names a clip by its first trigger.

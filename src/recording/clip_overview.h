@@ -86,6 +86,14 @@ struct OverviewRequest
     // detector passed. The strip follows such a light as a whole, and the ends
     // that only the trace found are marked.
     std::vector<StreakTrace> traces;
+    // Feature-148: a light that the search for faint meteors found, when the picture is
+    // about it. The strip follows it.
+    struct FaintLight
+    {
+        std::vector<std::pair<uint64_t, QPoint>> places; // By frame.
+        double lengthPixels{0};                          // Its streak on one frame.
+    };
+    std::optional<FaintLight> faintLight;
     // Lines about the clip, printed above the lines the overview adds.
     QStringList caption;
 };
@@ -118,7 +126,7 @@ struct ClipOverview
     std::vector<uint64_t> stripFrames;
     std::vector<QPoint> stripCentres;
 
-    // What stands beside each mark on the picture, in the order of the triggers.
+    // What stands beside each mark of a trigger on the picture, in their order.
     // Empty for a mark that needs no name.
     QStringList markNames;
 

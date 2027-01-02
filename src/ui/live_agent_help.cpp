@@ -39,7 +39,7 @@ QJsonObject LiveAgent::help(const QStringList& args) const
             "Changes detection settings by the names that status gives. sigma: how far above the noise a pixel must be. minPixels, maxPixels: "
             "the size of a flash. ignoreAboveShare: ground brighter than this share of full scale (0 to 1) is not searched, and neither are the "
             "ignoreMarginPixels around it. stabilizeDetection: follow the Moon's small movements. enhancedFlashes: a second check for flashes of "
-            "a point's shape, with minFlashScore. faintSearch: a separate search for fainter flashes, which saves clips. oneFrame: a flash may "
+            "a point's shape, with minFlashScore. faintSearch: a separate search for fainter flashes, which saves clips. faintMeteors (fast sky events): the same for fainter meteors. oneFrame: a flash may "
             "last a single frame. filterLunarArtifacts (shadows): leave out triggers that the moving picture itself makes."},
         {"timelapse", "timelapse NAME=VALUE ...",
             "In the mode Time-lapse: preset moon or planet, intervalSeconds, burstSeconds, keepPercent, mostFramesPerBurst, alignTiles, "

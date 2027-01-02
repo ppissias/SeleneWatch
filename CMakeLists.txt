@@ -90,7 +90,7 @@ add_library(selenewatch_core STATIC
     src/session/frame_stabilizer.cpp
     src/session/star_drift_tracker.cpp
     src/session/star_watch.cpp
-    src/session/faint_flash_watch.cpp
+    src/session/search_thread.cpp src/session/faint_flash_watch.cpp src/session/faint_meteor_watch.cpp
 )
 qt_add_resources(selenewatch_core "flash_review" PREFIX "/" FILES src/recording/flash_review.html)
 target_include_directories(selenewatch_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -577,6 +577,12 @@ target_link_libraries(SeleneWatchFaintStreakTests PRIVATE selenewatch_core Qt6::
 selenewatch_compile_options(SeleneWatchFaintStreakTests)
 add_test(NAME faint_streaks COMMAND SeleneWatchFaintStreakTests -o -,tap)
 set_tests_properties(faint_streaks PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(SeleneWatchFaintMeteorWatchTests tests/faint_meteor_watch_tests.cpp)
+target_link_libraries(SeleneWatchFaintMeteorWatchTests PRIVATE selenewatch_core Qt6::Test)
+selenewatch_compile_options(SeleneWatchFaintMeteorWatchTests)
+add_test(NAME faint_meteor_watch COMMAND SeleneWatchFaintMeteorWatchTests -o -,tap)
+set_tests_properties(faint_meteor_watch PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(SeleneWatchAutoTuneTests tests/auto_tune_tests.cpp)
 target_link_libraries(SeleneWatchAutoTuneTests PRIVATE selenewatch_core Qt6::Test)

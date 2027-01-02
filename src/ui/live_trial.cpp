@@ -63,15 +63,16 @@ QJsonObject readTrial(const QString& folder, const std::vector<TrialFlash>& flas
         if (kind == "faint") return false;
         const QPoint place = pointIn(EventMetadata::field(line, "peak"));
         const QString method = EventMetadata::field(line, "flash_method");
-        const QString check = method.isEmpty() ? QString("standard") : method;
+        const bool streak = kind == "streak";
+        const QString check = streak ? QString("search for faint meteors") : method.isEmpty() ? QString("standard") : method;
         const bool atFlash = test && std::any_of(flashes.begin(), flashes.end(),
             [&](const TrialFlash& f) { return apart(f.place, place) <= kAtFlash; });
         found.push_back({place, EventMetadata::field(line, "trigger_frame_index").toULongLong(), check, atFlash});
         if (triggers.size() >= kMostTriggers) return false;
         QJsonObject row{{"time", time}, {"x", place.x()}, {"y", place.y()},
-            {"pixels", EventMetadata::field(line, "bright_pixel_count").toInt()},
-            {"timesNoise", shortened(EventMetadata::field(line, "peak_sigma"))}, {"check", check},
-            {"kind", kind == "automatic" ? QString("rise") : kind}, {"testFlash", atFlash}};
+            {"timesNoise", shortened(EventMetadata::field(line, streak ? "streak_sigma" : "peak_sigma"))}, {"check", check},
+            {"kind", kind == "automatic" ? QString("rise") : streak ? QString("moving light") : kind}, {"testFlash", atFlash}};
+        if (!streak) row["pixels"] = EventMetadata::field(line, "bright_pixel_count").toInt();
         if (const QString label = EventMetadata::field(line, "spot_label"); !label.isEmpty()) row["label"] = label;
         if (const QString facts = EventMetadata::field(line, "spot_facts"); !facts.isEmpty()) row["measured"] = facts;
         triggers << row;

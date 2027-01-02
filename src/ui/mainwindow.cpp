@@ -1234,6 +1234,13 @@ void MainWindow::setupDetectionPanel()
         saveFaintSearch(detectionPanel_->faintSearch());
         applyFaintSearch();
     });
+    // Feature-148: the search for faint meteors of the fast sky watch.
+    detectionPanel_->setFaintMeteors(savedFaintMeteors());
+    session_->setFaintMeteors(savedFaintMeteors());
+    connect(detectionPanel_, &DetectionPanel::faintMeteorsChanged, this, [this] {
+        saveFaintMeteors(detectionPanel_->faintMeteors());
+        session_->setFaintMeteors(detectionPanel_->faintMeteors());
+    });
     connect(detectionPanel_, &DetectionPanel::meteorOnlyChanged, this,
         [this](bool on) { session_->setMeteorOnly(on); });
     connect(detectionPanel_, &DetectionPanel::skyExtrasChanged, this, [this] {
@@ -4971,6 +4978,8 @@ void MainWindow::updateStatusLabel()
     }
     // In the tooltip only: a number that grows by noise should not draw the eye.
     if (const QString faint = faintSearchReadout(); !faint.isEmpty()) tip += "\n" + faint;
+    const FaintMeteorWatch::Status meteors = session_->faintMeteorStatus();
+    detectionPanel_->showFaintMeteors(meteors.active ? faintMeteorLine(meteors) : QString());
     if (!shortPills.isEmpty() && session_->recordingStatus().active) shortPills.prepend(shortPills.first() + " · ● REC");
     modeLabel_->setShortForms(shortPills);
     modeLabel_->setText(pill);

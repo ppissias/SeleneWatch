@@ -853,9 +853,17 @@ std::optional<ClipDescription> describePaths(const std::vector<TriggerPoint>& tr
     return moving;
 }
 
-} // namespace
+// Feature-148: what the search for faint meteors measured of one light.
+QString streakFindText(const TriggerPoint& find, std::optional<double> arcsecPerPixel)
+{
+    const SkyPath& path = find.path;
+    return QString("a faint light on %1 searched pictures over %2, from %3 to %4 at %5, %6 σ in three pictures together")
+        .arg(path.frames).arg(timeText(path.seconds), pointText(path.from), pointText(path.to), speedText(path.pixelsPerSecond, arcsecPerPixel))
+        .arg(find.sigma, 0, 'f', 1);
+}
 
-ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const std::optional<ActivityRun>& run,
+// The clip without the finds of the search for faint meteors.
+ClipDescription describeDetected(const std::vector<TriggerPoint>& triggers, const std::optional<ActivityRun>& run,
     std::optional<double> arcsecPerPixel, TrackRules rules, const std::optional<std::vector<PatchPoint>>& patchRecords,
     const std::vector<StreakTrace>& traces)
 {
@@ -1036,6 +1044,35 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
     return {ClipGroup::Other, text + strongestText};
 }
 
+} // namespace
+
+ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const std::optional<ActivityRun>& run,
+    std::optional<double> arcsecPerPixel, TrackRules rules, const std::optional<std::vector<PatchPoint>>& patchRecords,
+    const std::vector<StreakTrace>& traces)
+{
+    std::vector<TriggerPoint> detected;
+    QStringList finds;
+    for (const TriggerPoint& trigger : triggers)
+    {
+        if (trigger.change == TriggerPoint::Change::Streak) finds << streakFindText(trigger, arcsecPerPixel);
+        else detected.push_back(trigger);
+    }
+    if (finds.isEmpty()) return describeDetected(triggers, run, arcsecPerPixel, rules, patchRecords, traces);
+    if (detected.empty())
+        return {ClipGroup::Moving, "found only by the search for faint meteors: " + finds.join("; "), std::vector<bool>(triggers.size(), true)};
+
+    // The same light may be in both. The places say so, and neither measurement is left out.
+    ClipDescription clip = describeDetected(detected, run, arcsecPerPixel, rules, patchRecords, traces);
+    if (clip.group != ClipGroup::Wide) clip.group = ClipGroup::Moving;
+    clip.facts += "; the search for faint meteors saw " + finds.join("; ");
+    std::vector<bool> moving;
+    size_t next = 0;
+    for (const TriggerPoint& trigger : triggers)
+        moving.push_back(trigger.change == TriggerPoint::Change::Streak || clip.onMovingTrack(next++));
+    clip.movingTriggers = std::move(moving);
+    return clip;
+}
+
 std::vector<std::vector<size_t>> clipsIntoEvents(const std::vector<ClipSpan>& clips)
 {
     std::vector<std::vector<size_t>> events;
@@ -1050,11 +1087,13 @@ std::vector<std::vector<size_t>> clipsIntoEvents(const std::vector<ClipSpan>& cl
         return std::max_element(triggers.begin(), triggers.end(),
             [](const TriggerPoint& a, const TriggerPoint& b) { return a.time < b.time; })->time;
     };
-    // The finds of the faint search do not decide which clips belong together,
+    // The finds of the faint searches do not decide which clips belong together,
     // and a clip with nothing else stands between two others without parting them.
     std::vector<ClipSpan> spans = clips;
     for (ClipSpan& span : spans)
-        std::erase_if(span.triggers, [](const TriggerPoint& t) { return t.change == TriggerPoint::Change::Faint; });
+        std::erase_if(span.triggers, [](const TriggerPoint& t) {
+            return t.change == TriggerPoint::Change::Faint || t.change == TriggerPoint::Change::Streak;
+        });
     for (size_t i = 0; i < spans.size(); ++i)
     {
         const ClipSpan& clip = spans[i];

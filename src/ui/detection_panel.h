@@ -96,7 +96,11 @@ public:
     // Feature-100: the search for faint flashes, with the flashes watch only.
     [[nodiscard]] bool faintSearch() const;
     void setFaintSearch(bool on);
-    void setFaintSearchEditable(bool editable);
+    // Feature-148: the search for faint meteors, with the fast sky watch only, and its line.
+    [[nodiscard]] bool faintMeteors() const;
+    void setFaintMeteors(bool on);
+    void showFaintMeteors(const QString& text);
+    void setFaintSearchEditable(bool editable); // Both.
     // Feature-109: the noise measurement as far as it is, or its result. The
     // window starts it and passes it on; an empty status clears it.
     void setNoiseMeasurement(const TuneWatchStatus& status);
@@ -119,6 +123,7 @@ signals:
     void skyExtrasChanged();
     void watchTimelapseChanged();
     void faintSearchChanged();
+    void faintMeteorsChanged();
     void settingsChanged();
     // Feature-109.
     void noiseMeasurementRequested();
@@ -220,6 +225,9 @@ private:
     // Feature-15: the exposure follower.
     QWidget* meteorRow_;
     QCheckBox* meteorOnly_;
+    QWidget* faintMeteorRow_;
+    QCheckBox* faintMeteors_;
+    QLabel* faintMeteorReading_;
     QCheckBox* follow_;
     QWidget* followControls_;
     QDoubleSpinBox* minExposure_;

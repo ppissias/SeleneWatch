@@ -137,7 +137,7 @@ int runLoadProbe(const QStringList& arguments)
     });
     if (sensor == sensors.end())
         throw std::invalid_argument("Usage: SeleneWatchProbe camera-load OUTPUT ASI120|ASI174|ASI178|ASI533|ASI2600 [--seconds N] [--exposure MS] [--fps N] "
-            "[--raw16] [--live] [--monitoring] [--enhanced] [--no-stabilize] [--no-faint] [--ignore SHARE] [--ram GIB]");
+            "[--raw16] [--live] [--monitoring] [--enhanced] [--no-stabilize] [--no-faint] [--ignore SHARE] [--ram GIB] [--sky]");
 
     auto maps = std::make_shared<LocalLunarSolver>();
     if (!maps->loadMaps()) throw std::runtime_error("The lunar maps cannot be read.");
@@ -172,7 +172,7 @@ int runLoadProbe(const QStringList& arguments)
         double fastest = std::min(1000 / valueOf("--exposure", 33), sensor->bytesPerSecond / bytes);
         if (sensor->rowsPerSecond > 0) fastest = std::min(fastest, sensor->rowsPerSecond / sensor->height);
         const double fps = valueOf("--fps", fastest);
-        if (!has("--no-faint")) faintMs = faintSearchMs(collector.frames, fps);
+        if (!has("--no-faint") && !has("--sky")) faintMs = faintSearchMs(collector.frames, fps);
         source = std::make_unique<ReadyFrames>(collector.frames, drawing.streamInfo(), fps);
     }
 
@@ -182,16 +182,23 @@ int runLoadProbe(const QStringList& arguments)
     notices.failed = [&](const QString& reason) { failure = reason; };
     Session session(&context, arguments[2], std::move(notices));
     CaptureSettings capture;
+    // The fast sky watch gets the same pictures. The time does not depend on what they show.
+    const Watch watch = has("--sky") ? Watch::Sky : Watch::MoonFlashes;
+    capture.target = watchTarget(watch);
     capture.memoryBytes = static_cast<size_t>(valueOf("--ram", 2) * 1024 * 1024 * 1024);
     session.setCaptureSettings(capture);
-    session.setWatch(Watch::MoonFlashes);
-    DetectionSettings detection = defaultDetectionSettings(Watch::MoonFlashes);
+    session.setWatch(watch);
+    DetectionSettings detection = defaultDetectionSettings(watch);
     detection.sigma = 12; // Nothing is there to be found.
-    detection.stabilizeDetection = !has("--no-stabilize");
-    detection.enhancedFlashes = has("--enhanced");
-    detection.ignoreAboveShare = valueOf("--ignore", 0.3);
+    if (watch == Watch::MoonFlashes)
+    {
+        detection.stabilizeDetection = !has("--no-stabilize");
+        detection.enhancedFlashes = has("--enhanced");
+        detection.ignoreAboveShare = valueOf("--ignore", 0.3);
+    }
     session.setDetectionSettings(detection);
     session.setFaintSearch(!has("--no-faint"));
+    session.setFaintMeteors(!has("--no-faint"));
     session.setSource(std::move(source));
     QString error;
     if (!session.start(error, has("--monitoring") ? Session::Mode::Monitoring : Session::Mode::Preview)) throw std::runtime_error(error.toStdString());
@@ -205,10 +212,13 @@ int runLoadProbe(const QStringList& arguments)
     const uint64_t framesBefore = session.acquiredFrames();
     const uint64_t lostBefore = session.droppedFrames().value_or(0);
     const double seconds = valueOf("--seconds", 10);
-    wait(seconds);
+    wait(seconds / 2);
+    if (has("--sky") && has("--monitoring")) (void)session.requestManualSave(); // A clip is saved meanwhile.
+    wait(seconds / 2);
     const ProcessingReading reading = session.processing();
     const uint64_t frames = session.acquiredFrames() - framesBefore, lost = session.droppedFrames().value_or(0) - lostBefore;
     const FaintFlashWatch::Status faint = session.faintSearchStatus();
+    const FaintMeteorWatch::Status meteors = session.faintMeteorStatus();
     session.stop();
     if (!failure.isEmpty()) throw std::runtime_error(failure.toStdString());
     out << QString("%1 %2 %3 | %4 fps, lost %5 of %6 (%7%) | ms a frame: total %8 (p95 %9), detector %10, stabilization %11, fits %12%13%14\n")
@@ -219,5 +229,6 @@ int runLoadProbe(const QStringList& arguments)
         .arg(reading.mean.alignment, 0, 'f', 1).arg(reading.mean.fits, 0, 'f', 1)
         .arg(faintMs ? QString(" | faint search alone %1").arg(*faintMs, 0, 'f', 1) : QString())
         .arg(faint.active ? QString(" | in the watch %1 searched, %2 skipped%3").arg(faint.searched).arg(faint.skipped).arg(faint.problem.isEmpty() ? "" : ", " + faint.problem) : QString());
+    if (meteors.active) out << "    " << faintMeteorLine(meteors) << " Cells of " << meteors.cellPixels << " pixels.\n";
     return 0;
 }

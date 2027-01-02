@@ -484,21 +484,35 @@ struct Mark
 {
     QRect box;
     bool faint{false};
-    QString name; // As the event page names it: the trigger's number, or F and the number of the faint find.
+    QString name; // As the event page names it: the trigger's number, or F or M and the number of the faint find.
 };
 
+// Feature-148: what the detector followed and traced is marked already, and a find of the
+// same light would only draw more boxes over it.
+bool isMarkedAsTrace(const TriggerPoint& find, const std::vector<StreakTrace>& traces)
+{
+    constexpr double kSameLight = 24; // Pixels. A mark is about so large.
+    return std::any_of(traces.begin(), traces.end(), [&](const StreakTrace& trace) {
+        return std::any_of(trace.points.begin(), trace.points.end(), [&](const TracePoint& point) {
+            return std::min(QLineF(point.place, find.path.from).length(), QLineF(point.place, find.path.to).length()) < kSameLight;
+        });
+    });
+}
+
 // The boxes marked on the picture: each patch trigger's (Feature-46) and each
-// find's of the faint search.
+// find's of a faint search.
 std::vector<Mark> marksOf(const OverviewRequest& request)
 {
     std::vector<Mark> marks;
     for (size_t i = 0; i < request.triggers.size(); ++i)
     {
         const TriggerPoint& trigger = request.triggers[i];
-        const bool faint = trigger.change == TriggerPoint::Change::Faint;
+        const bool streak = trigger.change == TriggerPoint::Change::Streak;
+        const bool faint = streak || trigger.change == TriggerPoint::Change::Faint;
+        if (streak && isMarkedAsTrace(trigger, request.traces)) continue;
         if ((trigger.change == TriggerPoint::Change::Rise || trigger.change == TriggerPoint::Change::Fall || faint) && trigger.box.isValid())
             marks.push_back({trigger.box, faint, faint && trigger.faintId > 0
-                ? QString("F%1").arg(trigger.faintId, 3, 10, QChar('0')) : QString::number(i + 1)});
+                ? QString(streak ? "M%1" : "F%1").arg(trigger.faintId, 3, 10, QChar('0')) : QString::number(i + 1)});
     }
     return marks;
 }
@@ -534,7 +548,7 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
     const double k = request.sigma;
     const std::vector<Mark> marks = marksOf(request);
     const bool hasLiveTrigger = std::any_of(request.triggers.begin(), request.triggers.end(),
-        [](const TriggerPoint& t) { return t.change != TriggerPoint::Change::Faint; });
+        [](const TriggerPoint& t) { return t.change != TriggerPoint::Change::Faint && t.change != TriggerPoint::Change::Streak; });
     ClipOverview result;
 
     // What changed anywhere in the clip.
@@ -570,7 +584,7 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
     std::vector<size_t> followed;
     std::map<size_t, QPoint> followedCentres;
     double followedExtent = 0;
-    if (request.patches && request.peakFrameIndex && request.peakPoint && !faintSpot)
+    if (request.faintLight || (request.patches && request.peakFrameIndex && request.peakPoint && !faintSpot))
     {
         std::map<uint64_t, size_t> positions;
         for (size_t p = 0; p < activity.frames.size(); ++p) positions[activity.frames[p].index] = p;
@@ -581,7 +595,8 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
             followedCentres[at->second] = centre;
             followedExtent = std::max(followedExtent, size + 16);
         };
-        const std::vector<PatchPoint> track = followedTrack(*request.patches, *request.peakFrameIndex, *request.peakPoint);
+        const std::vector<PatchPoint> track = request.faintLight ? std::vector<PatchPoint>{}
+            : followedTrack(*request.patches, *request.peakFrameIndex, *request.peakPoint);
         // The same light, traced further than the detector followed it.
         const auto trace = std::find_if(request.traces.begin(), request.traces.end(), [&](const StreakTrace& t) {
             return std::any_of(t.points.begin(), t.points.end(), [&](const TracePoint& p) {
@@ -590,7 +605,9 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
                 });
             });
         });
-        if (trace != request.traces.end())
+        if (request.faintLight)
+            for (const auto& [frameIndex, place] : request.faintLight->places) follow(frameIndex, place, request.faintLight->lengthPixels);
+        else if (trace != request.traces.end())
             for (const TracePoint& point : trace->points) follow(point.frameIndex, point.place, point.length);
         else
             for (const PatchPoint& patch : track)
@@ -775,6 +792,10 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
         result.markNames << (named ? mark.name : QString());
         drawMark(painter, scaled, result.markNames.back(), beside ? kFaintMark : kMark, beside);
     }
+    for (const TriggerPoint& trigger : request.triggers)
+        if (trigger.change == TriggerPoint::Change::Streak && !isMarkedAsTrace(trigger, request.traces))
+            drawMark(painter, QRectF(trigger.path.to.x() * scaleX, trigger.path.to.y() * scaleY, scaleX, scaleY), "end",
+                hasLiveTrigger ? kFaintMark : kMark, hasLiveTrigger);
     for (const StreakTrace& trace : request.traces)
         for (const TracePoint* end : {&trace.points.front(), &trace.points.back()})
             if (!end->detected)

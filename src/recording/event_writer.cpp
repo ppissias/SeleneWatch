@@ -153,6 +153,8 @@ QString sensorOffsetField(const ClipTrigger& trigger)
     return QString(" sensor_offset=(%1,%2)").arg(trigger.sensorDx).arg(trigger.sensorDy);
 }
 
+uint64_t framesOf(const StreakPlace& place) { return place.lastFrame - place.firstFrame + 1; }
+
 QString triggerFields(const ClipTrigger& trigger)
 {
     QString text = QString("onset_frame_index=%1 trigger_frame_index=%2")
@@ -181,6 +183,19 @@ QString triggerFields(const ClipTrigger& trigger)
         if (!readings.isEmpty()) text += " faint_readings=" + readings.join(',');
         text += QString(" peak=(%1,%2) box=(%3,%4,%5,%6)").arg(trigger.peakX).arg(trigger.peakY)
             .arg(trigger.boxX).arg(trigger.boxY).arg(trigger.boxWidth).arg(trigger.boxHeight);
+        text += stabilizationFields(trigger) + sensorOffsetField(trigger);
+    }
+    else if (trigger.kind == TriggerKind::Streak)
+    {
+        // Feature-148: the values of the find's line in faint_meteors.txt. Its places have lines of their own.
+        const TriggerPoint find = triggerPointOf(trigger);
+        const auto placeText = [](QPointF p) { return QString("(%1,%2)").arg(p.x(), 0, 'f', 1).arg(p.y(), 0, 'f', 1); };
+        text += QString(" kind=streak streak_id=%1 streak_pictures=%2 streak_frames_together=%3 streak_cell_px=%4 streak_seconds=%5")
+            .arg(find.faintId, 3, 10, QChar('0')).arg(find.path.frames).arg(framesOf(trigger.streak.places.front()))
+            .arg(trigger.streak.cellPixels).arg(find.path.seconds, 0, 'f', 6);
+        text += QString(" streak_px_s=%1 streak_sigma=%2 streak_from=%3 streak_to=%4 peak=(%5,%6) box=(%7,%8,%9,%10)")
+            .arg(find.path.pixelsPerSecond, 0, 'f', 1).arg(find.sigma, 0, 'f', 1).arg(placeText(find.path.from), placeText(find.path.to))
+            .arg(trigger.peakX).arg(trigger.peakY).arg(trigger.boxX).arg(trigger.boxY).arg(trigger.boxWidth).arg(trigger.boxHeight);
         text += stabilizationFields(trigger) + sensorOffsetField(trigger);
     }
     else
@@ -258,18 +273,22 @@ bool isLarge(const ClipTrigger& trigger)
     return trigger.kind == TriggerKind::Automatic && (trigger.change == ChangeKind::LargeRise || trigger.change == ChangeKind::LargeFall);
 }
 
+bool isFaintFind(const ClipTrigger& trigger) { return trigger.kind == TriggerKind::Faint || trigger.kind == TriggerKind::Streak; }
+
+// How far a faint search's find stands out. A watch has only one of these searches.
+double scoreOf(const ClipTrigger& find) { return find.kind == TriggerKind::Streak ? find.streak.sigma : find.faint.score; }
+
 // The trigger that a clip's text and pictures are about: the strongest of the live
-// detection. Without one, the find of the faint search with the highest score.
+// detection. Without one, the find of a faint search that stands out most.
 const ClipTrigger& featuredTrigger(const EventClip& clip)
 {
     const ClipTrigger* featured = &clip.triggers.front();
     for (const ClipTrigger& trigger : clip.triggers)
     {
         if (trigger.kind == TriggerKind::Manual) continue;
-        if (trigger.kind == TriggerKind::Faint)
+        if (isFaintFind(trigger))
         {
-            if (featured->kind == TriggerKind::Manual
-                || (featured->kind == TriggerKind::Faint && trigger.faint.score > featured->faint.score)) featured = &trigger;
+            if (featured->kind == TriggerKind::Manual || (isFaintFind(*featured) && scoreOf(trigger) > scoreOf(*featured))) featured = &trigger;
             continue;
         }
         if (featured->kind != TriggerKind::Automatic) { featured = &trigger; continue; }
@@ -287,13 +306,18 @@ const ClipTrigger& featuredTrigger(const EventClip& clip)
 }
 
 // The same with a light that moves through a sky clip: the strongest trigger on its path, also
-// when something else was brighter, for example a particle that hit the sensor.
+// when something else was brighter, for example a particle that hit the sensor. When only the
+// search for faint meteors saw such a light, its find.
 const ClipTrigger& shownTrigger(const EventClip& clip, const ClipDescription& description)
 {
     const ClipTrigger* shown = nullptr;
     if (description.movingPeak)
         for (size_t i = 0; i < clip.triggers.size(); ++i)
-            if (description.onMovingTrack(i) && (!shown || clip.triggers[i].peakSigma > shown->peakSigma)) shown = &clip.triggers[i];
+            if (description.onMovingTrack(i) && clip.triggers[i].kind == TriggerKind::Automatic
+                && (!shown || clip.triggers[i].peakSigma > shown->peakSigma)) shown = &clip.triggers[i];
+    if (!description.movingPeak && description.group != ClipGroup::Wide)
+        for (const ClipTrigger& trigger : clip.triggers)
+            if (trigger.kind == TriggerKind::Streak && (!shown || trigger.streak.sigma > shown->streak.sigma)) shown = &trigger;
     return shown ? *shown : featuredTrigger(clip);
 }
 
@@ -311,17 +335,28 @@ QString faintFactsLine(const ClipTrigger& trigger)
         + (find.endedAfter ? QString(" · only %1 frames after it").arg(*find.endedAfter) : QString());
 }
 
+// The same of a find of the search for faint meteors.
+QString streakFactsLine(const ClipTrigger& trigger)
+{
+    const TriggerPoint find = triggerPointOf(trigger);
+    const uint64_t together = framesOf(trigger.streak.places.front());
+    return QString("M%1 · %2 σ in three pictures together · on %3 pictures%4 over %5 s, at %6 px/s")
+        .arg(find.faintId, 3, 10, QChar('0')).arg(find.sigma, 0, 'f', 1).arg(find.path.frames)
+        .arg(together > 1 ? QString(" of %1 frames each").arg(together) : QString())
+        .arg(find.path.seconds, 0, 'f', 3).arg(find.path.pixelsPerSecond, 0, 'f', 0);
+}
+
 // The overview's lines about the clip: when and how it was triggered, the
 // measurement of the trigger that it is about, the clip's extent, and its flags.
 QStringList overviewCaption(const EventClip& clip, const ClipTrigger& shown, bool duringCorrection)
 {
     const ClipTrigger* featured = &shown;
-    // A find of the faint search is named with its own time and frame, which the pictures show.
-    const ClipTrigger& first = featured->kind == TriggerKind::Faint ? *featured : clip.triggers.front();
+    // A find of a faint search is named with its own time and frame, which the pictures show.
+    const ClipTrigger& first = isFaintFind(*featured) ? *featured : clip.triggers.front();
     QStringList lines;
     const bool manual = featured->kind == TriggerKind::Manual;
-    const bool large = isLarge(*featured), faint = featured->kind == TriggerKind::Faint;
-    const QString kind = manual ? "Save now" : faint ? "found by the faint search"
+    const bool large = isLarge(*featured), faint = isFaintFind(*featured), streak = featured->kind == TriggerKind::Streak;
+    const QString kind = manual ? "Save now" : streak ? "found by the search for faint meteors" : faint ? "found by the faint search"
         : featured->change == ChangeKind::LargeRise ? "large brightening"
         : featured->change == ChangeKind::LargeFall ? "large darkening"
         : featured->change == ChangeKind::Fall ? "darkening" : "automatic trigger";
@@ -334,11 +369,12 @@ QStringList overviewCaption(const EventClip& clip, const ClipTrigger& shown, boo
         .arg(kind, targetLabel);
     if (featured->motionOnly) heading += " · enhanced shadow (motion)";
     if (first.fallbackTiming) heading += " · timing estimated";
-    const auto finds = std::count_if(clip.triggers.begin(), clip.triggers.end(),
-        [](const ClipTrigger& t) { return t.kind == TriggerKind::Faint; });
+    const auto finds = std::count_if(clip.triggers.begin(), clip.triggers.end(), isFaintFind);
     if (const auto others = static_cast<std::ptrdiff_t>(clip.triggers.size()) - finds; others > 1)
         heading += QString(" · %1 triggers").arg(others);
-    if (finds > (faint ? 1 : 0)) heading += QString(" · %1 of the faint search").arg(finds);
+    if (finds > (faint ? 1 : 0))
+        heading += QString(" · %1 of the %2").arg(finds).arg(std::any_of(clip.triggers.begin(), clip.triggers.end(),
+            [](const ClipTrigger& t) { return t.kind == TriggerKind::Streak; }) ? "search for faint meteors" : "faint search");
     if (clip.triggers.front().continuesPreviousClip) heading += " · continues the previous clip";
     lines << heading;
     const QString frameSuffix = clip.triggers.size() > 1 && featured->triggerFrameIndex != first.triggerFrameIndex
@@ -346,7 +382,7 @@ QStringList overviewCaption(const EventClip& clip, const ClipTrigger& shown, boo
     if (manual)
         lines << QString("Requested at %1 · K %2").arg(captionTime(featured->requestedAt)).arg(featured->settings.sigma, 0, 'g', 4);
     else if (faint)
-        lines << faintFactsLine(*featured);
+        lines << (streak ? streakFactsLine(*featured) : faintFactsLine(*featured));
     else if (large)
         lines << QString("%1% of the frame at K at once, median difference %2 ADU%3 · K %4")
             .arg(100 * featured->share, 0, 'f', 1).arg(featured->medianDifferenceAdu, 0, 'f', 1).arg(frameSuffix)
@@ -369,7 +405,7 @@ QStringList overviewCaption(const EventClip& clip, const ClipTrigger& shown, boo
     for (size_t i = 1; i < clip.frames.size(); ++i)
         if (clip.frames[i]->frameIndex > clip.frames[i - 1]->frameIndex + 1)
             dropped += clip.frames[i]->frameIndex - clip.frames[i - 1]->frameIndex - 1;
-    const QString event = first.kind == TriggerKind::Faint ? "flash" : "trigger";
+    const QString event = streak ? "light" : faint ? "flash" : "trigger";
     const double before = std::chrono::duration<double>(first.intervalTime - start).count();
     lines << QString("Clip: %1 frames, %2 s, from %3 · ended: %4")
         .arg(clip.frames.size()).arg(std::chrono::duration<double>(clip.frames.back()->intervalTime() - start).count(), 0, 'f', 2)
@@ -656,6 +692,58 @@ bool showMovingLight(EventClip& clip, const PatchPoint& light, const ClipTrigger
     return true;
 }
 
+// Feature-148: makes the pictures about a light that the search for faint meteors found: the
+// brightest that each pixel was while it passed, less the frames before and after it.
+void showFaintLight(EventClip& clip, const FaintStreak& streak)
+{
+    clip.peak = {};
+    BudgetVector<float>& change = clip.peakDifference;
+    change.clear();
+    std::vector<const Frame*> with, before, after;
+    for (const FramePtr& frame : clip.frames)
+        (frame->frameIndex < streak.places.front().firstFrame ? before : frame->frameIndex > streak.places.back().lastFrame ? after : with)
+            .push_back(frame.get());
+    constexpr size_t kMost = 10; // On each side. More would only add the drift of the stars.
+    std::vector<const Frame*> sky(before.end() - static_cast<std::ptrdiff_t>(std::min(kMost, before.size())), before.end());
+    sky.insert(sky.end(), after.begin(), after.begin() + static_cast<std::ptrdiff_t>(std::min(kMost, after.size())));
+    if (sky.empty() || with.empty()) return;
+    const int width = with.front()->width, height = with.front()->height;
+    try
+    {
+        change.assign(static_cast<size_t>(width) * height, 0.0f);
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x)
+            {
+                double brightest = 0, dark = 0;
+                for (const Frame* frame : with) brightest = std::max(brightest, static_cast<double>(frameIntensity(*frame, x, y)));
+                for (const Frame* frame : sky) dark += frameIntensity(*frame, x, y);
+                change[static_cast<size_t>(y) * width + x] = static_cast<float>(brightest - dark / static_cast<double>(sky.size()));
+            }
+    }
+    catch (const MemoryLimitError&)
+    {
+        change.clear();
+        clip.previewLimited = true;
+    }
+}
+
+const StreakPlace& brightestPlace(const FaintStreak& streak)
+{
+    return *std::max_element(streak.places.begin(), streak.places.end(),
+        [](const StreakPlace& a, const StreakPlace& b) { return a.sigma < b.sigma; });
+}
+
+uint64_t middleFrame(const StreakPlace& place) { return place.firstFrame + (place.lastFrame - place.firstFrame) / 2; }
+
+OverviewRequest::FaintLight faintLightOf(const FaintStreak& streak)
+{
+    OverviewRequest::FaintLight light;
+    for (const StreakPlace& place : streak.places)
+        light.places.emplace_back(middleFrame(place), QPointF(place.x, place.y).toPoint());
+    light.lengthPixels = std::hypot(streak.places[1].x - streak.places[0].x, streak.places[1].y - streak.places[0].y);
+    return light;
+}
+
 void writeStreakTraces(QTextStream& out, const StreakTraces& traces, std::chrono::system_clock::time_point origin)
 {
     if (!traces.notLookedFor.isEmpty())
@@ -679,6 +767,26 @@ void writeStreakTraces(QTextStream& out, const StreakTraces& traces, std::chrono
                 << " detected=" << (point.detected ? "yes" : "no") << "\n";
 }
 
+// Feature-148: where the search for faint meteors saw each light, picture by picture.
+void writeStreakPlaces(QTextStream& out, const EventClip& clip)
+{
+    const auto origin = clip.triggers.front().triggerTime;
+    const auto after = [&](std::chrono::system_clock::time_point time) {
+        return QString::number(std::chrono::duration<double>(time - origin).count(), 'f', 6);
+    };
+    if (std::none_of(clip.triggers.begin(), clip.triggers.end(), [](const ClipTrigger& t) { return t.kind == TriggerKind::Streak; })) return;
+    out << "streak_places: what the search for faint meteors saw; a picture is the frames from first to last, added together;"
+           " sigma is that of the whole picture, never of one of its frames; place on the sensor\n";
+    for (const ClipTrigger& trigger : clip.triggers)
+        if (trigger.kind == TriggerKind::Streak)
+            for (const StreakPlace& place : trigger.streak.places)
+                out << "streak_place: streak=" << QString("%1").arg(trigger.streak.id, 3, 10, QChar('0'))
+                    << " first_frame=" << place.firstFrame << " last_frame=" << place.lastFrame
+                    << " after_s=" << after(place.firstTime) << " last_after_s=" << after(place.lastTime)
+                    << " place=(" << QString::number(place.x, 'f', 1) << "," << QString::number(place.y, 'f', 1) << ")"
+                    << " sigma=" << QString::number(place.sigma, 'f', 1) << "\n";
+}
+
 bool videoLeftInRecording(const EventClip& clip)
 {
     return !clip.captureSettings.recordingClipVideo && !clip.meteorOnly && !clip.stream.looped && !clip.frames.empty()
@@ -700,6 +808,15 @@ TriggerPoint triggerPointOf(const ClipTrigger& trigger)
         point.change = TriggerPoint::Change::Faint;
         point.faintId = trigger.faint.id;
     }
+    else if (trigger.kind == TriggerKind::Streak)
+    {
+        const FaintStreak& streak = trigger.streak;
+        const StreakPlace &first = streak.places.front(), &last = streak.places.back();
+        point.change = TriggerPoint::Change::Streak;
+        point.faintId = streak.id;
+        point.path = {{first.x, first.y}, {last.x, last.y}, streak.pixelsPerSecond,
+            std::chrono::duration<double>(last.firstTime - first.firstTime).count(), streak.places.size(), {}};
+    }
     else switch (trigger.change)
     {
     case ChangeKind::Rise: point.change = TriggerPoint::Change::Rise; break;
@@ -711,7 +828,7 @@ TriggerPoint triggerPointOf(const ClipTrigger& trigger)
     if (trigger.boxWidth > 0 && trigger.boxHeight > 0)
         point.box = QRect(trigger.boxX, trigger.boxY, trigger.boxWidth, trigger.boxHeight);
     point.pixels = trigger.brightPixelCount;
-    point.sigma = trigger.peakSigma;
+    point.sigma = trigger.kind == TriggerKind::Streak ? trigger.streak.sigma : trigger.peakSigma;
     point.track = trigger.track;
     point.sensorOffset = QPoint(trigger.sensorDx, trigger.sensorDy);
     point.continuation = trigger.continuesPreviousClip;
@@ -1471,6 +1588,16 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         overviewInput.peakFrameIndex = clip.peak.frameIndex;
         overviewInput.peakPoint = description.movingPeak->peak;
     }
+    const bool aboutStreak = shown.kind == TriggerKind::Streak;
+    if (aboutStreak)
+    {
+        showFaintLight(clip, shown.streak);
+        const StreakPlace& brightest = brightestPlace(shown.streak);
+        overviewInput.peakFrameIndex = middleFrame(brightest);
+        overviewInput.peakPoint = QPointF(brightest.x, brightest.y).toPoint();
+        overviewInput.faintLight = faintLightOf(shown.streak);
+        overviewInput.referenceTime = shown.triggerTime;
+    }
     overviewInput.caption = overviewCaption(clip, shown, std::any_of(clip.triggers.begin(), clip.triggers.end(),
         [this](const ClipTrigger& t) { return t.timestampKnown && duringMountCorrection(t.triggerTime); }));
     {
@@ -1583,6 +1710,7 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
                     << " triggered=" << (point.triggered ? "yes" : "no") << "\n";
         }
         if (traces) writeStreakTraces(out, *traces, clip.triggers.front().triggerTime);
+        writeStreakPlaces(out, clip);
         writeGuidingLines(out, clip, pulses_, guideStates_);
         out << "detector: per-pixel sigma / compact patch\n";
         out << "reference_policy: update background outside passing patch boxes plus one pixel; clip collection does not hold learning\n";
@@ -1698,8 +1826,8 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         clip, hasOverviewData ? &overviewData : nullptr, description, 512, previewGifNote);
 
     // A find of the faint search has its brightest frame as its trigger, and may be lit before it.
-    const ClipTrigger& featured = featuredTrigger(clip);
-    const bool aboutFaint = featured.kind == TriggerKind::Faint && !clip.peak.ready;
+    const ClipTrigger& featured = aboutStreak ? shown : featuredTrigger(clip);
+    const bool aboutFaint = isFaintFind(featured) && !clip.peak.ready;
     const uint64_t onset = !aboutFaint ? clip.triggers.front().onsetFrameIndex
         : featured.faint.firstLitFrame ? featured.faint.firstLitFrame : featured.onsetFrameIndex;
     FramePtr baseline;
@@ -1710,7 +1838,8 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
     const ClipTrigger& peakTrigger = aboutFaint ? featured : *std::max_element(clip.triggers.begin(), clip.triggers.end(),
         [](const ClipTrigger& a, const ClipTrigger& b) { return a.brightPixelCount < b.brightPixelCount; });
     const auto peakFrame = std::find_if(clip.frames.begin(), clip.frames.end(), [&](const FramePtr& frame) {
-        return frame->frameIndex == (clip.peak.ready ? clip.peak.frameIndex : peakTrigger.triggerFrameIndex);
+        return frame->frameIndex == (clip.peak.ready ? clip.peak.frameIndex
+            : aboutStreak ? *overviewInput.peakFrameIndex : peakTrigger.triggerFrameIndex);
     });
     const FramePtr peak = peakFrame == clip.frames.end() ? clip.frames.front() : *peakFrame;
     // Metadata and native evidence are closed. Retain just the two frames
@@ -1768,7 +1897,17 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         {
             const bool peakFall = clip.peak.change == ChangeKind::Fall;
             float maximum = 0.001f;
-            for (float v : clip.peakDifference) maximum = std::max(maximum, peakFall ? -v : v);
+            QRect streakBox;
+            if (aboutStreak)
+            {
+                // A faint light would be lost beside a hot pixel or a lamp elsewhere.
+                const SkyPath path = triggerPointOf(shown).path;
+                streakBox = QRectF(path.from, path.to).normalized().adjusted(-8, -8, 8, 8).toAlignedRect() & difference.rect();
+                for (int y = streakBox.top(); y <= streakBox.bottom(); ++y)
+                    for (int x = streakBox.left(); x <= streakBox.right(); ++x)
+                        maximum = std::max(maximum, clip.peakDifference[static_cast<size_t>(y) * peak->width + x]);
+            }
+            else for (float v : clip.peakDifference) maximum = std::max(maximum, peakFall ? -v : v);
             for (int y = 0; y < peak->height; ++y)
             {
                 auto* row = reinterpret_cast<QRgb*>(difference.scanLine(y));
@@ -1782,8 +1921,13 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
             }
             QPainter painter(&difference);
             painter.setPen(QPen(Qt::red, 1));
-            painter.drawRect(QRect(clip.peak.boxX, clip.peak.boxY, clip.peak.boxWidth, clip.peak.boxHeight));
-            painter.drawText(8, 18, QString(peakOfPath
+            if (aboutStreak)
+            {
+                painter.drawRect(streakBox);
+                painter.drawText(8, 18, "Brightest while the light passed, less the frames before and after; display scaled");
+            }
+            else painter.drawRect(QRect(clip.peak.boxX, clip.peak.boxY, clip.peak.boxWidth, clip.peak.boxHeight));
+            if (!aboutStreak) painter.drawText(8, 18, QString(peakOfPath
                 ? "Difference from frames before and after; peak %1 sigma; display scaled" : peakFall
                 ? "Pre-update reference fall; peak %1 sigma; display scaled"
                 : "Pre-update reference difference; peak %1 sigma; display scaled")
@@ -1844,6 +1988,7 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         if (!peakPreviewNote.isEmpty()) out << "peak_preview: " << peakPreviewNote << "\n";
         out << "peak_preview_role: " << (peakOfPath ? "strongest patch of the light that moves; the difference is from frames before and after it"
             : clip.peak.ready ? "selected automatic passing patch"
+            : aboutStreak ? "strongest picture of the light that the search for faint meteors found; the difference is the brightest while it passed, less the frames before and after"
             : peakTrigger.kind == TriggerKind::Faint ? "frame of the flash that the faint search found"
             : "capture request frame; no measured passing peak") << "\n";
         if (clip.peak.ready)
@@ -1935,7 +2080,7 @@ OverviewRequest EventWriter::overviewRequest(const EventClip& clip) const
     const ClipTrigger& first = clip.triggers.front();
     const ClipTrigger& featured = featuredTrigger(clip);
     const auto liveIt = std::find_if(clip.triggers.begin(), clip.triggers.end(),
-        [](const ClipTrigger& t) { return t.kind != TriggerKind::Faint; });
+        [](const ClipTrigger& t) { return !isFaintFind(t); });
     const ClipTrigger& settingsTrigger = liveIt != clip.triggers.end() ? *liveIt : first;
     OverviewRequest request;
     request.sigma = settingsTrigger.settings.sigma;
@@ -1944,8 +2089,8 @@ OverviewRequest EventWriter::overviewRequest(const EventClip& clip) const
     request.minPixels = settingsTrigger.settings.minPixels;
     request.onsetFrameIndex = settingsTrigger.onsetFrameIndex;
     if (settingsTrigger.kind == TriggerKind::Automatic) request.darkening = settingsTrigger.settings.darkening;
-    // The faint search finds only light. Falls are the edge of the drifting Moon.
-    else if (first.kind == TriggerKind::Faint) request.darkening = false;
+    // The faint searches find only light. Falls are the edge of the drifting Moon.
+    else if (isFaintFind(first)) request.darkening = false;
     request.referenceTime = settingsTrigger.triggerTime;
     if (clip.peak.ready)
     {
@@ -2017,7 +2162,8 @@ bool EventWriter::appendCandidates(const Job& job, const ClipWriteResult& result
         out << captureUtcText(trigger.triggerTime, trigger.timestampKnown) << " ";
         if (pending)
             out << (trigger.kind == TriggerKind::Manual ? "manual_pending "
-                : trigger.kind == TriggerKind::Faint ? "faint_pending " : "candidate_pending ");
+                : trigger.kind == TriggerKind::Faint ? "faint_pending "
+                : trigger.kind == TriggerKind::Streak ? "streak_pending " : "candidate_pending ");
         out << triggerFields(trigger)
             << " mode=" << targetName(clip.captureSettings.target)
             << (trigger.timestampKnown && duringMountCorrection(trigger.triggerTime) ? " during_mount_correction=yes" : "")

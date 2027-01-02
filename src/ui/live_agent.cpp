@@ -332,6 +332,7 @@ QJsonObject LiveAgent::status() const
     detection.remove("darkening");
     detection.remove("oneFrameSinceFeature49");
     if (window_.watch_ == Watch::MoonFlashes) detection["faintSearch"] = window_.detectionPanel_->faintSearch();
+    if (window_.watch_ == Watch::Sky) detection["faintMeteors"] = window_.detectionPanel_->faintMeteors();
     out["detection"] = detection;
     out["maskShapes"] = settings.mask.count();
     if (settings.mask.count()) out["mask"] = QString::fromStdString(settings.mask.text());

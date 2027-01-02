@@ -4,6 +4,7 @@
 #include "session/blip_injector.h"
 #include "session/clock_check.h"
 #include "session/faint_flash_watch.h"
+#include "session/faint_meteor_watch.h"
 #include "session/processing_monitor.h"
 #include "session/frame_stabilizer.h"
 #include "session/star_drift_tracker.h"
@@ -240,6 +241,11 @@ public:
     [[nodiscard]] FaintFlashWatch::Status faintSearchStatus() const { return faintWatch_.status(); }
     // How many frames after a flash the faint search may still find it. 0 when it does not run.
     [[nodiscard]] size_t faintSearchLookBack() const { return faintWatch_.searching() ? FaintFlashWatch::kLookBack : 0; }
+    // Feature-148: while watching for fast sky events, also search for meteors
+    // too faint for the detector, and save a clip of each. Context thread; taken
+    // when a watch folder opens.
+    void setFaintMeteors(bool enabled);
+    [[nodiscard]] FaintMeteorWatch::Status faintMeteorStatus() const { return meteorWatch_.status(); }
     // Feature-17. Context thread, while stopped only. Updates the single
     // output root used for events/<mode>/, recordings/, and timelapses/.
     void setOutputRoot(const QString& outputRoot);
@@ -323,7 +329,8 @@ public:
     void logAutoTune(const QString& lines);
     // Tests: the recording writer's drive query and pace.
     [[nodiscard]] RecordingWriter& recordingWriter() { return recorder_; }
-    // Tests: the faint search's pace.
+    // Tests: the pace of the faint searches.
+    [[nodiscard]] FaintMeteorWatch& faintMeteorWatch() { return meteorWatch_; }
     [[nodiscard]] FaintFlashWatch& faintWatch() { return faintWatch_; }
 
     // Feature-18 time-lapse mode. Starts from Preview (or starts Preview if
@@ -390,7 +397,7 @@ private:
     void onFailed(const std::string& message) override;
 
     void post(std::function<void()> call);
-    // The observer's Save now, and the clips that the faint search asks for (Feature-104).
+    // The observer's Save now, and the clips that a faint search asks for (Feature-104, Feature-148).
     void applySaveRequests();
     // The end of a watch, or a break in its frames. The faint search decides
     // about its last spots first, so that they get their clips too. Without a
@@ -535,7 +542,7 @@ private:
     bool testingTools_{false};
     Watch watch_{Watch::MoonFlashes};
     double watchTimelapseSeconds_{0};
-    bool faintSearch_{false};
+    bool faintSearch_{false}, faintMeteors_{false};
     // Feature-113, under requestMutex_: the clips that the faint search asked
     // for, with the group events that each one serves, and those that were saved
     // for an event of the group.
@@ -587,6 +594,7 @@ private:
     // Feature-100. Finished before the nightly report, which reads what it wrote.
     FaintFlashWatch faintWatch_;
     bool faintMemoryTold_{false};
+    FaintMeteorWatch meteorWatch_; // Feature-148. Finished before the nightly report as well.
     std::chrono::nanoseconds lastFrameTime_{}; // intervalTime() of the newest frame.
     bool recording_{false};
     std::optional<uint64_t> recordingScheduleRevision_; // Schedule that started the recording.

@@ -92,6 +92,8 @@ There are two ways to watch:
 
 For a meteor watch, you can tick **Only keep meteors** before starting Fast sky monitoring. It looks for fast motion across consecutive frames. **It permanently removes the SER video of every clip in which it finds no likely meteor.** Pictures and measurements stay. Leave it off to keep every recording, including possible single-frame meteors.
 
+To catch fainter meteors, tick **Faint meteors (experimental)**. A second search then looks at every frame for a faint light that moves on by the same step three times in a row, and saves a clip of each. [Faint meteors](MANUAL.md#faint-meteors-experimental)
+
 For a long lens on a fixed tripod, **Compensate for star drift** helps the detector follow the stars as they move. [Watching the sky](MANUAL.md#2-watching-the-sky)
 
 In the morning, a report lists the night's events. It groups them by what was measured, not by guesses: **brief** (everything in one place within a fifth of a second, such as a glint or a very short meteor), **moving** (along a straight line, such as an aircraft, a satellite or a meteor seen on several frames), **wide** (a large part of the sky at once, such as lightning) and **other**. A long aircraft crossing saved as several clips is shown as one event. Each event shows its frames, plays its animation, and opens the original video in your SER player or, with **Open in SeleneWatch**, in SeleneWatch's own viewer to adjust brightness and asinh stretch, zoom and pan, choose a frame range and crop, and export an animated GIF or an uncompressed AVI with per-frame UTC times.

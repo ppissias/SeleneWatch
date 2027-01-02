@@ -28,6 +28,9 @@ struct FaintStreak
     std::vector<StreakPlace> places;
     double sigma{0}; // Of the best three in a row, taken together.
     double pixelsPerSecond{0};
+    int cellPixels{2};         // How finely it was searched for.
+    bool timestampKnown{true}; // Of its frames.
+    bool testFrames{false};    // At least one of them is no real camera frame.
 };
 
 // How finely the search looks, and how far a find must stand out.
@@ -67,6 +70,8 @@ public:
     // The finds that are new or went on with this frame. One that goes on
     // comes again with the same id and one more place.
     std::vector<FaintStreak> add(const Frame& frame);
+    // The next frame does not follow the last one, and the sky may look different.
+    void forgetSky();
 
     struct Counts
     {
@@ -92,6 +97,7 @@ private:
         uint64_t firstFrame{0}, lastFrame{0};
         std::chrono::system_clock::time_point firstTime{}, lastTime{};
         std::chrono::nanoseconds begin{}; // On the clock of the intervals.
+        bool timestampKnown{true}, testFrames{false};
         std::vector<Peak> peaks;          // From top to bottom.
     };
     // The same light on the last three pictures, oldest first.
@@ -109,11 +115,11 @@ private:
     };
 
     void resize(const Frame& frame);
-    void forgetSky();
     void addToSum(const Frame& frame);
     void searchPicture(std::vector<FaintStreak>& finds);
     // Learns the sky from the picture, and turns it into multiples of the noise.
-    void compareWithSky(float weight, bool learning);
+    // How much brighter than the sky the whole picture is, on average, in multiples of the noise.
+    double compareWithSky(float weight, bool learning);
     void smoothExcess();
     void addUpAlongLines();
     [[nodiscard]] std::vector<Peak> findPeaks() const;

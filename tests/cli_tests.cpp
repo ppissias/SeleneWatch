@@ -1,3 +1,5 @@
+#include "drawn_meteor.h"
+
 #include "cli/cli_options.h"
 #include "cli/cli_report.h"
 #include "cli/cli_runner.h"
@@ -308,6 +310,7 @@ private slots:
     void evidenceWithoutVideosNamesTheFrames();
     void onlyFramesOfTheRecordingAreLeftThere();
     void faintSearchListsWhatTheDetectorMisses();
+    void faintSearchFindsMeteorsInTheSky();
     void failedClipExportCanBeResumed();
     void crossingsDetectionAndObjectLimitsOnAvi();
     void autoTuneStaysJustAboveTheNoise();
@@ -1179,6 +1182,41 @@ void CliTests::faintSearchListsWhatTheDetectorMisses()
     QCOMPARE(runCli(args + QStringList{"--scan-only"}, out, err), CliExitCode::Usage);
     QCOMPARE(runCli(args + QStringList{"--watch", "crossings"}, out, err), CliExitCode::Usage);
     QCOMPARE(runCli(args + QStringList{"--point-width", "0.2"}, out, err), CliExitCode::Usage);
+}
+
+// Feature-148: the same option finds faint meteors when the sky is watched.
+void CliTests::faintSearchFindsMeteorsInTheSky()
+{
+    QTemporaryDir temp;
+    const QString recording = temp.filePath("meteor.ser");
+    {
+        QFile file(recording);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        SerWriter writer(file);
+        QString error;
+        for (int i = 0; i < 240; ++i)
+        {
+            const Frame frame = picture(i, faintMeteor(150));
+            if (i == 0) QVERIFY2(writer.start(frame, "TestCam", error, true), qPrintable(error));
+            QVERIFY2(writer.append(frame, error), qPrintable(error));
+        }
+        QVERIFY2(writer.finish(error), qPrintable(error));
+    }
+    QString outText, errText;
+    QTextStream out(&outText), err(&errText);
+    const QString outputDir = temp.filePath("out");
+    QVERIFY2(runCli({"SeleneWatchCli", "scan", recording, "--watch", "sky", "--k", "9", "--faint-search", "--output", outputDir}, out, err) == CliExitCode::Ok,
+        qPrintable(errText));
+    const QJsonObject row = readJsonFile(QDir(outputDir).filePath("batch_summary.json")).value("recordings").toArray().first().toObject();
+    QCOMPARE(row.value("candidate_count").toInt(-1), 0);
+    QCOMPARE(row.value("faint_count").toInt(-1), 1);
+    QCOMPARE(row.value("clips_saved").toInt(-1), 1);
+    QVERIFY2(outText.contains("1 possible faint meteor(s)"), qPrintable(outText));
+    QFile evidence(QDir(outputDir).filePath(row.value("report_path").toString())), batch(QDir(outputDir).filePath("batch_report.html"));
+    QVERIFY(evidence.open(QIODevice::ReadOnly) && batch.open(QIODevice::ReadOnly));
+    QVERIFY(evidence.readAll().contains("id='faint-meteors'"));
+    const QByteArray batchPage = batch.readAll();
+    QVERIFY(batchPage.contains("Possible faint meteors") && batchPage.contains("#faint-meteors\""));
 }
 
 void CliTests::failedClipExportCanBeResumed()
