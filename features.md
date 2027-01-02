@@ -18,7 +18,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-144 — Asteroid occultations: go to the star, know it, and time it](#feature-144--asteroid-occultations-go-to-the-star-know-it-and-time-it) | **[Built](#the-design-that-is-built), waiting for a real star.** Name the star, let **Go to…** find it, see its name in the picture, and record the event with times whose accuracy is known. Open: a night with a real mount and star, the delay of the cameras, and a video opened in PyMovie and Tangra. |
 | Future enhancements | [Feature-145 — Velocity-consistent sky track fitting and faint streak continuation](#feature-145--velocity-consistent-sky-track-fitting-and-faint-streak-continuation) | **Built, both parts.** Reject far-away outliers and stationary twinkling-star pairs in sky track fitting, and trace faint meteor streaks across neighbouring frames in saved clips. [First review](#review-of-feature-145-1-january-2027), [second review](#second-review-of-feature-145-1-january-2027). What was built: [Part 1](#what-was-built-for-part-1-of-feature-145-1-january-2027), [Part 2](#what-was-built-for-part-2-of-feature-145-1-january-2027). A night under the sky with the new program is open. |
 | Future enhancements | [Feature-147 — Focus a wide lens with a star](#feature-147--focus-a-wide-lens-with-a-star) | **Built, and used on one evening with a real lens.** The fixed exposure and the better search that came [out of it](#after-the-first-evening-with-a-real-lens-2-january-2027) wait for the next one. A **Focus** tab in **Measure**: SeleneWatch finds a star and a fitting exposure, you turn the lens by hand and see whether the star gets sharper or wider. [What was built](#what-was-built-for-feature-147-1-january-2027), [the design](#the-design-to-build-1-january-2027), [design review](#review-of-feature-147-1-january-2027). |
-| Future enhancements | [Feature-148 — A live search for faint meteors](#feature-148--a-live-search-for-faint-meteors) | **Design for review, nothing built.** A second look at every frame of **Fast sky events**, for meteors whose light is drawn out into a faint line. It fits itself to the camera's frame rate and to the computer. [Design review](#review-of-feature-148-2-january-2027). |
+| Future enhancements | [Feature-148 — A live search for faint meteors](#feature-148--a-live-search-for-faint-meteors) | **Agreed, step 1 is being built.** A second look at every frame of **Fast sky events**, for meteors whose light is drawn out into a faint line. It fits itself to the camera's frame rate and to the computer. [Design review](#review-of-feature-148-2-january-2027), [what was decided](#what-was-decided-after-the-review-of-feature-148-2-january-2027). |
 | Set aside | [Feature-142 — Flash persistence, motion and the lunar limb](#feature-142--flash-persistence-motion-and-the-lunar-limb) | **Set aside on 31 December 2026.** SeleneWatch already shows nearly all of it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -3222,7 +3222,7 @@ All stars found in these trials were real. With eight frames added, which makes 
 
 ## Feature-148 — A live search for faint meteors
 
-**Design for review, 2 January 2027. Nothing is built.** The maintainer wants this search, and it should fit itself to the computer, so that no frames are lost, also with larger and faster cameras. A way to limit the frame rate was to be considered. This design replaces the first proposal of the same day. Its numbers come from a trial version in C++, which is not part of the program.
+**Designed, reviewed and agreed on 2 January 2027. Step 1 is being built.** Where the design and [what was decided after the review](#what-was-decided-after-the-review-of-feature-148-2-january-2027) differ, the decisions hold. The maintainer wants this search, and it should fit itself to the computer, so that no frames are lost, also with larger and faster cameras. A way to limit the frame rate was to be considered. This design replaces the first proposal of the same day. Its numbers come from a trial version in C++, which is not part of the program.
 
 **In short:** every frame takes part, also with fast cameras. These have their frames added together, so that 25 to 50 pictures a second are searched. The computer's speed decides only how finely the picture is searched. Fewer frames a second do not help the search, and under 25 they cost meteors. They help the rest of the program with very large and fast cameras, and a longer exposure is the best way to get them.
 
@@ -3479,6 +3479,24 @@ All three decisions used metadata alone. [The writer](src/recording/event_writer
 **How to reproduce it.** From the design. At 30 fps omit every 60th frame for a minute. Only 1.67% are missing, below the proposed 2% threshold, yet no uninterrupted run contains 60 frames. Try a queue skip and a source gap separately.
 
 **Fix.** Define which interruptions discard the background. Always break the partial sum and the three-picture sequence at a gap. Preserve a usable background across an isolated queue skip if the measurements support it. Record time spent learning, paused and able to decide separately, using source intervals on replay. In the counting trial report false finds per hour actually searched and how much of the recording that covered. Test a known streak just after recovery and one spanning the gap.
+
+### What was decided after the review of Feature-148 (2 January 2027)
+
+*Written with the AI assistant Claude Code. The four findings were checked against the program and the saved clips. All four are right. The maintainer agreed to take each in its simplest form.*
+
+| Finding | Decision |
+| --- | --- |
+| 1. A path seen only in added frames | **Taken.** `event.txt` gets the places of each find, each with its first and last frame. One rule is added to `meteor_filter`: a clip with such a find keeps its video. The rule about consecutive frames stays as it is for what the detector saw. The σ of frames added together is never given to one frame. Built with step 3. |
+| 2. One moving light counted several times | **Taken, in step 1.** Hits that go on with the same motion are one find. Two lights beside each other are two. In the saved clips, 27 of 37 real lights gave more than three hits, so the pause as it was designed would have begun with most meteors. |
+| 3. Short clips with large cameras | **A small part is taken, with step 3.** The history of the frames gets room for the time until the search has decided, as the faint search asks for it today (`setLookBack`). The numbers of the review are right, but they hold for every clip: 6.4 and 9 megapixels leave about two seconds on each side of a meteor with the normal **RAM ceiling**. That is enough for one. Further warnings and tests for slow disks would belong to all clips and not to this search. |
+| 4. What a lost frame does | **Taken, in step 1.** After a lost or skipped frame, only the frames added together and the three pictures in a row begin anew. What was learned about the sky stays. Three of the December meteors were found with every sixtieth frame taken away, wherever the gaps were. One number says how long a meteor could have been found, and false finds are counted for each hour of that time. |
+
+**Also decided**
+
+- **The frame rate is not limited.** When frames are added together, the line of the search names the exposure with which the camera would give about 30 frames a second. SeleneWatch changes nothing by itself.
+- **The pause is built only if the counted night shows that it is needed.** No saved clip had more than two different finds. If it comes, it says **Too many finds** and does not guess the reason.
+- **A test tool counts, not `SeleneWatchCli`.** Step 1 is `FaintStreakSearch` and a mode of `SeleneWatchProbe` that prints the finds of a recording. Nothing in the program changes for the observer.
+- **`SearchPace` waits for step 3.** Counting needs only the number of frames that are added together, which is one line.
 
 ---
 
